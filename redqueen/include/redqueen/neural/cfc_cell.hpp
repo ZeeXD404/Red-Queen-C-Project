@@ -41,6 +41,32 @@ class ContinuousTimeModel final : public arch::INeuralCore {
   double online_learn_step(const math::Vector& input, double dt, const math::Vector& target,
                            double lr_readout, double lr_backbone);
 
+  // Applies single-step CfC gate gradient given upstream dL/dh(t+dt) from world model / downstream decoder
+  void learn_from_state_grad(const math::Vector& input, double dt, const math::Vector& h_prev,
+                             const math::Vector& dh, double lr_backbone);
+
+  struct CfcStepCache {
+    math::Vector cat;
+    math::Vector f_raw;
+    math::Vector g;
+    math::Vector hh;
+    math::Vector time_gate;
+    double dt = 0.1;
+  };
+
+  struct CfcParamGrads {
+    math::Matrix dW_f, dW_g, dW_h;
+    math::Vector db_f, db_g, db_h;
+    void zero();
+  };
+
+  CfcParamGrads make_zero_grads() const;
+  void eval_cfc_cached(const math::Vector& input, double dt, const math::Vector& h_in,
+                       math::Vector& h_out, CfcStepCache& cache) const;
+  void accum_cfc_grad(const CfcStepCache& cache, const math::Vector& dh_out, CfcParamGrads& grads,
+                      math::Vector& d_input, math::Vector& d_h_in) const;
+  void apply_adam_grads(const CfcParamGrads& grads, double lr, double weight_decay = 0.0);
+
   const math::Vector& hidden_state() const noexcept { return h_; }
   const ContinuousCellConfig& config() const noexcept { return cfg_; }
 
@@ -54,6 +80,11 @@ class ContinuousTimeModel final : public arch::INeuralCore {
   // Parameters for gates [input_dim + hidden_dim] -> hidden_dim
   math::Matrix W_f_, W_g_, W_h_;
   math::Vector b_f_, b_g_, b_h_;
+
+  // Lazy-allocated Adam moment buffers for CfC gates
+  math::Matrix mW_f_, vW_f_, mW_g_, vW_g_, mW_h_, vW_h_;
+  math::Vector mb_f_, vb_f_, mb_g_, vb_g_, mb_h_, vb_h_;
+  std::size_t adam_step_ = 0;
 
   // Readout: output_dim x hidden_dim
   math::Matrix W_out_;

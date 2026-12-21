@@ -93,6 +93,9 @@ class Matrix {
   double* data() noexcept { return buf_.data(); }
   const double* data() const noexcept { return buf_.data(); }
 
+  std::span<double> span() noexcept { return {buf_.data(), buf_.size()}; }
+  std::span<const double> span() const noexcept { return {buf_.data(), buf_.size()}; }
+
   double* row_ptr(std::size_t r) noexcept { return buf_.data() + r * cols_; }
   const double* row_ptr(std::size_t r) const noexcept { return buf_.data() + r * cols_; }
 

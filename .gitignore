@@ -1,5 +1,7 @@
 node_modules/
 build/
+redqueen/build/
+*.o
 dist/
 coverage/
 .DS_Store

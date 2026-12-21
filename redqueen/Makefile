@@ -9,16 +9,23 @@ CORE_SRCS := \
 	src/math/linalg.cpp \
 	src/neural/predictive_coding.cpp \
 	src/neural/cfc_cell.cpp \
-	src/neural/eprop_rnn.cpp
+	src/neural/eprop_rnn.cpp \
+	src/memory/working_memory.cpp \
+	src/memory/associative_memory.cpp \
+	src/reasoning/vsa_reasoning.cpp \
+	src/reasoning/math_processor.cpp \
+	src/control/cognitive_controller.cpp \
+	src/simulation/world_model.cpp \
+	src/engine/red_queen_agent.cpp
 
 STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS))
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 
-.PHONY: all stage1 stage3 test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 test clean
 
-all: stage1 stage3
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -40,6 +47,26 @@ $(BIN_DIR)/exp_stage3_lab: experiments/exp_stage3_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/test_stage4_memory: tests/test_stage4_memory.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage5_reasoning: tests/test_stage5_reasoning.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage6_simulation: tests/test_stage6_simulation.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage8_integration: tests/test_stage8_integration.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/red_queen_lab: experiments/red_queen_lab.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -50,7 +77,23 @@ stage3: $(BIN_DIR)/test_stage3_neural $(BIN_DIR)/exp_stage3_lab
 	./$(BIN_DIR)/test_stage3_neural
 	./$(BIN_DIR)/exp_stage3_lab
 
-test: stage1 stage2 stage3
+stage4: $(BIN_DIR)/test_stage4_memory
+	./$(BIN_DIR)/test_stage4_memory
+
+stage5: $(BIN_DIR)/test_stage5_reasoning
+	./$(BIN_DIR)/test_stage5_reasoning
+
+stage6: $(BIN_DIR)/test_stage6_simulation
+	./$(BIN_DIR)/test_stage6_simulation
+
+stage7: $(BIN_DIR)/red_queen_lab
+	./$(BIN_DIR)/red_queen_lab
+	python3 scripts/verify_lab_logs.py
+
+stage8: $(BIN_DIR)/test_stage8_integration
+	./$(BIN_DIR)/test_stage8_integration
+
+test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 stage7
 
 clean:
 	rm -rf $(BUILD_DIR)
