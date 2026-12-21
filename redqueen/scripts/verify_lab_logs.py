@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """External Python 3.11 stdlib verification auditor for PROYEK RED QUEEN logs.
 
-Note: Cognitive core is 100% native C++20; this script serves strictly as an
-independent external reviewer validating log schema, completeness, non-NaN bounds,
-reproducibility, and memory leak guarantees.
+Note: Cognitive core is 100% native C++20; this script checks log schema,
+completeness, finite numeric bounds, exact reproducibility, and tracked zero-leak
+invariants. It does NOT independently prove scientific interpretation.
 """
 
 import csv
@@ -13,8 +13,7 @@ import pathlib
 import sys
 
 
-def main() -> int:
-    root = pathlib.Path(__file__).resolve().parent.parent
+def audit_stage7(root: pathlib.Path) -> int:
     report_path = root / "logs" / "red_queen_lab_report.json"
     curves_path = root / "logs" / "red_queen_lab_curves.csv"
 
@@ -78,6 +77,71 @@ def main() -> int:
         f"VmRSS={mem['os_vm_rss_kb']} KB, live_bytes=0, exact_repro=True)"
     )
     return 0
+
+
+def audit_stage11(root: pathlib.Path) -> int:
+    report_path = root / "logs" / "stage11_cognitive_report.json"
+    curves_path = root / "logs" / "stage11_cognitive_curves.csv"
+
+    if not report_path.exists() or not curves_path.exists():
+        print(f"[AUDIT FAIL] Missing Stage 11 output files in {root / 'logs'}", file=sys.stderr)
+        return 1
+
+    with report_path.open("r", encoding="utf-8") as f:
+        report = json.load(f)
+
+    exps = report.get("experiments", [])
+    if len(exps) != 5:
+        print(f"[AUDIT FAIL] Expected 5 Stage 11 experiments, found {len(exps)}", file=sys.stderr)
+        return 1
+
+    req = [
+        "id", "pillar", "condition", "primary_metric", "baseline_metric",
+        "ablation_metric", "unseen_score", "compute_ms", "passed"
+    ]
+    for exp in exps:
+        for field in req:
+            if field not in exp:
+                print(f"[AUDIT FAIL] Missing field {field} in {exp.get('id')}", file=sys.stderr)
+                return 1
+        for nf in ["primary_metric", "baseline_metric", "ablation_metric", "unseen_score", "compute_ms"]:
+            if not math.isfinite(float(exp[nf])):
+                print(f"[AUDIT FAIL] Non-finite {nf} in {exp['id']}", file=sys.stderr)
+                return 1
+        if not exp["passed"]:
+            print(f"[AUDIT FAIL] Stage 11 failed: {exp['id']} ({exp.get('notes')})", file=sys.stderr)
+            return 1
+
+    repro = report.get("reproducibility", {})
+    if not repro.get("exact_bit_identical_rerun") or not repro.get("multi_seed_pass"):
+        print(f"[AUDIT FAIL] Stage 11 reproducibility check failed: {repro}", file=sys.stderr)
+        return 1
+
+    mem = report.get("memory_summary", {})
+    if mem.get("tracked_live_bytes", -1) != 0:
+        print(f"[AUDIT FAIL] Stage 11 memory leak detected: {mem}", file=sys.stderr)
+        return 1
+
+    with curves_path.open("r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if len({r["experiment_id"] for r in rows}) != 5:
+        print("[AUDIT FAIL] Incomplete Stage 11 curves CSV", file=sys.stderr)
+        return 1
+
+    total_ms = sum(float(e["compute_ms"]) for e in exps)
+    print(
+        f"[STAGE 11 AUDIT PASS] All 5 cognitive pillars verified ({len(rows)} curve points, "
+        f"total compute={total_ms:.2f} ms, peak_tracked={mem['tracked_peak_bytes']/1024:.1f} KB, "
+        f"VmRSS={mem['os_vm_rss_kb']} KB, live_bytes=0, exact_repro=True)"
+    )
+    return 0
+
+
+def main() -> int:
+    root = pathlib.Path(__file__).resolve().parent.parent
+    if "--stage11" in sys.argv[1:]:
+        return audit_stage11(root)
+    return audit_stage7(root)
 
 
 if __name__ == "__main__":

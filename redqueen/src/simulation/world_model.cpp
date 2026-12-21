@@ -731,4 +731,189 @@ std::vector<math::Vector> LatentWorldModel::plan_cem(std::size_t horizon,
   return best_plan;
 }
 
+double LatentWorldModel::estimate_prior_uncertainty() const {
+  math::Vector mu_p, std_p;
+  compute_prior(h_, mu_p, std_p);
+  double sq = 0.0;
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    sq += std_p[i] * std_p[i];
+  }
+  return std::sqrt(sq / static_cast<double>(cfg_.stoch_dim));
+}
+
+double LatentWorldModel::epistemic_novelty(const math::Vector& obs) const {
+  if (obs.size() != cfg_.obs_dim) {
+    throw std::invalid_argument("LatentWorldModel::epistemic_novelty dimension mismatch");
+  }
+  math::Vector mu_p, std_p, mu_q, std_q;
+  compute_prior(h_, mu_p, std_p);
+  compute_posterior(h_, obs, mu_q, std_q);
+  double kl = 0.0;
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    const double vp = std_p[i] * std_p[i];
+    const double vq = std_q[i] * std_q[i];
+    const double dm = mu_q[i] - mu_p[i];
+    kl += 0.5 * (std::log(vp / vq) + (vq + dm * dm) / vp - 1.0);
+  }
+  return std::max(0.0, kl);
+}
+
+math::Vector LatentWorldModel::imagine_observation(
+    const std::vector<math::Vector>& candidate_actions, double dt, double* out_total_reward) const {
+  neural::ContinuousTimeModel sim_core = det_core_;
+  math::Vector h_sim = h_;
+  math::Vector z_sim = z_;
+  math::Vector obs_hat(cfg_.obs_dim, 0.0);
+  double dummy_rew = 0.0;
+  decode_obs_and_reward(h_sim, z_sim, obs_hat, dummy_rew);
+
+  math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
+  double total_rew = 0.0;
+  for (const auto& act : candidate_actions) {
+    if (act.size() != cfg_.action_dim) {
+      throw std::invalid_argument("LatentWorldModel::imagine_observation action dim mismatch");
+    }
+    for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
+    for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = act[i];
+    sim_core.step(cfc_in, dt, h_sim);
+    math::Vector mu_p, std_p;
+    compute_prior(h_sim, mu_p, std_p);
+    std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
+    double r_hat = 0.0;
+    decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
+    total_rew += r_hat;
+  }
+  if (out_total_reward) {
+    *out_total_reward = total_rew;
+  }
+  return obs_hat;
+}
+
+math::Vector LatentWorldModel::imagine_and_advance(
+    const std::vector<math::Vector>& candidate_actions, double dt, double* out_total_reward) {
+  math::Vector obs_hat(cfg_.obs_dim, 0.0);
+  double dummy_rew = 0.0;
+  decode_obs_and_reward(h_, z_, obs_hat, dummy_rew);
+
+  math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
+  double total_rew = 0.0;
+  for (const auto& act : candidate_actions) {
+    if (act.size() != cfg_.action_dim) {
+      throw std::invalid_argument("LatentWorldModel::imagine_and_advance action dim mismatch");
+    }
+    for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_[i];
+    for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = act[i];
+    det_core_.step(cfc_in, dt, h_);
+    math::Vector mu_p, std_p;
+    compute_prior(h_, mu_p, std_p);
+    std::copy(mu_p.span().begin(), mu_p.span().end(), z_.span().begin());
+    double r_hat = 0.0;
+    decode_obs_and_reward(h_, z_, obs_hat, r_hat);
+    total_rew += r_hat;
+  }
+  if (out_total_reward) {
+    *out_total_reward = total_rew;
+  }
+  return obs_hat;
+}
+
+std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
+    const math::Vector& goal_obs, double goal_weight, std::size_t horizon,
+    std::size_t num_candidates, std::size_t top_elites, std::size_t cem_iters,
+    double action_min, double action_max, double dt, double* out_best_score,
+    math::Vector* out_final_obs) {
+  if (goal_obs.size() != cfg_.obs_dim || horizon == 0 || num_candidates == 0 || top_elites == 0 ||
+      top_elites > num_candidates) {
+    throw std::invalid_argument("LatentWorldModel::plan_cem_toward_goal invalid parameters");
+  }
+
+  const std::size_t D = cfg_.action_dim;
+  std::vector<math::Vector> mean_plan(horizon, math::Vector(D, 0.0));
+  std::vector<math::Vector> std_plan(horizon, math::Vector(D, 0.5 * (action_max - action_min)));
+
+  struct Candidate {
+    std::vector<math::Vector> actions;
+    math::Vector final_obs;
+    double score = 0.0;
+  };
+  std::vector<Candidate> pop(num_candidates);
+
+  double best_overall = -std::numeric_limits<double>::infinity();
+  std::vector<math::Vector> best_plan = mean_plan;
+  math::Vector best_final_obs(cfg_.obs_dim, 0.0);
+
+  for (std::size_t iter = 0; iter < cem_iters; ++iter) {
+    for (std::size_t c = 0; c < num_candidates; ++c) {
+      pop[c].actions.resize(horizon);
+      neural::ContinuousTimeModel sim_core = det_core_;
+      math::Vector h_sim = h_;
+      math::Vector z_sim = z_;
+      math::Vector cfc_in(cfg_.stoch_dim + D);
+      math::Vector obs_hat(cfg_.obs_dim, 0.0);
+      double score = 0.0;
+
+      for (std::size_t t = 0; t < horizon; ++t) {
+        pop[c].actions[t] = math::Vector(D);
+        for (std::size_t d = 0; d < D; ++d) {
+          const double a = rng_.normal(mean_plan[t][d], std_plan[t][d]);
+          pop[c].actions[t][d] = std::clamp(a, action_min, action_max);
+        }
+        for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
+        for (std::size_t i = 0; i < D; ++i) cfc_in[cfg_.stoch_dim + i] = pop[c].actions[t][i];
+
+        sim_core.step(cfc_in, dt, h_sim);
+        math::Vector mu_p, std_p;
+        compute_prior(h_sim, mu_p, std_p);
+        std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
+
+        double r_hat = 0.0;
+        decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
+        double dist_sq = 0.0;
+        for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+          const double diff = obs_hat[k] - goal_obs[k];
+          dist_sq += diff * diff;
+        }
+        score += r_hat - goal_weight * dist_sq;
+      }
+      pop[c].final_obs = obs_hat;
+      pop[c].score = score;
+      if (score > best_overall) {
+        best_overall = score;
+        best_plan = pop[c].actions;
+        best_final_obs = obs_hat;
+      }
+    }
+
+    std::sort(pop.begin(), pop.end(), [](const Candidate& a, const Candidate& b) {
+      return a.score > b.score;
+    });
+
+    for (std::size_t t = 0; t < horizon; ++t) {
+      for (std::size_t d = 0; d < D; ++d) {
+        double m = 0.0;
+        for (std::size_t e = 0; e < top_elites; ++e) {
+          m += pop[e].actions[t][d];
+        }
+        m /= static_cast<double>(top_elites);
+        double v = 0.0;
+        for (std::size_t e = 0; e < top_elites; ++e) {
+          const double diff = pop[e].actions[t][d] - m;
+          v += diff * diff;
+        }
+        v /= static_cast<double>(top_elites);
+        mean_plan[t][d] = m;
+        std_plan[t][d] = std::max(0.05, std::sqrt(v));
+      }
+    }
+  }
+
+  if (out_best_score) {
+    *out_best_score = best_overall;
+  }
+  if (out_final_obs) {
+    *out_final_obs = std::move(best_final_obs);
+  }
+  return best_plan;
+}
+
 }  // namespace redqueen::simulation

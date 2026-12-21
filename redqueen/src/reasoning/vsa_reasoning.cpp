@@ -91,6 +91,11 @@ bool VsaReasoningEngine::has_symbol(const std::string& name) const {
   return symbols_.find(name) != symbols_.end();
 }
 
+const math::Vector* VsaReasoningEngine::find_symbol(const std::string& name) const {
+  auto it = symbols_.find(name);
+  return (it != symbols_.end()) ? &it->second : nullptr;
+}
+
 math::Vector VsaReasoningEngine::encode_relation(const std::string& subj, const std::string& rel,
                                                  const std::string& obj) {
   const math::Vector s = symbol(subj);

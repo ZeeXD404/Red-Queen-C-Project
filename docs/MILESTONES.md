@@ -13,3 +13,4 @@
 | **Tahap 8** | Integrasi Penuh `RedQueenAgent` & Optimasi | Selesai | `make -C redqueen stage8` — pergeseran rezim pulih `0.523 -> 0.003`, `0.257 ms/step` |
 | **Tahap 9** | Evaluasi Menyeluruh & Audit Eksternal | Selesai | `make -C redqueen clean && make -C redqueen test` + `verify_lab_logs.py` `[AUDIT PASS]` |
 | **Tahap 10** | Dokumentasi & Kesiapan GitHub Lokal | Selesai (Lokal) | `README.md`, `LICENSE_PROPOSAL.md`, `ARCHITECTURE.md`, `DEPENDENCIES.md`, `TAHAP_4_10_LAPORAN.md` siap ditinjau pemilik |
+| **Tahap 11** | Penyatuan Siklus Kognitif & Validasi 5 Pilar Kognisi | Selesai | `make -C redqueen stage11` + `ASan+UBSan` (`exit 0`, `live_bytes=0`, 5/5 pilar lolos; lihat `/docs/TAHAP_11_VALIDASI_KOGNITIF.md`) |

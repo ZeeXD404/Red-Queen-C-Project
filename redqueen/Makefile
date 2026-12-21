@@ -23,9 +23,9 @@ STAGE1_CORE_SRCS := src/math/linalg.cpp
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS))
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -67,6 +67,10 @@ $(BIN_DIR)/red_queen_lab: experiments/red_queen_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/stage11_cognitive_audit: experiments/stage11_cognitive_audit.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -93,7 +97,11 @@ stage7: $(BIN_DIR)/red_queen_lab
 stage8: $(BIN_DIR)/test_stage8_integration
 	./$(BIN_DIR)/test_stage8_integration
 
-test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 stage7
+stage11: $(BIN_DIR)/stage11_cognitive_audit
+	./$(BIN_DIR)/stage11_cognitive_audit
+	python3 scripts/verify_lab_logs.py --stage11
+
+test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)

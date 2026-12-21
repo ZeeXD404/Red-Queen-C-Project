@@ -256,6 +256,28 @@ std::size_t PbwmController::select_epsilon_greedy(const math::Vector& features, 
   return select_from_features(features, false);
 }
 
+std::size_t PbwmController::select_epsilon_greedy_subset(const math::Vector& features,
+                                                        std::size_t active_actions,
+                                                        double epsilon) {
+  if (features.size() != cfg_.state_feature_dim || active_actions == 0 ||
+      active_actions > cfg_.num_actions) {
+    throw std::invalid_argument("PbwmController::select_epsilon_greedy_subset invalid args");
+  }
+  if (epsilon > 0.0 && rng_.uniform01() < epsilon) {
+    return static_cast<std::size_t>(rng_.next_u64() % active_actions);
+  }
+  math::Vector h, hp;
+  forward_actor_hidden(features, h, hp);
+  math::Vector logits(cfg_.num_actions);
+  math::gemv(1.0, W_actor_, h.span(), 0.0, logits.span());
+  math::add(logits.span(), b_actor_.span(), logits.span());
+  std::size_t best = 0;
+  for (std::size_t a = 1; a < active_actions; ++a) {
+    if (logits[a] > logits[best]) best = a;
+  }
+  return best;
+}
+
 double PbwmController::learn_q_td(const math::Vector& prev_features, std::size_t prev_action,
                                   double reward, const math::Vector& next_features, bool terminal) {
   if (prev_features.size() != cfg_.state_feature_dim ||

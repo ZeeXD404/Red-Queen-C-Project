@@ -40,6 +40,7 @@ class VsaReasoningEngine final : public arch::IReasoningEngine {
   // Registers or retrieves deterministic bipolar hypervector for a concept name
   const math::Vector& symbol(const std::string& name);
   bool has_symbol(const std::string& name) const;
+  const math::Vector* find_symbol(const std::string& name) const;
 
   // Encodes a structured relational record (subj, rel, obj) into a composite distributed vector
   math::Vector encode_relation(const std::string& subj, const std::string& rel,

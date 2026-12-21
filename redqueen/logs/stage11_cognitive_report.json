@@ -1,0 +1,85 @@
+{
+  "stage": "11_cognitive_validation",
+  "honest_scope": "Non-Transformer C++20 cognitive integration; excludes open-ended natural language understanding",
+  "reproducibility": {
+    "exact_bit_identical_rerun": true,
+    "multi_seed_pass": true
+  },
+  "memory_summary": {
+    "tracked_live_bytes": 0,
+    "tracked_peak_bytes": 1208064,
+    "os_vm_rss_kb": 8284
+  },
+  "experiments": [
+    {
+      "id": "exp_11_1_concept_formation",
+      "pillar": "Concept Formation",
+      "condition": "4 randomized 4D clusters, unlabeled experience, unseen test N=80",
+      "primary_metric": 1.000000,
+      "baseline_metric": 0.250000,
+      "ablation_metric": 0.000000,
+      "unseen_score": 0.007336,
+      "compute_ms": 110.421113,
+      "peak_tracked_bytes": 583104,
+      "os_vm_rss_kb": 7268,
+      "passed": true,
+      "notes": "purity=1, minted_concepts=4, vsa_vocab=5, unseen_mse=0.00733647"
+    },
+    {
+      "id": "exp_11_2_autonomous_reasoning",
+      "pillar": "Autonomous Reasoning",
+      "condition": "3 unannounced regime laws (Quadratic -> Harmonic -> Cubic), no shift oracle",
+      "primary_metric": 0.000515,
+      "baseline_metric": 0.053377,
+      "ablation_metric": 0.426287,
+      "unseen_score": 3.000000,
+      "compute_ms": 205.162808,
+      "peak_tracked_bytes": 1208064,
+      "os_vm_rss_kb": 8204,
+      "passed": true,
+      "notes": "falsifications=2, revisions=3, p2_harmonic=true, p3_cubic=true, auto_mse=0.000515022, nn_mse=0.0533765"
+    },
+    {
+      "id": "exp_11_3_goal_directed_planning",
+      "pillar": "Goal-Directed Cognition",
+      "condition": "Randomized Bottom Safe Bypass",
+      "primary_metric": -24.312445,
+      "baseline_metric": -33.283650,
+      "ablation_metric": -44.916298,
+      "unseen_score": 0.514182,
+      "compute_ms": 3149.679550,
+      "peak_tracked_bytes": 1208064,
+      "os_vm_rss_kb": 8184,
+      "passed": true,
+      "notes": "safe_side=-Y, chosen_sub_y=-1.05, subgoal_ret=-24.3124 (hits=0, dist=0.514182), greedy_ret=-33.2837 (hits=4), no_sub_ret=-44.9163"
+    },
+    {
+      "id": "exp_11_4_cross_domain_generalization",
+      "pillar": "Cross-Domain Generalization",
+      "condition": "Disjoint VSA domains + Scaled/Rotated ODE Domain B (16-step budget)",
+      "primary_metric": 0.006490,
+      "baseline_metric": 0.362136,
+      "ablation_metric": 1.000000,
+      "unseen_score": 1.000000,
+      "compute_ms": 16.274857,
+      "peak_tracked_bytes": 1208064,
+      "os_vm_rss_kb": 8184,
+      "passed": true,
+      "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.0064895, ode_scratch_mse=0.362136, gain_ratio=55.8034"
+    },
+    {
+      "id": "exp_11_5_metacognition",
+      "pillar": "Metacognition",
+      "condition": "Mixed Familiar DAM vs Novel Stream (cost_weight=0.35, post-warmup eval N=160)",
+      "primary_metric": 0.742745,
+      "baseline_metric": 0.434659,
+      "ablation_metric": 0.544512,
+      "unseen_score": 0.841479,
+      "compute_ms": 939.052128,
+      "peak_tracked_bytes": 1208064,
+      "os_vm_rss_kb": 8284,
+      "passed": true,
+      "notes": "meta_util=0.742745, fast_util=0.544512, heavy_util=0.401557, rand_util=0.434659, fast_on_fam=0.960526, fast_on_nov=0.119048"
+    }
+  ]
+}

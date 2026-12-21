@@ -63,6 +63,24 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                                      double action_min, double action_max, double dt,
                                      double* out_best_score = nullptr);
 
+  // Goal-directed CEM mental planning combining learned world-model reward and goal attraction
+  std::vector<math::Vector> plan_cem_toward_goal(const math::Vector& goal_obs, double goal_weight,
+                                                 std::size_t horizon, std::size_t num_candidates,
+                                                 std::size_t top_elites, std::size_t cem_iters,
+                                                 double action_min, double action_max, double dt,
+                                                 double* out_best_score = nullptr,
+                                                 math::Vector* out_final_obs = nullptr);
+
+  // Imagines terminal observation & cumulative reward for a sequence of actions from current state
+  math::Vector imagine_observation(const std::vector<math::Vector>& candidate_actions, double dt,
+                                   double* out_total_reward = nullptr) const;
+  math::Vector imagine_and_advance(const std::vector<math::Vector>& candidate_actions, double dt,
+                                   double* out_total_reward = nullptr);
+
+  // Epistemic uncertainty from prior latent variance and prior-posterior KL divergence
+  double estimate_prior_uncertainty() const;
+  double epistemic_novelty(const math::Vector& obs) const;
+
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
   std::size_t latent_dim() const noexcept { return cfg_.det_dim + cfg_.stoch_dim; }

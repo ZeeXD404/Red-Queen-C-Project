@@ -59,6 +59,8 @@ class PbwmController final : public arch::ICognitiveController {
                     const math::Vector& next_features, bool terminal);
 
   std::size_t select_epsilon_greedy(const math::Vector& features, double epsilon);
+  std::size_t select_epsilon_greedy_subset(const math::Vector& features, std::size_t active_actions,
+                                           double epsilon);
 
   void reset_traces();
   void set_temperature(double temp) noexcept { cfg_.temperature = std::max(temp, 0.05); }
