@@ -1,0 +1,6 @@
+{
+  "name": "Project Red Queen",
+  "description": "Laboratorium penelitian dan pengembangan sistem kognitif buatan non-Transformer berbasis C++20 yang terinspirasi oleh prinsip komputasi otak manusia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

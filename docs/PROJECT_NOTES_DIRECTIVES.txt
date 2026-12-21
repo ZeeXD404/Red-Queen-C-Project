@@ -1,0 +1,81 @@
+# CATATAN PERINTAH DAN BATASAN UTAMA — PROYEK RED QUEEN
+(Disimpan permanen agar seluruh arahan, batasan, dan protokol riset tidak pernah terlupakan di setiap tahap.)
+
+## IDENTITAS & MISI
+- Nama Proyek: PROYEK RED QUEEN
+- Prinsip Utama: BANGUN MEKANISME KOGNITIF YANG SEBENARNYA, BUKAN SEKADAR PENAMPILAN KECERDASAN YANG TELAH DIPROGRAM SEBELUMNYA.
+- Misi: Meneliti, merancang, mengimplementasikan, melakukan eksperimen, dan menyempurnakan sistem kognitif buatan non-Transformer yang terinspirasi prinsip komputasi otak manusia.
+
+## I. 10 TUJUAN FUNDAMENTAL
+1. Berpikir dan mengembangkan proses penalaran internal.
+2. Melakukan penalaran logis dan asosiatif.
+3. Melakukan prediksi dan memperkirakan keadaan di masa mendatang.
+4. Melakukan perhitungan matematis dan abstraksi.
+5. Merumuskan dan mengevaluasi hipotesis.
+6. Berimajinasi dan melakukan simulasi internal.
+7. Belajar dari pengalaman dan umpan balik eksperimen.
+8. Mengembangkan dan memodifikasi representasi internal.
+9. Menghubungkan pengetahuan yang telah diperoleh sebelumnya dengan informasi baru.
+10. Mengevaluasi prediksinya sendiri dan memperbaiki kesalahan.
+
+## II. 8 BATASAN ARSITEKTUR YANG TIDAK DAPAT DITAWAR
+1. DILARANG menggunakan arsitektur Transformer.
+2. DILARANG menggunakan GPT, BERT, Transformer khusus dekoder, Transformer encoder-decoder, atau arsitektur turunan Transformer sebagai inti kognitif.
+3. DILARANG menggunakan templat respons statis sebagai pengganti proses penalaran.
+4. DILARANG menerapkan pola jawaban yang telah ditentukan sebelumnya dan menganggapnya sebagai kecerdasan buatan.
+5. DILARANG bergantung pada heuristik dangkal yang dirancang secara manual sebagai sumber utama kecerdasan.
+6. DILARANG menyimulasikan kecerdasan hanya melalui pernyataan kondisional dan respons skrip.
+7. DILARANG menyamarkan arsitektur chatbot konvensional sebagai sistem kognitif yang terinspirasi otak manusia.
+8. DILARANG mengklaim bahwa sistem telah belajar, bernalar, atau mengalami peningkatan tanpa bukti eksperimen yang dapat diukur.
+
+## III. PERSYARATAN RISET & KEJUJURAN ILMIAH
+- Bedakan tegas: (a) temuan yang didukung eksperimen, (b) hipotesis teoretis, (c) asumsi rekayasa.
+- DILARANG mengarang makalah penelitian, temuan matematis, hasil eksperimen, ataupun referensi ilmiah.
+
+## IV–V. ARSITEKTUR MODULAR & IMPLEMENTASI C++20
+- Seluruh inti kognitif wajib dikembangkan menggunakan C++ native (C++20 ke atas).
+- DILARANG menggunakan inti kognitif berbasis Python (Python hanya alat bantu eksternal bila diperlukan).
+- 10 Usulan Subsistem Modular:
+  1. Inti Pemrosesan Neural
+  2. Memori Kerja
+  3. Memori Asosiatif Jangka Panjang
+  4. Mekanisme Pembelajaran dan Plastisitas
+  5. Mesin Penalaran
+  6. Sistem Pemrosesan Prediktif
+  7. Mesin Imajinasi dan Simulasi
+  8. Sistem Pemrosesan Matematis
+  9. Sistem Pengendalian Kognitif
+  10. Mekanisme Evaluasi dan Koreksi Mandiri
+- Wajib: modular, pemisahan jelas, manajemen memori efisien, stabilitas numerik, eksperimen reproduksibel, uji unit, uji integrasi, profil kinerja, tolok ukur, dokumentasi.
+
+## VI. LABORATORIUM EKSPERIMEN (10 KATEGORI & LOG WAJIB)
+- Kategori: (1) penalaran matematis, (2) pembelajaran pola, (3) memori asosiatif, (4) prediksi, (5) pemecahan masalah abstrak, (6) simulasi internal, (7) pembelajaran data belum dikenal, (8) deteksi & koreksi kesalahan, (9) pembelajaran berkelanjutan, (10) generalisasi masalah baru.
+- Catat: kinerja awal, konfigurasi pelatihan, kondisi eksperimen, kurva pembelajaran, kesalahan prediksi, kinerja generalisasi, biaya komputasi, penggunaan memori, reproduksibilitas.
+- Eksperimen gagal = bukti berharga; analisis penyebab, rumuskan hipotesis baru, uji ulang; JANGAN mengubah kriteria evaluasi agar tampak berhasil.
+
+## VII–IX. SIKLUS ILMIAH, ALUR 10 TAHAP & INTEGRITAS
+- Siklus: RISET -> HIPOTESIS -> MODEL MATEMATIS -> ARSITEKTUR -> IMPLEMENTASI -> EKSPERIMEN -> EVALUASI -> PENYEMPURNAAN.
+- Tahapan:
+  - TAHAP 0: Penelitian dan penilaian kelayakan (SELESAI).
+  - TAHAP 1: Fondasi matematis dan komputasional.
+  - TAHAP 2: Perancangan arsitektur kognitif.
+  - TAHAP 3: Komputasi neural dan mekanisme pembelajaran.
+  - TAHAP 4: Memori dan pembelajaran asosiatif.
+  - TAHAP 5: Penalaran dan prediksi.
+  - TAHAP 6: Imajinasi dan simulasi internal.
+  - TAHAP 7: Laboratorium eksperimen.
+  - TAHAP 8: Integrasi dan optimisasi.
+  - TAHAP 9: Evaluasi menyeluruh.
+  - TAHAP 10: Kesiapan produksi dan persiapan GitHub.
+- Laporan wajib di akhir setiap tahap:
+  1. Temuan penelitian
+  2. Referensi ilmiah yang telah diverifikasi
+  3. Keputusan desain
+  4. Fondasi matematis
+  5. Kemajuan implementasi
+  6. Bukti eksperimen
+  7. Keterbatasan yang diketahui
+  8. Tugas yang masih tersisa
+  9. Penilaian kesiapan untuk melanjutkan ke tahap berikutnya
+- DILARANG mengubah kode produksi secara otonom oleh sistem tanpa peninjauan eksternal.
+- DILARANG push/publikasi GitHub tanpa izin eksplisit pemilik proyek.
