@@ -3,6 +3,7 @@
 #include "redqueen/math/rng.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -78,7 +79,7 @@ class ExprParser {
     skip_ws();
     if (pos_ < src_.size() && src_[pos_] == '^') {
       ++pos_;
-      const double exp = parse_power();  // Right-associative
+      const double exp = parse_power();
       return std::pow(base, exp);
     }
     return base;
@@ -173,7 +174,6 @@ class ExprParser {
   std::size_t pos_ = 0;
 };
 
-// Solves A * x = b for small dense n x n system via Gaussian elimination with partial pivoting
 std::vector<double> solve_linear_system(std::vector<std::vector<double>> A, std::vector<double> b) {
   const std::size_t n = b.size();
   for (std::size_t i = 0; i < n; ++i) {
@@ -330,7 +330,6 @@ PolynomialHypothesis MathProcessor::discover_polynomial_law(const std::vector<do
       sse += err * err;
     }
     cand.mse = sse / static_cast<double>(N);
-    // BIC = N * ln(MSE + eps) + k * ln(N)
     cand.bic = static_cast<double>(N) * std::log(std::max(cand.mse, 1e-12)) +
                static_cast<double>(P) * std::log(static_cast<double>(N));
 
@@ -348,45 +347,83 @@ using SymNode = MathProcessor::SymNode;
 using SymbolicTerm = MathProcessor::SymbolicTerm;
 using SymbolicHypothesis = MathProcessor::SymbolicHypothesis;
 
-double eval_sym_node(const std::vector<SymNode>& nodes, int idx, double x) noexcept {
-  if (idx < 0 || static_cast<std::size_t>(idx) >= nodes.size()) {
+double eval_sym_node_mv(const std::vector<SymNode>& nodes, int idx, const double* xs,
+                        std::size_t dim, const std::vector<SymbolicTerm>* macros,
+                        int depth) noexcept {
+  if (depth > 24 || idx < 0 || static_cast<std::size_t>(idx) >= nodes.size()) {
     return 0.0;
   }
   const SymNode& n = nodes[static_cast<std::size_t>(idx)];
   switch (n.op) {
-    case SymOp::VarX:
-      return x;
+    case SymOp::VarX: {
+      const std::size_t vi = (n.var_idx >= 0) ? static_cast<std::size_t>(n.var_idx) : 0;
+      return (vi < dim) ? xs[vi] : 0.0;
+    }
     case SymOp::Const:
       return n.value;
     case SymOp::Add:
-      return eval_sym_node(nodes, n.left, x) + eval_sym_node(nodes, n.right, x);
+      return eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1) +
+             eval_sym_node_mv(nodes, n.right, xs, dim, macros, depth + 1);
     case SymOp::Sub:
-      return eval_sym_node(nodes, n.left, x) - eval_sym_node(nodes, n.right, x);
+      return eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1) -
+             eval_sym_node_mv(nodes, n.right, xs, dim, macros, depth + 1);
     case SymOp::Mul:
-      return eval_sym_node(nodes, n.left, x) * eval_sym_node(nodes, n.right, x);
+      return eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1) *
+             eval_sym_node_mv(nodes, n.right, xs, dim, macros, depth + 1);
     case SymOp::Div: {
-      const double a = eval_sym_node(nodes, n.left, x);
-      const double b = eval_sym_node(nodes, n.right, x);
+      const double a = eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1);
+      const double b = eval_sym_node_mv(nodes, n.right, xs, dim, macros, depth + 1);
       const double denom = (std::abs(b) >= 0.05) ? b : ((b >= 0.0) ? 0.05 : -0.05);
       return a / denom;
     }
     case SymOp::Sin:
-      return std::sin(std::clamp(eval_sym_node(nodes, n.left, x), -100.0, 100.0));
+      return std::sin(std::clamp(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1),
+                                 -100.0, 100.0));
     case SymOp::Cos:
-      return std::cos(std::clamp(eval_sym_node(nodes, n.left, x), -100.0, 100.0));
+      return std::cos(std::clamp(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1),
+                                 -100.0, 100.0));
     case SymOp::Exp:
-      return std::exp(std::clamp(eval_sym_node(nodes, n.left, x), -12.0, 12.0));
+      return std::exp(
+          std::clamp(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1), -12.0, 12.0));
     case SymOp::Tanh:
-      return std::tanh(eval_sym_node(nodes, n.left, x));
+      return std::tanh(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1));
     case SymOp::Square: {
-      const double u = std::clamp(eval_sym_node(nodes, n.left, x), -1e3, 1e3);
+      const double u =
+          std::clamp(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1), -1e3, 1e3);
       return u * u;
     }
     case SymOp::SqrtAbs:
-      return std::sqrt(std::abs(eval_sym_node(nodes, n.left, x)) + 1e-8);
+      return std::sqrt(
+          std::abs(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1)) + 1e-8);
     case SymOp::Log1pSq: {
-      const double u = std::clamp(eval_sym_node(nodes, n.left, x), -1e3, 1e3);
+      const double u =
+          std::clamp(eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1), -1e3, 1e3);
       return std::log(1.0 + u * u);
+    }
+    case SymOp::MacroCall: {
+      if (!macros || n.var_idx < 0 || static_cast<std::size_t>(n.var_idx) >= macros->size()) {
+        return eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1);
+      }
+      const double arg = eval_sym_node_mv(nodes, n.left, xs, dim, macros, depth + 1);
+      const auto& macro_term = (*macros)[static_cast<std::size_t>(n.var_idx)];
+      bool uses_mv = false;
+      for (const auto& mn : macro_term.nodes) {
+        if (mn.op == SymOp::VarX && mn.var_idx > 0) {
+          uses_mv = true;
+          break;
+        }
+      }
+      if (!uses_mv || dim <= 1) {
+        return eval_sym_node_mv(macro_term.nodes, macro_term.root, &arg, 1, nullptr, depth + 1);
+      }
+      std::array<double, 32> local_xs{};
+      const std::size_t copy_d = std::min<std::size_t>(dim, local_xs.size());
+      for (std::size_t d = 0; d < copy_d; ++d) {
+        local_xs[d] = xs[d];
+      }
+      local_xs[0] = arg;
+      return eval_sym_node_mv(macro_term.nodes, macro_term.root, local_xs.data(), copy_d, nullptr,
+                              depth + 1);
     }
   }
   return 0.0;
@@ -404,7 +441,7 @@ std::string node_to_string(const std::vector<SymNode>& nodes, int idx) {
   };
   switch (n.op) {
     case SymOp::VarX:
-      return "x";
+      return (n.var_idx == 0) ? "x" : ("x" + std::to_string(n.var_idx));
     case SymOp::Const:
       return fmt_const(n.value);
     case SymOp::Add:
@@ -429,20 +466,26 @@ std::string node_to_string(const std::vector<SymNode>& nodes, int idx) {
       return "sqrt(|" + node_to_string(nodes, n.left) + "|)";
     case SymOp::Log1pSq:
       return "log(1+sq(" + node_to_string(nodes, n.left) + "))";
+    case SymOp::MacroCall:
+      return "M" + std::to_string(n.var_idx) + "(" + node_to_string(nodes, n.left) + ")";
   }
   return "0";
 }
 
 bool is_unary(SymOp op) noexcept {
   return op == SymOp::Sin || op == SymOp::Cos || op == SymOp::Exp || op == SymOp::Tanh ||
-         op == SymOp::Square || op == SymOp::SqrtAbs || op == SymOp::Log1pSq;
+         op == SymOp::Square || op == SymOp::SqrtAbs || op == SymOp::Log1pSq ||
+         op == SymOp::MacroCall;
 }
 
 bool is_binary(SymOp op) noexcept {
   return op == SymOp::Add || op == SymOp::Sub || op == SymOp::Mul || op == SymOp::Div;
 }
 
-SymOp random_unary(math::DeterministicRng& rng) noexcept {
+SymOp random_unary(math::DeterministicRng& rng, std::size_t num_macros) noexcept {
+  if (num_macros > 0 && rng.uniform01() < 0.16) {
+    return SymOp::MacroCall;
+  }
   constexpr SymOp ops[] = {SymOp::Sin, SymOp::Cos, SymOp::Exp, SymOp::Tanh,
                            SymOp::Square, SymOp::SqrtAbs, SymOp::Log1pSq};
   return ops[rng.next_u64() % 7];
@@ -453,11 +496,14 @@ SymOp random_binary(math::DeterministicRng& rng) noexcept {
   return ops[rng.next_u64() % 4];
 }
 
-int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, math::DeterministicRng& rng) {
-  if (max_depth <= 0 || nodes.size() >= 15) {
+int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, std::size_t var_dim,
+                         std::size_t num_macros, std::size_t max_nodes,
+                         math::DeterministicRng& rng) {
+  if (max_depth <= 0 || nodes.size() + 3 >= max_nodes) {
     SymNode leaf;
-    if (rng.uniform01() < 0.62) {
+    if (rng.uniform01() < 0.65) {
       leaf.op = SymOp::VarX;
+      leaf.var_idx = (var_dim > 1) ? static_cast<int>(rng.next_u64() % var_dim) : 0;
     } else {
       leaf.op = SymOp::Const;
       leaf.value = rng.uniform(-2.5, 2.5);
@@ -472,6 +518,7 @@ int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, math::Deter
     SymNode leaf;
     if (rng.uniform01() < 0.65) {
       leaf.op = SymOp::VarX;
+      leaf.var_idx = (var_dim > 1) ? static_cast<int>(rng.next_u64() % var_dim) : 0;
     } else {
       leaf.op = SymOp::Const;
       leaf.value = rng.uniform(-2.5, 2.5);
@@ -482,35 +529,41 @@ int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, math::Deter
   }
   if (u < 0.62) {
     const int id = static_cast<int>(nodes.size());
-    nodes.push_back(SymNode{random_unary(rng), 1.0, -1, -1});
-    const int child = build_random_subtree(nodes, max_depth - 1, rng);
+    SymNode un;
+    un.op = random_unary(rng, num_macros);
+    un.var_idx = (un.op == SymOp::MacroCall && num_macros > 0)
+                     ? static_cast<int>(rng.next_u64() % num_macros)
+                     : 0;
+    nodes.push_back(un);
+    const int child = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
     nodes[static_cast<std::size_t>(id)].left = child;
     return id;
   }
   const int id = static_cast<int>(nodes.size());
-  nodes.push_back(SymNode{random_binary(rng), 1.0, -1, -1});
-  const int l = build_random_subtree(nodes, max_depth - 1, rng);
-  const int r = build_random_subtree(nodes, max_depth - 1, rng);
+  nodes.push_back(SymNode{random_binary(rng), 0, 1.0, -1, -1});
+  const int l = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
+  const int r = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
   nodes[static_cast<std::size_t>(id)].left = l;
   nodes[static_cast<std::size_t>(id)].right = r;
   return id;
 }
 
-int clone_subtree(const std::vector<SymNode>& src, int src_idx, std::vector<SymNode>& dst) {
-  if (src_idx < 0 || static_cast<std::size_t>(src_idx) >= src.size() || dst.size() >= 24) {
+int clone_subtree(const std::vector<SymNode>& src, int src_idx, std::vector<SymNode>& dst,
+                  std::size_t limit_nodes = 28) {
+  if (src_idx < 0 || static_cast<std::size_t>(src_idx) >= src.size() || dst.size() >= limit_nodes) {
     const int fallback = static_cast<int>(dst.size());
-    dst.push_back(SymNode{SymOp::VarX, 1.0, -1, -1});
+    dst.push_back(SymNode{SymOp::VarX, 0, 1.0, -1, -1});
     return fallback;
   }
   const SymNode n = src[static_cast<std::size_t>(src_idx)];
   const int id = static_cast<int>(dst.size());
-  dst.push_back(SymNode{n.op, n.value, -1, -1});
+  dst.push_back(SymNode{n.op, n.var_idx, n.value, -1, -1});
   if (n.left >= 0) {
-    const int l = clone_subtree(src, n.left, dst);
+    const int l = clone_subtree(src, n.left, dst, limit_nodes);
     dst[static_cast<std::size_t>(id)].left = l;
   }
   if (n.right >= 0) {
-    const int r = clone_subtree(src, n.right, dst);
+    const int r = clone_subtree(src, n.right, dst, limit_nodes);
     dst[static_cast<std::size_t>(id)].right = r;
   }
   return id;
@@ -518,18 +571,20 @@ int clone_subtree(const std::vector<SymNode>& src, int src_idx, std::vector<SymN
 
 SymbolicTerm compact_term(const std::vector<SymNode>& raw, int root_idx, double w = 1.0) {
   SymbolicTerm out;
-  out.root = clone_subtree(raw, root_idx, out.nodes);
+  out.root = clone_subtree(raw, root_idx, out.nodes, 32);
   out.weight = w;
   return out;
 }
 
-SymbolicTerm make_random_term(int max_depth, math::DeterministicRng& rng) {
+SymbolicTerm make_random_term(int max_depth, std::size_t var_dim, std::size_t num_macros,
+                              std::size_t max_nodes, math::DeterministicRng& rng) {
   SymbolicTerm t;
-  t.root = build_random_subtree(t.nodes, max_depth, rng);
+  t.root = build_random_subtree(t.nodes, max_depth, var_dim, num_macros, max_nodes, rng);
   return t;
 }
 
-SymbolicTerm crossover_terms(const SymbolicTerm& a, const SymbolicTerm& b, math::DeterministicRng& rng) {
+SymbolicTerm crossover_terms(const SymbolicTerm& a, const SymbolicTerm& b,
+                             std::size_t max_nodes, math::DeterministicRng& rng) {
   if (a.nodes.empty() || b.nodes.empty()) {
     return a;
   }
@@ -539,21 +594,22 @@ SymbolicTerm crossover_terms(const SymbolicTerm& a, const SymbolicTerm& b, math:
   if (replace_idx == a.root) {
     return compact_term(b.nodes, donor_idx);
   }
-  const int grafted = clone_subtree(b.nodes, donor_idx, raw);
+  const int grafted = clone_subtree(b.nodes, donor_idx, raw, 32);
   for (auto& node : raw) {
     if (node.left == replace_idx) node.left = grafted;
     if (node.right == replace_idx) node.right = grafted;
   }
   SymbolicTerm out = compact_term(raw, a.root);
-  if (out.nodes.size() > 17) {
+  if (out.nodes.size() > max_nodes) {
     return a;
   }
   return out;
 }
 
-SymbolicTerm mutate_term(const SymbolicTerm& src, math::DeterministicRng& rng) {
+SymbolicTerm mutate_term(const SymbolicTerm& src, std::size_t var_dim, std::size_t num_macros,
+                         std::size_t max_nodes, math::DeterministicRng& rng) {
   if (src.nodes.empty()) {
-    return make_random_term(3, rng);
+    return make_random_term(3, var_dim, num_macros, max_nodes, rng);
   }
   SymbolicTerm t = src;
   const std::size_t idx = static_cast<std::size_t>(rng.next_u64() % t.nodes.size());
@@ -563,8 +619,15 @@ SymbolicTerm mutate_term(const SymbolicTerm& src, math::DeterministicRng& rng) {
     n.value = std::clamp(n.value + rng.normal(0.0, 0.55), -6.0, 6.0);
     return t;
   }
+  if (n.op == SymOp::VarX && var_dim > 1 && u < 0.65) {
+    n.var_idx = static_cast<int>(rng.next_u64() % var_dim);
+    return t;
+  }
   if (is_unary(n.op) && u < 0.6) {
-    n.op = random_unary(rng);
+    n.op = random_unary(rng, num_macros);
+    n.var_idx = (n.op == SymOp::MacroCall && num_macros > 0)
+                    ? static_cast<int>(rng.next_u64() % num_macros)
+                    : 0;
     return t;
   }
   if (is_binary(n.op) && u < 0.6) {
@@ -572,7 +635,7 @@ SymbolicTerm mutate_term(const SymbolicTerm& src, math::DeterministicRng& rng) {
     return t;
   }
   std::vector<SymNode> raw = t.nodes;
-  const int fresh = build_random_subtree(raw, 2, rng);
+  const int fresh = build_random_subtree(raw, 2, var_dim, num_macros, max_nodes + 6, rng);
   if (static_cast<int>(idx) == t.root) {
     return compact_term(raw, fresh);
   }
@@ -581,7 +644,7 @@ SymbolicTerm mutate_term(const SymbolicTerm& src, math::DeterministicRng& rng) {
     if (node.right == static_cast<int>(idx)) node.right = fresh;
   }
   SymbolicTerm out = compact_term(raw, t.root);
-  return (out.nodes.size() <= 17) ? out : src;
+  return (out.nodes.size() <= max_nodes) ? out : src;
 }
 
 struct AffineFit {
@@ -591,14 +654,41 @@ struct AffineFit {
   double bic = std::numeric_limits<double>::infinity();
 };
 
-AffineFit fit_affine_1d(const SymbolicTerm& term, const std::vector<double>& xs,
-                        const std::vector<double>& ys) {
+double structural_instability_penalty(const SymbolicTerm& term, int idx, int mul_sq_depth) noexcept {
+  if (idx < 0 || static_cast<std::size_t>(idx) >= term.nodes.size()) return 0.0;
+  const SymNode& n = term.nodes[static_cast<std::size_t>(idx)];
+  double pen = 0.0;
+  int next_deg = mul_sq_depth;
+  if (n.op == SymOp::Exp) {
+    pen += 1.6;
+    next_deg += 1;
+  } else if (n.op == SymOp::Div) {
+    pen += 2.2;
+    next_deg += 1;
+  } else if (n.op == SymOp::Square) {
+    if (mul_sq_depth >= 1) pen += 1.8 * static_cast<double>(mul_sq_depth);
+    next_deg = mul_sq_depth + 1;
+  } else if (n.op == SymOp::Mul) {
+    if (mul_sq_depth >= 2) pen += 1.0;
+    next_deg = mul_sq_depth + 1;
+  } else if (n.op == SymOp::Sin || n.op == SymOp::Cos || n.op == SymOp::Tanh ||
+             n.op == SymOp::Log1pSq || n.op == SymOp::SqrtAbs) {
+    next_deg = 0;  // Bounded smooth nonlinearity resets polynomial blowup depth
+  }
+  if (n.left >= 0) pen += structural_instability_penalty(term, n.left, next_deg);
+  if (n.right >= 0) pen += structural_instability_penalty(term, n.right, next_deg);
+  return pen;
+}
+
+AffineFit fit_affine_mv(const SymbolicTerm& term, const std::vector<math::Vector>& xs,
+                        const std::vector<double>& ys,
+                        const std::vector<SymbolicTerm>* macro_lib) {
   const std::size_t N = xs.size();
   double mf = 0.0, my = 0.0;
   std::vector<double> fvals(N);
   for (std::size_t i = 0; i < N; ++i) {
-    const double v = term.eval(xs[i]);
-    if (!std::isfinite(v)) {
+    const double v = term.eval_mv(xs[i], macro_lib);
+    if (!std::isfinite(v) || std::abs(v) > 1e4) {
       return AffineFit{};
     }
     fvals[i] = v;
@@ -608,16 +698,21 @@ AffineFit fit_affine_1d(const SymbolicTerm& term, const std::vector<double>& xs,
   mf /= static_cast<double>(N);
   my /= static_cast<double>(N);
 
-  double var_f = 0.0, cov = 0.0;
+  double var_f = 0.0, cov = 0.0, var_y = 0.0;
   for (std::size_t i = 0; i < N; ++i) {
     const double df = fvals[i] - mf;
     const double dy = ys[i] - my;
     var_f += df * df;
+    var_y += dy * dy;
     cov += df * dy;
   }
   AffineFit fit;
-  fit.alpha = (var_f > 1e-12) ? (cov / (var_f + 1e-9)) : 0.0;
+  // Mild shrinkage ridge prevents near-constant pole features from taking extreme weights
+  fit.alpha = (var_f > 1e-10) ? (cov / (var_f + 1e-4 * static_cast<double>(N))) : 0.0;
   fit.beta = my - fit.alpha * mf;
+  if (std::abs(fit.alpha) > 25.0 * std::sqrt(var_y / static_cast<double>(N) + 1.0)) {
+    return AffineFit{};
+  }
   double sse = 0.0;
   for (std::size_t i = 0; i < N; ++i) {
     const double pred = fit.alpha * fvals[i] + fit.beta;
@@ -625,22 +720,24 @@ AffineFit fit_affine_1d(const SymbolicTerm& term, const std::vector<double>& xs,
     sse += err * err;
   }
   fit.mse = sse / static_cast<double>(N);
+  const double instab_pen = structural_instability_penalty(term, term.root, 0);
   const double k_eff = 2.0 + static_cast<double>(term.const_count()) +
-                       0.30 * static_cast<double>(term.complexity());
+                       0.30 * static_cast<double>(term.complexity()) + instab_pen;
   fit.bic = static_cast<double>(N) * std::log(std::max(fit.mse, 1e-12)) +
             k_eff * std::log(static_cast<double>(N));
   return fit;
 }
 
-AffineFit tune_term_constants(SymbolicTerm& term, const std::vector<double>& xs,
-                                const std::vector<double>& ys) {
+AffineFit tune_term_constants_mv(SymbolicTerm& term, const std::vector<math::Vector>& xs,
+                                   const std::vector<double>& ys,
+                                   const std::vector<SymbolicTerm>* macro_lib) {
   std::vector<std::size_t> c_indices;
   for (std::size_t i = 0; i < term.nodes.size(); ++i) {
     if (term.nodes[i].op == SymOp::Const) {
       c_indices.push_back(i);
     }
   }
-  AffineFit best = fit_affine_1d(term, xs, ys);
+  AffineFit best = fit_affine_mv(term, xs, ys, macro_lib);
   if (c_indices.empty() || !std::isfinite(best.mse)) {
     return best;
   }
@@ -654,7 +751,7 @@ AffineFit tune_term_constants(SymbolicTerm& term, const std::vector<double>& xs,
         for (double delta : {-h, h}) {
           const double cand_val = std::clamp(orig + delta, -8.0, 8.0);
           term.nodes[ci].value = cand_val;
-          const AffineFit f = fit_affine_1d(term, xs, ys);
+          const AffineFit f = fit_affine_mv(term, xs, ys, macro_lib);
           if (f.mse + 1e-11 < best.mse) {
             best = f;
             improved = true;
@@ -662,79 +759,82 @@ AffineFit tune_term_constants(SymbolicTerm& term, const std::vector<double>& xs,
           }
           term.nodes[ci].value = orig;
         }
-        if (!improved && term.nodes[ci].value != orig) {
-          // keep updated value if accepted in first iteration
-        }
       }
     }
   }
   return best;
 }
 
-SymbolicTerm evolve_single_term(const std::vector<double>& xs, const std::vector<double>& ys,
-                                math::DeterministicRng& rng, AffineFit& out_fit) {
+SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
+                                   const std::vector<double>& ys,
+                                   std::size_t var_dim,
+                                   const std::vector<SymbolicTerm>* macro_lib,
+                                   int max_depth,
+                                   std::size_t max_nodes,
+                                   std::size_t pop_size,
+                                   std::size_t gens,
+                                   math::DeterministicRng& rng,
+                                   AffineFit& out_fit) {
   struct Ind {
     SymbolicTerm term;
     AffineFit fit;
   };
-  constexpr std::size_t POP = 56;
-  constexpr std::size_t GENS = 18;
+  const std::size_t num_macros = macro_lib ? macro_lib->size() : 0;
 
   std::vector<Ind> pop;
-  pop.reserve(POP);
-  // Seed minimal algebraic atoms first (0-bias evolutionary exploration over primitives)
-  {
+  pop.reserve(pop_size);
+  // Seed atomic coordinate projections x_0..x_{D-1}
+  for (std::size_t d = 0; d < std::min<std::size_t>(var_dim, pop_size / 2); ++d) {
     SymbolicTerm vx;
-    vx.nodes.push_back(SymNode{SymOp::VarX, 1.0, -1, -1});
+    vx.nodes.push_back(SymNode{SymOp::VarX, static_cast<int>(d), 1.0, -1, -1});
     vx.root = 0;
-    pop.push_back({vx, fit_affine_1d(vx, xs, ys)});
+    pop.push_back({vx, fit_affine_mv(vx, xs, ys, macro_lib)});
   }
-  while (pop.size() < POP) {
-    SymbolicTerm t = make_random_term(3, rng);
-    const AffineFit f = fit_affine_1d(t, xs, ys);
+  while (pop.size() < pop_size) {
+    SymbolicTerm t = make_random_term(max_depth, var_dim, num_macros, max_nodes, rng);
+    const AffineFit f = fit_affine_mv(t, xs, ys, macro_lib);
     pop.push_back({std::move(t), f});
   }
 
-  for (std::size_t g = 0; g < GENS; ++g) {
+  for (std::size_t g = 0; g < gens; ++g) {
     std::sort(pop.begin(), pop.end(), [](const Ind& a, const Ind& b) {
       return a.fit.bic < b.fit.bic;
     });
 
-    // Constant-tune top 6 elite candidate structures
     const std::size_t tune_k = std::min<std::size_t>(6, pop.size());
     for (std::size_t i = 0; i < tune_k; ++i) {
-      pop[i].fit = tune_term_constants(pop[i].term, xs, ys);
+      pop[i].fit = tune_term_constants_mv(pop[i].term, xs, ys, macro_lib);
     }
     std::sort(pop.begin(), pop.end(), [](const Ind& a, const Ind& b) {
       return a.fit.bic < b.fit.bic;
     });
 
-    if (g + 1 == GENS || pop[0].fit.mse < 1e-8) {
+    if (g + 1 == gens || pop[0].fit.mse < 1e-8) {
       break;
     }
 
     std::vector<Ind> next;
-    next.reserve(POP);
-    const std::size_t elites = 8;
+    next.reserve(pop_size);
+    const std::size_t elites = std::min<std::size_t>(8, pop_size / 4);
     for (std::size_t i = 0; i < elites; ++i) {
       next.push_back(pop[i]);
     }
-    while (next.size() < POP) {
+    while (next.size() < pop_size) {
       auto pick = [&]() -> const SymbolicTerm& {
-        const std::size_t a = static_cast<std::size_t>(rng.next_u64() % (POP / 2));
-        const std::size_t b = static_cast<std::size_t>(rng.next_u64() % (POP / 2));
+        const std::size_t a = static_cast<std::size_t>(rng.next_u64() % (pop_size / 2));
+        const std::size_t b = static_cast<std::size_t>(rng.next_u64() % (pop_size / 2));
         return (pop[a].fit.bic <= pop[b].fit.bic) ? pop[a].term : pop[b].term;
       };
       SymbolicTerm child;
       const double u = rng.uniform01();
       if (u < 0.45) {
-        child = crossover_terms(pick(), pick(), rng);
+        child = crossover_terms(pick(), pick(), max_nodes, rng);
       } else if (u < 0.88) {
-        child = mutate_term(pick(), rng);
+        child = mutate_term(pick(), var_dim, num_macros, max_nodes, rng);
       } else {
-        child = make_random_term(3, rng);
+        child = make_random_term(max_depth, var_dim, num_macros, max_nodes, rng);
       }
-      const AffineFit f = fit_affine_1d(child, xs, ys);
+      const AffineFit f = fit_affine_mv(child, xs, ys, macro_lib);
       next.push_back({std::move(child), f});
     }
     pop = std::move(next);
@@ -747,8 +847,9 @@ SymbolicTerm evolve_single_term(const std::vector<double>& xs, const std::vector
   return pop[0].term;
 }
 
-double fit_joint_hypothesis(SymbolicHypothesis& hyp, const std::vector<double>& xs,
-                            const std::vector<double>& ys) {
+double fit_joint_hypothesis_mv(SymbolicHypothesis& hyp, const std::vector<math::Vector>& xs,
+                               const std::vector<double>& ys,
+                               const std::vector<SymbolicTerm>* macro_lib) {
   const std::size_t N = xs.size();
   const std::size_t M = hyp.terms.size();
   const std::size_t P = M + 1;
@@ -759,7 +860,7 @@ double fit_joint_hypothesis(SymbolicHypothesis& hyp, const std::vector<double>& 
   for (std::size_t i = 0; i < N; ++i) {
     row[0] = 1.0;
     for (std::size_t m = 0; m < M; ++m) {
-      row[m + 1] = hyp.terms[m].eval(xs[i]);
+      row[m + 1] = hyp.terms[m].eval_mv(xs[i], macro_lib);
     }
     for (std::size_t r = 0; r < P; ++r) {
       Xty[r] += row[r] * ys[i];
@@ -768,7 +869,7 @@ double fit_joint_hypothesis(SymbolicHypothesis& hyp, const std::vector<double>& 
       }
     }
   }
-  for (std::size_t r = 0; r < P; ++r) XtX[r][r] += 1e-8;
+  for (std::size_t r = 0; r < P; ++r) XtX[r][r] += (r == 0 ? 1e-6 : 1e-3);
   const auto coef = solve_linear_system(XtX, Xty);
   hyp.bias = coef[0];
   for (std::size_t m = 0; m < M; ++m) {
@@ -777,29 +878,114 @@ double fit_joint_hypothesis(SymbolicHypothesis& hyp, const std::vector<double>& 
 
   double sse = 0.0;
   for (std::size_t i = 0; i < N; ++i) {
-    const double err = hyp.eval(xs[i]) - ys[i];
+    const double err = hyp.eval_mv(xs[i], macro_lib) - ys[i];
     sse += err * err;
   }
   hyp.mse = sse / static_cast<double>(N);
   std::size_t c_cnt = 0;
-  for (const auto& t : hyp.terms) c_cnt += t.const_count();
+  double instab_pen = 0.0;
+  for (const auto& t : hyp.terms) {
+    c_cnt += t.const_count();
+    instab_pen += structural_instability_penalty(t, t.root, 0);
+  }
   const double k_eff = 1.0 + static_cast<double>(M) + static_cast<double>(c_cnt) +
-                       0.30 * static_cast<double>(hyp.total_complexity());
+                       0.30 * static_cast<double>(hyp.total_complexity()) + instab_pen;
   hyp.bic = static_cast<double>(N) * std::log(std::max(hyp.mse, 1e-12)) +
             k_eff * std::log(static_cast<double>(N));
   return hyp.mse;
 }
 
+SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& xs,
+                                               const std::vector<double>& ys,
+                                               std::size_t var_dim,
+                                               const std::vector<SymbolicTerm>* macro_lib,
+                                               int max_depth,
+                                               std::size_t max_nodes,
+                                               std::size_t pop_size,
+                                               std::size_t gens,
+                                               std::size_t max_terms,
+                                               math::DeterministicRng& rng) {
+  const std::size_t N = xs.size();
+  double my = 0.0;
+  for (double y : ys) my += y;
+  my /= static_cast<double>(N);
+  double sse0 = 0.0;
+  for (double y : ys) sse0 += (y - my) * (y - my);
+
+  SymbolicHypothesis best;
+  best.bias = my;
+  best.mse = sse0 / static_cast<double>(N);
+  best.bic = static_cast<double>(N) * std::log(std::max(best.mse, 1e-12)) +
+             std::log(static_cast<double>(N));
+
+  std::vector<double> residual = ys;
+  SymbolicHypothesis current;
+  current.bias = 0.0;
+
+  for (std::size_t round = 0; round < std::max<std::size_t>(1, max_terms); ++round) {
+    AffineFit fit;
+    SymbolicTerm new_term = evolve_single_term_mv(xs, residual, var_dim, macro_lib, max_depth,
+                                                  max_nodes, pop_size, gens, rng, fit);
+    if (!std::isfinite(fit.mse)) {
+      break;
+    }
+
+    SymbolicHypothesis cand = current;
+    cand.terms.push_back(std::move(new_term));
+    fit_joint_hypothesis_mv(cand, xs, ys, macro_lib);
+
+    if (!cand.terms.empty()) {
+      std::vector<double> partial_res(N);
+      for (std::size_t i = 0; i < N; ++i) {
+        double other = cand.bias;
+        for (std::size_t m = 0; m + 1 < cand.terms.size(); ++m) {
+          other += cand.terms[m].weight * cand.terms[m].eval_mv(xs[i], macro_lib);
+        }
+        partial_res[i] = ys[i] - other;
+      }
+      tune_term_constants_mv(cand.terms.back(), xs, partial_res, macro_lib);
+      fit_joint_hypothesis_mv(cand, xs, ys, macro_lib);
+    }
+
+    if (cand.bic + 0.5 < best.bic) {
+      best = cand;
+      current = std::move(cand);
+      for (std::size_t i = 0; i < N; ++i) {
+        residual[i] = ys[i] - current.eval_mv(xs[i], macro_lib);
+      }
+      if (best.mse < 1e-5) {
+        break;
+      }
+    } else {
+      break;
+    }
+  }
+  return best;
+}
+
 }  // namespace
 
 double SymbolicTerm::eval(double x) const noexcept {
-  return eval_sym_node(nodes, root, x);
+  return eval_sym_node_mv(nodes, root, &x, 1, nullptr, 0);
+}
+
+double SymbolicTerm::eval_mv(const math::Vector& xs,
+                             const std::vector<SymbolicTerm>* macro_lib) const noexcept {
+  return eval_sym_node_mv(nodes, root, xs.data(), xs.size(), macro_lib, 0);
 }
 
 std::size_t SymbolicTerm::const_count() const noexcept {
   std::size_t cnt = 0;
   for (const auto& n : nodes) {
     if (n.op == SymOp::Const) ++cnt;
+  }
+  return cnt;
+}
+
+std::size_t SymbolicTerm::macro_count() const noexcept {
+  std::size_t cnt = 0;
+  for (const auto& n : nodes) {
+    if (n.op == SymOp::MacroCall) ++cnt;
   }
   return cnt;
 }
@@ -812,6 +998,15 @@ double SymbolicHypothesis::eval(double x) const noexcept {
   double s = bias;
   for (const auto& t : terms) {
     s += t.weight * t.eval(x);
+  }
+  return s;
+}
+
+double SymbolicHypothesis::eval_mv(const math::Vector& xs,
+                                   const std::vector<SymbolicTerm>* macro_lib) const noexcept {
+  double s = bias;
+  for (const auto& t : terms) {
+    s += t.weight * t.eval_mv(xs, macro_lib);
   }
   return s;
 }
@@ -842,62 +1037,110 @@ SymbolicHypothesis MathProcessor::discover_symbolic_law(const std::vector<double
   if (xs.size() != ys.size() || xs.empty()) {
     throw std::invalid_argument("discover_symbolic_law: invalid sample vectors");
   }
+  std::vector<math::Vector> x_mv;
+  x_mv.reserve(xs.size());
+  for (double x : xs) {
+    math::Vector v(1, x);
+    x_mv.push_back(std::move(v));
+  }
+  math::DeterministicRng rng(seed);
+  return run_boosted_symbolic_search(x_mv, ys, 1, &macro_library_, 3, 17, 56, 18, max_terms, rng);
+}
+
+std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothesis& hyp,
+                                                          std::size_t max_macros) {
+  std::size_t added = 0;
+  for (const auto& term : hyp.terms) {
+    if (term.nodes.size() < 3) continue;
+    std::vector<int> vars_used;
+    bool already_macro = false;
+    for (const auto& n : term.nodes) {
+      if (n.op == SymOp::MacroCall) already_macro = true;
+      if (n.op == SymOp::VarX) vars_used.push_back(n.var_idx);
+    }
+    if (already_macro || vars_used.empty()) continue;
+
+    bool single_var = true;
+    for (int v : vars_used) {
+      if (v != vars_used[0]) {
+        single_var = false;
+        break;
+      }
+    }
+
+    SymbolicTerm macro = compact_term(term.nodes, term.root, 1.0);
+    if (single_var) {
+      // Canonicalize single variable index to 0 so unary macro binds cleanly to any child expr u
+      for (auto& n : macro.nodes) {
+        if (n.op == SymOp::VarX) n.var_idx = 0;
+      }
+    }
+    const std::string mstr = macro.to_string();
+    bool dup = false;
+    for (const auto& existing : macro_library_) {
+      if (existing.to_string() == mstr) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup && macro.nodes.size() >= 3 && macro.nodes.size() <= 16) {
+      if (macro_library_.size() >= max_macros) {
+        macro_library_.erase(macro_library_.begin());
+      }
+      macro_library_.push_back(std::move(macro));
+      ++added;
+    }
+  }
+  return added;
+}
+
+SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<math::Vector>& xs,
+                                                            const std::vector<double>& ys,
+                                                            std::uint64_t seed,
+                                                            std::size_t base_max_terms,
+                                                            double inadequacy_var_ratio) {
+  if (xs.size() != ys.size() || xs.empty() || xs[0].empty()) {
+    throw std::invalid_argument("discover_multivariate_law: invalid sample vectors");
+  }
   const std::size_t N = xs.size();
+  const std::size_t D = xs[0].size();
   math::DeterministicRng rng(seed);
 
-  // Constant baseline BIC
   double my = 0.0;
   for (double y : ys) my += y;
   my /= static_cast<double>(N);
-  double sse0 = 0.0;
-  for (double y : ys) sse0 += (y - my) * (y - my);
-  SymbolicHypothesis best;
-  best.bias = my;
-  best.mse = sse0 / static_cast<double>(N);
-  best.bic = static_cast<double>(N) * std::log(std::max(best.mse, 1e-12)) +
-             std::log(static_cast<double>(N));
+  double var_y = 0.0;
+  for (double y : ys) var_y += (y - my) * (y - my);
+  var_y = std::max(1e-6, var_y / static_cast<double>(N));
 
-  std::vector<double> residual = ys;
-  SymbolicHypothesis current;
-  current.bias = 0.0;
+  // Pass 1: Baseline search over current library and standard depth/node budget
+  SymbolicHypothesis best =
+      run_boosted_symbolic_search(xs, ys, D, &macro_library_, 3, 18, 92, 26, base_max_terms, rng);
+  best.macro_library_size = macro_library_.size();
 
-  for (std::size_t round = 0; round < std::max<std::size_t>(1, max_terms); ++round) {
-    AffineFit fit;
-    SymbolicTerm new_term = evolve_single_term(xs, residual, rng, fit);
-    if (!std::isfinite(fit.mse)) {
-      break;
+  // Check representational inadequacy: unexplained variance ratio remains high
+  if (best.mse > inadequacy_var_ratio * var_y) {
+    best.inadequacy_detected = true;
+
+    // Extract any useful sub-structures found so far into macro library to elevate abstraction
+    extract_macros_from_hypothesis(best, 12);
+
+    // Pass 2: Expanded-depth & expanded-term search using abstracted macros + deeper compositional trees
+    SymbolicHypothesis expanded = run_boosted_symbolic_search(
+        xs, ys, D, &macro_library_, 4, 24, 96, 28, base_max_terms + 2, rng);
+    expanded.inadequacy_detected = true;
+    expanded.expanded_search_used = true;
+    expanded.macro_library_size = macro_library_.size();
+
+    if (expanded.bic < best.bic || expanded.mse < best.mse * 0.85) {
+      best = std::move(expanded);
     }
+  }
 
-    SymbolicHypothesis cand = current;
-    cand.terms.push_back(std::move(new_term));
-    fit_joint_hypothesis(cand, xs, ys);
-
-    // Joint constant polish across the newest term after linear combination
-    if (!cand.terms.empty()) {
-      std::vector<double> partial_res(N);
-      for (std::size_t i = 0; i < N; ++i) {
-        double other = cand.bias;
-        for (std::size_t m = 0; m + 1 < cand.terms.size(); ++m) {
-          other += cand.terms[m].weight * cand.terms[m].eval(xs[i]);
-        }
-        partial_res[i] = ys[i] - other;
-      }
-      tune_term_constants(cand.terms.back(), xs, partial_res);
-      fit_joint_hypothesis(cand, xs, ys);
-    }
-
-    if (cand.bic + 0.5 < best.bic) {
-      best = cand;
-      current = std::move(cand);
-      for (std::size_t i = 0; i < N; ++i) {
-        residual[i] = ys[i] - current.eval(xs[i]);
-      }
-      if (best.mse < 1e-5) {
-        break;
-      }
-    } else {
-      break;
-    }
+  // Promote validated structures into reusable macro library
+  if (best.mse < inadequacy_var_ratio * var_y) {
+    extract_macros_from_hypothesis(best, 12);
+    best.macro_library_size = macro_library_.size();
   }
   return best;
 }

@@ -62,6 +62,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
   rec.surprise_score = surprise;
   rec.timestamp_step = step;
 
+  const std::uint64_t inserted_id = rec.id;
   if (records_.size() < cfg_.max_patterns) {
     records_.push_back(std::move(rec));
   } else {
@@ -78,7 +79,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
     }
     records_[evict_idx] = std::move(rec);
   }
-  return records_.back().id;
+  return inserted_id;
 }
 
 double DenseAssociativeMemory::energy(const math::Vector& normalized_state) const {

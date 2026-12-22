@@ -13,6 +13,8 @@ namespace redqueen::engine {
 
 namespace {
 
+inline constexpr std::size_t kRawMetaDim = 12;
+
 neural::PredictiveCodingConfig make_pc_cfg(const RedQueenConfig& cfg) {
   neural::PredictiveCodingConfig p;
   p.layer_dims = {cfg.target_dim, cfg.pc_hidden_dim, cfg.obs_dim};
@@ -61,14 +63,29 @@ simulation::WorldModelConfig make_wm_cfg(const RedQueenConfig& cfg) {
   return w;
 }
 
+control::AdaptiveRepConfig make_rep_cfg(const RedQueenConfig& cfg) {
+  control::AdaptiveRepConfig r;
+  r.raw_dim = kRawMetaDim;
+  r.init_dim = std::clamp(cfg.meta_init_rep_dim, std::size_t{2}, cfg.meta_max_rep_dim);
+  r.min_dim = 2;
+  r.max_dim = std::max(cfg.meta_max_rep_dim, std::size_t{8});
+  r.growth_residual_thresh = 0.22;
+  r.prune_var_thresh = 4e-4;
+  r.seed = cfg.seed + 15;
+  return r;
+}
+
 control::ControllerConfig make_ctrl_cfg(const RedQueenConfig& cfg) {
   control::ControllerConfig c;
-  c.state_feature_dim = 8;
-  c.hidden_dim = 24;
+  c.state_feature_dim = std::max(cfg.meta_max_rep_dim, std::size_t{8});
+  c.hidden_dim = 32;
   c.num_actions = 7;
-  c.lr_actor = 0.08;
-  c.lr_critic = 0.10;
+  c.continuous_gain_dim = control::kNumCognitiveGains;
+  c.max_strategies = cfg.budget.max_strategies;
+  c.lr_actor = 0.14;
+  c.lr_critic = 0.15;
   c.gamma = 0.85;
+  c.trace_lambda = 0.65;
   c.seed = cfg.seed + 5;
   return c;
 }
@@ -95,6 +112,28 @@ double sq_dist(const math::Vector& a, const math::Vector& b) {
   return s;
 }
 
+math::Vector strategy_to_gains(CognitiveStrategy s) {
+  math::Vector g(control::kNumCognitiveGains, 0.0);
+  if (s == CognitiveStrategy::FastAssociativeRecall) {
+    g[0] = 0.95; g[1] = 0.05; g[2] = 0.0; g[3] = 0.0; g[4] = 0.0; g[5] = 0.0;
+  } else if (s == CognitiveStrategy::PredictiveInference) {
+    g[0] = 0.10; g[1] = 0.90; g[2] = 0.0; g[3] = 0.05; g[4] = 0.45; g[5] = 0.10;
+  } else if (s == CognitiveStrategy::DeliberateSimulation) {
+    g[0] = 0.10; g[1] = 0.70; g[2] = 0.95; g[3] = 0.05; g[4] = 0.35; g[5] = 0.40;
+  } else {
+    g[0] = 0.05; g[1] = 0.75; g[2] = 0.10; g[3] = 0.95; g[4] = 0.55; g[5] = 0.35;
+  }
+  return g;
+}
+
+CognitiveStrategy gains_to_dominant_summary(const math::Vector& g) {
+  if (g.size() < 4) return CognitiveStrategy::PredictiveInference;
+  if (g[3] > 0.55 && g[3] >= g[2] && g[3] >= g[0]) return CognitiveStrategy::HypothesisRevision;
+  if (g[2] > 0.55 && g[2] >= g[0]) return CognitiveStrategy::DeliberateSimulation;
+  if (g[0] > 0.55 && g[0] > g[1] + 0.05) return CognitiveStrategy::FastAssociativeRecall;
+  return CognitiveStrategy::PredictiveInference;
+}
+
 }  // namespace
 
 double ActiveHypothesis::eval_scalar(double x) const noexcept {
@@ -103,6 +142,18 @@ double ActiveHypothesis::eval_scalar(double x) const noexcept {
   }
   if (kind == HypothesisKind::SymbolicExpression) {
     return symbolic.eval(x);
+  }
+  return 0.0;
+}
+
+double ActiveHypothesis::eval_obs(
+    const math::Vector& obs,
+    const std::vector<reasoning::MathProcessor::SymbolicTerm>* macro_lib) const noexcept {
+  if (kind == HypothesisKind::PolynomialLaw) {
+    return poly.eval(obs.empty() ? 0.0 : obs[0]);
+  }
+  if (kind == HypothesisKind::SymbolicExpression) {
+    return symbolic.eval_mv(obs, macro_lib);
   }
   return 0.0;
 }
@@ -126,13 +177,21 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
       cls_(make_dam_cfg(cfg), make_pc_cfg(cfg), cfg.seed + 6),
       vsa_(reasoning::VsaConfig{cfg.vsa_dim, cfg.seed + 7}),
       world_model_(make_wm_cfg(cfg)),
+      rep_encoder_(make_rep_cfg(cfg)),
       controller_(make_ctrl_cfg(cfg)),
       self_eval_(0.12, 2.2),
       vsa_kb_(cfg.vsa_dim, 0.0),
       vsa_proj_(make_vsa_proj(cfg)),
       prev_obs_(cfg.obs_dim, 0.0),
       prev_spike_pred_(cfg.target_dim, 0.0),
-      prev_meta_feat_(8, 0.0) {}
+      prev_cfc_pred_(cfg.target_dim, 0.0),
+      prev_meta_feat_(make_ctrl_cfg(cfg).state_feature_dim, 0.0),
+      prev_meta_gains_(control::kNumCognitiveGains, 0.5),
+      obs_min_(cfg.obs_dim, 0.0),
+      obs_max_(cfg.obs_dim, 0.0),
+      obs_mean_(cfg.obs_dim, 0.0),
+      obs_m2_(cfg.obs_dim, 0.0),
+      active_subgoal_(cfg.obs_dim, 0.0) {}
 
 void RedQueenAgent::reset_temporal_state() {
   cfc_core_.reset_state();
@@ -140,16 +199,31 @@ void RedQueenAgent::reset_temporal_state() {
   world_model_.reset_state();
   controller_.reset_traces();
   has_prev_meta_ = false;
+  prev_utility_ = 0.0;
   has_prev_concept_ = false;
   has_prev_obs_ = false;
+  has_prev_goal_dist_ = false;
+  has_prev_subgoal_dist_ = false;
 }
 
 void RedQueenAgent::reset_hypothesis_state() {
   active_hyp_ = ActiveHypothesis{};
-  hyp_xs_.clear();
+  hyp_obs_.clear();
   hyp_ys_.clear();
   hyp_err_ema_ = 0.01;
   collecting_post_falsification_ = false;
+}
+
+void RedQueenAgent::reset_subgoal_state() {
+  active_subgoal_.zero();
+  has_active_subgoal_ = false;
+  has_prev_goal_dist_ = false;
+  goal_stagnation_steps_ = 0;
+  prev_subgoal_dist_ = 0.0;
+  has_prev_subgoal_dist_ = false;
+  subgoal_stagnation_steps_ = 0;
+  subgoal_active_steps_ = 0;
+  subgoal_replans_ = 0;
 }
 
 math::Vector RedQueenAgent::project_vector_to_vsa(const math::Vector& v) const {
@@ -165,37 +239,92 @@ math::Vector RedQueenAgent::project_vector_to_vsa(const math::Vector& v) const {
   return out;
 }
 
+void RedQueenAgent::merge_or_prune_concepts() {
+  if (concepts_.size() < 2) {
+    return;
+  }
+  // 1) Merge nearly redundant prototypes
+  for (std::size_t i = 0; i < concepts_.size(); ++i) {
+    for (std::size_t j = i + 1; j < concepts_.size();) {
+      const double per_dim_sq = sq_dist(concepts_[i].obs_centroid, concepts_[j].obs_centroid) /
+                                static_cast<double>(std::max<std::size_t>(1, cfg_.obs_dim));
+      if (per_dim_sq < 0.04) {
+        const double w_tot = static_cast<double>(concepts_[i].activation_count + concepts_[j].activation_count);
+        const double wi = static_cast<double>(concepts_[i].activation_count) / std::max(1.0, w_tot);
+        const double wj = 1.0 - wi;
+        for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+          concepts_[i].obs_centroid[d] = wi * concepts_[i].obs_centroid[d] + wj * concepts_[j].obs_centroid[d];
+        }
+        for (std::size_t d = 0; d < cfg_.latent_dim; ++d) {
+          concepts_[i].latent_centroid[d] =
+              wi * concepts_[i].latent_centroid[d] + wj * concepts_[j].latent_centroid[d];
+        }
+        concepts_[i].activation_count += concepts_[j].activation_count;
+        concepts_[i].transition_novelty =
+            std::max(concepts_[i].transition_novelty, concepts_[j].transition_novelty);
+        concepts_[i].last_active_step = std::max(concepts_[i].last_active_step, concepts_[j].last_active_step);
+        concepts_.erase(concepts_.begin() + static_cast<std::ptrdiff_t>(j));
+      } else {
+        ++j;
+      }
+    }
+  }
+  // 2) Evict lowest-utility stale prototype only when hitting configurable CognitiveBudget ceiling
+  while (concepts_.size() > cfg_.budget.max_concept_prototypes) {
+    std::size_t worst_idx = 0;
+    double worst_score = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < concepts_.size(); ++i) {
+      const double age = static_cast<double>(step_count_ - concepts_[i].last_active_step);
+      const double score = static_cast<double>(concepts_[i].activation_count) +
+                           15.0 * concepts_[i].transition_novelty - 0.02 * age;
+      if (score < worst_score) {
+        worst_score = score;
+        worst_idx = i;
+      }
+    }
+    concepts_.erase(concepts_.begin() + static_cast<std::ptrdiff_t>(worst_idx));
+  }
+}
+
 std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
                                                  const math::Vector& latent,
                                                  const math::Vector* target_opt,
                                                  double resonance_threshold, bool allow_mint,
+                                                 double novelty_signal,
                                                  double& out_sim, bool& out_minted,
                                                  bool& out_vsa_bound) {
   out_sim = 0.0;
   out_minted = false;
   out_vsa_bound = false;
 
-  std::size_t best_id = 0;
+  std::size_t best_pos = 0;
   double best_sim = -1.0;
 
   for (std::size_t i = 0; i < concepts_.size(); ++i) {
-    const double cos_obs = std::max(0.0, math::cosine_similarity(obs.span(), concepts_[i].obs_centroid.span()));
+    const double cos_obs =
+        std::max(0.0, math::cosine_similarity(obs.span(), concepts_[i].obs_centroid.span()));
     const double per_dim_sq = sq_dist(obs, concepts_[i].obs_centroid) /
                               static_cast<double>(std::max<std::size_t>(1, cfg_.obs_dim));
-    const double rbf = std::exp(-per_dim_sq / 0.35);
+    const double bw = std::clamp(concepts_[i].radius_ema, 0.12, 1.25);
+    const double rbf = std::exp(-per_dim_sq / bw);
     const double sim = 0.55 * rbf + 0.45 * cos_obs;
     if (sim > best_sim) {
       best_sim = sim;
-      best_id = i;
+      best_pos = i;
     }
   }
 
-  std::size_t active_id = 0;
+  std::size_t active_pos = 0;
   if (!concepts_.empty() && best_sim >= resonance_threshold) {
-    active_id = best_id;
+    active_pos = best_pos;
     out_sim = best_sim;
-    ConceptPrototype& cp = concepts_[active_id];
+    ConceptPrototype& cp = concepts_[active_pos];
     ++cp.activation_count;
+    cp.last_active_step = step_count_;
+    cp.transition_novelty = 0.75 * cp.transition_novelty + 0.25 * novelty_signal;
+    const double per_dim_sq = sq_dist(obs, cp.obs_centroid) /
+                              static_cast<double>(std::max<std::size_t>(1, cfg_.obs_dim));
+    cp.radius_ema = 0.90 * cp.radius_ema + 0.10 * std::clamp(per_dim_sq * 1.6 + 0.18, 0.12, 1.2);
     const double alpha = std::clamp(1.0 / static_cast<double>(cp.activation_count), 0.05, 0.25);
     for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
       cp.obs_centroid[d] += alpha * (obs[d] - cp.obs_centroid[d]);
@@ -208,68 +337,78 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
         cp.expected_target[d] += alpha * ((*target_opt)[d] - cp.expected_target[d]);
       }
     }
-  } else if (allow_mint && concepts_.size() < 64) {
+  } else if (allow_mint) {
     ConceptPrototype cp;
-    cp.id = concepts_.size();
+    cp.id = next_concept_id_++;
     cp.symbol_name = "CONCEPT_" + std::to_string(cp.id);
     cp.obs_centroid = obs;
     cp.latent_centroid = latent;
     cp.expected_target = (target_opt && target_opt->size() == cfg_.target_dim)
                              ? *target_opt
                              : math::Vector(cfg_.target_dim, 0.0);
+    cp.radius_ema = 0.35;
+    cp.transition_novelty = novelty_signal;
     cp.activation_count = 1;
+    cp.last_active_step = step_count_;
     concepts_.push_back(std::move(cp));
-    active_id = concepts_.back().id;
+    if (concepts_.size() > cfg_.budget.max_concept_prototypes) {
+      merge_or_prune_concepts();
+    }
+    active_pos = concepts_.size() - 1;
     out_sim = 1.0;
     out_minted = true;
 
-    // Bind autonomous concept symbol with its hyperdimensional sensory projection in VSA KB
     const math::Vector vsa_sig = project_vector_to_vsa(obs);
     const math::Vector bound =
-        vsa_.bind(vsa_.symbol(concepts_[active_id].symbol_name), vsa_.permute(vsa_sig, 1));
+        vsa_.bind(vsa_.symbol(concepts_[active_pos].symbol_name), vsa_.permute(vsa_sig, 1));
     math::axpy(1.0, bound.span(), vsa_kb_.span());
     has_vsa_kb_ = true;
     out_vsa_bound = true;
 
-    // Write newly minted concept latent representation to gated Working Memory
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
     const std::size_t copy_n = std::min(cfg_.wm_dim, latent.size());
     for (std::size_t d = 0; d < copy_n; ++d) wm_vec[d] = latent[d];
     const std::size_t slot = working_memory_.select_eviction_slot();
     working_memory_.write_slot(slot, wm_vec, 1.0, 1.5, step_count_);
   } else if (!concepts_.empty()) {
-    active_id = best_id;
+    active_pos = best_pos;
     out_sim = best_sim;
+    concepts_[active_pos].last_active_step = step_count_;
   }
 
-  // Automatically record concept transition relations into VSA KB when transitioning between concepts
-  if (!concepts_.empty() && has_prev_concept_ && prev_concept_id_ != active_id &&
-      prev_concept_id_ < concepts_.size() && active_id < concepts_.size()) {
+  if (!concepts_.empty() && has_prev_concept_ && prev_concept_id_ != active_pos &&
+      prev_concept_id_ < concepts_.size() && active_pos < concepts_.size()) {
     const math::Vector tr = vsa_.encode_relation(
-        concepts_[prev_concept_id_].symbol_name, "TRANSITS_TO", concepts_[active_id].symbol_name);
+        concepts_[prev_concept_id_].symbol_name, "TRANSITS_TO", concepts_[active_pos].symbol_name);
     math::axpy(1.0, tr.span(), vsa_kb_.span());
     has_vsa_kb_ = true;
     out_vsa_bound = true;
   }
   if (!concepts_.empty()) {
-    prev_concept_id_ = active_id;
+    prev_concept_id_ = active_pos;
     has_prev_concept_ = true;
   }
-  return active_id;
+  return active_pos;
 }
 
-void RedQueenAgent::revise_hypothesis_bic() {
-  if (hyp_xs_.size() < 6 || hyp_xs_.size() != hyp_ys_.size()) {
+void RedQueenAgent::revise_hypothesis_open_ended() {
+  if (hyp_obs_.size() < 6 || hyp_obs_.size() != hyp_ys_.size()) {
     return;
   }
+  // Baseline 1D polynomial over primary coordinate for parsimony BIC comparison
+  std::vector<double> x0s(hyp_obs_.size());
+  for (std::size_t i = 0; i < hyp_obs_.size(); ++i) {
+    x0s[i] = hyp_obs_[i].empty() ? 0.0 : hyp_obs_[i][0];
+  }
   const reasoning::PolynomialHypothesis poly =
-      math_proc_.discover_polynomial_law(hyp_xs_, hyp_ys_, 3, 1e-6);
+      math_proc_.discover_polynomial_law(x0s, hyp_ys_, 3, 1e-6);
 
-  // Open-ended evolutionary AST symbolic synthesis (no hardcoded trigonometric/rational templates)
+  // Full Multivariate Open-Ended AST + Inadequacy Expansion + Reusable Macro Library
   const std::uint64_t sym_seed = cfg_.seed + 7919ULL * (active_hyp_.revisions_count + 1ULL) + step_count_;
   const reasoning::MathProcessor::SymbolicHypothesis sym =
-      math_proc_.discover_symbolic_law(hyp_xs_, hyp_ys_, sym_seed, 3);
+      math_proc_.discover_multivariate_law(hyp_obs_, hyp_ys_, sym_seed, 3, 0.08);
 
+  active_hyp_.inadequacy_triggered = sym.inadequacy_detected;
   if (sym.bic + 1e-3 < poly.bic && sym.mse < poly.mse * 0.95) {
     active_hyp_.kind = HypothesisKind::SymbolicExpression;
     active_hyp_.symbolic = sym;
@@ -299,16 +438,30 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
   ++step_count_;
   sim_time_sec_ += std::max(dt, 1e-6);
 
-  // 1) Continuous-time latent integration + spiking eligibility trace update
-  math::Vector latent_state(cfg_.latent_dim, 0.0);
-  cfc_core_.step(observation, dt, latent_state);
+  // 1) All 3 Neural Cores step forward AND produce predictions
+  math::Vector cfc_pred(cfg_.target_dim, 0.0);
+  cfc_core_.predict_output(observation, dt, cfc_pred);
+  math::Vector latent_state = cfc_core_.hidden_state();
 
   math::Vector spike_pred(cfg_.target_dim, 0.0);
   eprop_core_.step(observation, spike_pred);
 
-  // 2) Hierarchical top-down prediction & prediction error calculation
+  math::Vector pc_pred(cfg_.target_dim, 0.0);
+  pc_net_.predict(observation, pc_pred);
+
+  // 3-Way Inverse-Variance Precision-Weighted Neural Fusion (PC + Spiking ALIF + Continuous CfC)
+  const double inv_pc = 1.0 / ((pc_err_ema_ + 1e-3) * (pc_err_ema_ + 1e-3));
+  const double inv_sp = 1.0 / ((eprop_err_ema_ + 1e-3) * (eprop_err_ema_ + 1e-3));
+  const double inv_cf = 1.0 / ((cfc_err_ema_ + 1e-3) * (cfc_err_ema_ + 1e-3));
+  const double inv_sum = inv_pc + inv_sp + inv_cf;
+  const double w_pc = inv_pc / inv_sum;
+  const double w_sp = inv_sp / inv_sum;
+  const double w_cf = inv_cf / inv_sum;
+
   math::Vector pred(cfg_.target_dim, 0.0);
-  pc_net_.predict(observation, pred);
+  for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+    pred[d] = w_pc * pc_pred[d] + w_sp * spike_pred[d] + w_cf * cfc_pred[d];
+  }
 
   math::Vector err(cfg_.target_dim, 0.0);
   math::sub(target.span(), pred.span(), err.span());
@@ -319,17 +472,22 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
   res.state.step_index = step_count_;
   res.state.sim_time_sec = sim_time_sec_;
   res.state.latent = std::move(latent_state);
-  res.state.prediction = std::move(pred);
-  res.state.error = std::move(err);
+  res.state.prediction = pred;
+  res.state.error = err;
   res.state.free_energy = fe;
   res.prediction_mse = pre_mse;
 
-  // 3) Self-evaluation & surprise/regime-shift detection
+  // Update 3-way neural precision EMAs causally after predicting
+  pc_err_ema_ = 0.85 * pc_err_ema_ + 0.15 * math::mse_loss(pc_pred.span(), target.span());
+  eprop_err_ema_ = 0.85 * eprop_err_ema_ + 0.15 * math::mse_loss(spike_pred.span(), target.span());
+  cfc_err_ema_ = 0.85 * cfc_err_ema_ + 0.15 * math::mse_loss(cfc_pred.span(), target.span());
+
+  // 2) Self-evaluation & surprise/regime-shift detection
   res.eval = self_eval_.evaluate(res.state);
   res.action = controller_.select_action(res.state, res.eval);
   res.plasticity = self_eval_.suggest_plasticity(res.eval, enable_plasticity ? base_lr : 0.0);
 
-  // 4) Working memory decay + salience-gated slot update
+  // 3) Working memory decay + salience-gated slot update
   working_memory_.decay_step(res.action == arch::ControlAction::MaintainWorkingMemory ? 0.02 : 0.0);
   if (res.eval.anomaly_detected || res.action == arch::ControlAction::EncodeWorkingMemory) {
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
@@ -340,12 +498,13 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     working_memory_.write_slot(slot, wm_vec, gate, 1.0 + res.eval.surprise_spike, step_count_);
   }
 
-  // 5) Surprise-modulated local plasticity across Predictive Coding, e-prop, and CLS Hippocampus
+  // 4) Surprise-modulated local plasticity across ALL 3 Neural Cores + CLS + Structural Plasticity
   double post_mse = pre_mse;
   if (enable_plasticity && res.plasticity.learning_rate > 0.0) {
     const double eff_lr = res.plasticity.learning_rate;
     pc_net_.learn_step(observation, target, eff_lr);
     eprop_core_.learn_after_step(target, eff_lr * 0.2, eff_lr * 0.4);
+    cfc_core_.online_learn_step(observation, dt, target, eff_lr * 0.5, eff_lr * 0.12);
 
     const std::size_t replay_k = res.eval.anomaly_detected ? 4 : 2;
     cls_.learn_experience(observation, target, eff_lr, replay_k, step_count_);
@@ -353,10 +512,17 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     if (res.plasticity.consolidate_enabled || (step_count_ % 20 == 0)) {
       cls_.consolidate_replay(4, eff_lr * 0.5);
     }
+    if (step_count_ % 25 == 0) {
+      eprop_core_.structural_plasticity_step();
+    }
 
-    math::Vector pred_after(cfg_.target_dim, 0.0);
-    pc_net_.predict(observation, pred_after);
-    post_mse = math::mse_loss(pred_after.span(), target.span());
+    math::Vector pc_after(cfg_.target_dim, 0.0);
+    pc_net_.predict(observation, pc_after);
+    math::Vector fused_after(cfg_.target_dim, 0.0);
+    for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+      fused_after[d] = w_pc * pc_after[d] + w_sp * spike_pred[d] + w_cf * cfc_pred[d];
+    }
+    post_mse = math::mse_loss(fused_after.span(), target.span());
   }
 
   res.post_update_mse = post_mse;
@@ -382,10 +548,29 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   ++step_count_;
   sim_time_sec_ += std::max(input.dt, 1e-6);
 
+  // Update learned continuous observation manifold bounds & Welford stats online (zero hardcoded bounds!)
+  ++obs_count_;
+  if (!has_obs_bounds_) {
+    obs_min_ = input.observation;
+    obs_max_ = input.observation;
+    obs_mean_ = input.observation;
+    obs_m2_.zero();
+    has_obs_bounds_ = true;
+  } else {
+    const double inv_n = 1.0 / static_cast<double>(obs_count_);
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      obs_min_[d] = std::min(obs_min_[d], input.observation[d]);
+      obs_max_[d] = std::max(obs_max_[d], input.observation[d]);
+      const double delta = input.observation[d] - obs_mean_[d];
+      obs_mean_[d] += delta * inv_n;
+      const double delta2 = input.observation[d] - obs_mean_[d];
+      obs_m2_[d] += delta * delta2;
+    }
+  }
+
   DeliberationResult out;
 
-  // 0) Targetless Causal Self-Supervision: when target is empty and obs_dim == target_dim,
-  //    use incoming observation as the self-supervised next-step target for prev_obs_.
+  // 0) Targetless Causal Self-Supervision (predicting prev_obs_ -> incoming observation)
   const bool self_sup_active =
       !has_ext_target && input.enable_plasticity && has_prev_obs_ && (cfg_.obs_dim == cfg_.target_dim);
   if (self_sup_active) {
@@ -395,12 +580,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (input.use_spiking_pathway) {
       eprop_core_.learn_after_step(input.observation, eff_lr * 0.25, eff_lr * 0.45);
     }
+    if (input.use_cfc_pathway) {
+      cfc_core_.online_learn_step(prev_obs_, input.dt, input.observation, eff_lr * 0.5, eff_lr * 0.12);
+    }
     cls_.learn_experience(prev_obs_, input.observation, eff_lr, 2, step_count_);
   }
 
-  // 1) Continuous-time latent dynamics + spiking eligibility + predictive coding prior
-  math::Vector latent_state(cfg_.latent_dim, 0.0);
-  cfc_core_.step(input.observation, input.dt, latent_state);
+  // 1) All 3 Neural Cores step & produce predictions: CfC continuous + ALIF spiking + Predictive Coding
+  math::Vector cfc_pred(cfg_.target_dim, 0.0);
+  if (input.use_cfc_pathway) {
+    cfc_core_.predict_output(input.observation, input.dt, cfc_pred);
+  } else {
+    cfc_core_.step(input.observation, input.dt, cfc_pred);
+  }
+  math::Vector latent_state = cfc_core_.hidden_state();
 
   math::Vector spike_pred(cfg_.target_dim, 0.0);
   if (input.use_spiking_pathway) {
@@ -411,61 +604,82 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   math::Vector pc_pred(cfg_.target_dim, 0.0);
   pc_net_.predict(input.observation, pc_pred);
 
-  // Precision-weighted neural fusion (Rao & Ballard / Kalman precision gating between PC & ALIF e-prop)
-  double w_spike = 0.0;
-  if (input.use_spiking_pathway) {
-    const double inv_pc = 1.0 / (pc_err_ema_ + 1e-3);
-    const double inv_sp = 1.0 / (eprop_err_ema_ + 1e-3);
-    w_spike = inv_sp / (inv_pc + inv_sp);
-  }
-  out.spiking_weight = w_spike;
+  // 3-Way Inverse-Variance Precision-Weighted Neural Fusion
+  const double inv_pc = 1.0 / ((pc_err_ema_ + 1e-3) * (pc_err_ema_ + 1e-3));
+  const double inv_sp = input.use_spiking_pathway
+                            ? (1.0 / ((eprop_err_ema_ + 1e-3) * (eprop_err_ema_ + 1e-3)))
+                            : 0.0;
+  const double inv_cf = input.use_cfc_pathway
+                            ? (1.0 / ((cfc_err_ema_ + 1e-3) * (cfc_err_ema_ + 1e-3)))
+                            : 0.0;
+  const double inv_sum = std::max(1e-9, inv_pc + inv_sp + inv_cf);
+  const double w_pc = inv_pc / inv_sum;
+  const double w_sp = inv_sp / inv_sum;
+  const double w_cf = inv_cf / inv_sum;
+
+  out.pc_weight = w_pc;
+  out.spiking_weight = w_sp;
+  out.cfc_weight = w_cf;
 
   math::Vector neural_pred(cfg_.target_dim, 0.0);
   for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
-    neural_pred[d] = (1.0 - w_spike) * pc_pred[d] + w_spike * spike_pred[d];
+    neural_pred[d] = w_pc * pc_pred[d] + w_sp * spike_pred[d] + w_cf * cfc_pred[d];
   }
 
-  // 2) Probe Hippocampal DAM familiarity & emergent Concept Inventory
+  // 2) Probe Hippocampal DAM familiarity & World Model epistemic uncertainty
   math::Vector dam_key, dam_val(cfg_.target_dim, 0.0);
   double dam_energy = 0.0, dam_cos = 0.0;
   const bool dam_hit =
       cls_.hippocampus().recall_full(input.observation, dam_key, dam_val, dam_energy, dam_cos);
-  out.dam_familiarity = dam_hit ? (std::clamp(dam_cos, 0.0, 1.0) * std::clamp(dam_cos, 0.0, 1.0)) : 0.0;
+  out.dam_familiarity =
+      dam_hit ? (std::clamp(dam_cos, 0.0, 1.0) * std::clamp(dam_cos, 0.0, 1.0)) : 0.0;
 
-  // Epistemic uncertainty from CfC-RSSM World Model prior/posterior KL
-  if (input.prev_action.size() == cfg_.action_dim) {
-    if (!has_ext_target && input.enable_plasticity && has_prev_obs_) {
-      const double intrinsic_rew = -std::min(5.0, world_model_.epistemic_novelty(input.observation));
-      world_model_.observe_and_learn(input.prev_action, input.observation, intrinsic_rew,
-                                     input.dt, input.base_lr * 0.25);
+  if (input.prev_action.size() == cfg_.action_dim && has_prev_obs_) {
+    if (input.enable_plasticity) {
+      const double wm_rew =
+          has_ext_target ? input.prev_reward
+                         : (input.prev_reward - std::min(5.0, world_model_.epistemic_novelty(input.observation)));
+      world_model_.observe_and_learn(input.prev_action, input.observation, wm_rew, input.dt,
+                                     input.base_lr * 0.25);
     } else {
       world_model_.observe(input.prev_action, input.observation, input.dt);
     }
+  } else {
+    // Anchor RSSM posterior state cleanly at episode start or initial observation
+    world_model_.observe_initial(input.observation);
   }
   const double prior_std = world_model_.estimate_prior_uncertainty();
   const double ep_kl = world_model_.epistemic_novelty(input.observation);
   out.epistemic_uncertainty = prior_std + 0.2 * std::tanh(ep_kl);
 
-  // 3) Concept formation / resonance binding across WM + VSA (NO current target leakage before prediction!)
+  // 3) Concept formation / resonance binding across WM + VSA
+  const double obs_jump =
+      has_prev_obs_ ? std::sqrt(sq_dist(input.observation, prev_obs_)) : 0.0;
+  const double transition_nov = std::tanh(ep_kl) + 0.25 * std::tanh(obs_jump);
   double concept_sim = 0.0;
   bool concept_minted = false;
   bool vsa_bound = false;
-  out.active_concept_id =
-      match_or_form_concept(input.observation, latent_state, nullptr,
-                            input.concept_resonance_threshold, input.allow_concept_minting,
-                            concept_sim, concept_minted, vsa_bound);
+  out.active_concept_id = match_or_form_concept(
+      input.observation, latent_state, nullptr, input.concept_resonance_threshold,
+      input.allow_concept_minting, transition_nov, concept_sim, concept_minted, vsa_bound);
   out.has_active_concept = !concepts_.empty();
   out.concept_minted = concept_minted;
   out.concept_similarity = concept_sim;
   out.used_vsa_binding = vsa_bound;
 
-  // 4) Preliminary error & SelfEvaluator appraisal
+  // 4) Preliminary prediction (neural vs active multivariate/symbolic hypothesis) & SelfEvaluator
   math::Vector initial_pred = neural_pred;
-  if (input.has_scalar_probe && active_hyp_.kind != HypothesisKind::NeuralPredictive) {
-    out.scalar_prediction = active_hyp_.eval_scalar(input.scalar_probe);
-    initial_pred[0] = out.scalar_prediction;
+  math::Vector hyp_probe =
+      input.has_scalar_probe ? math::Vector(1, input.scalar_probe) : input.observation;
+  if (active_hyp_.kind != HypothesisKind::NeuralPredictive) {
+    out.scalar_prediction = input.has_scalar_probe
+                                ? active_hyp_.eval_scalar(input.scalar_probe)
+                                : active_hyp_.eval_obs(hyp_probe, &math_proc_.macro_library());
+    if (!initial_pred.empty()) {
+      initial_pred[0] = out.scalar_prediction;
+    }
   } else {
-    out.scalar_prediction = neural_pred[0];
+    out.scalar_prediction = neural_pred.empty() ? 0.0 : neural_pred[0];
   }
 
   math::Vector err(cfg_.target_dim, 0.0);
@@ -474,15 +688,18 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     math::sub(input.target.span(), initial_pred.span(), err.span());
     pre_mse = math::mse_loss(initial_pred.span(), input.target.span());
   } else if (self_sup_active) {
-    // Evaluate current self-prediction vs current observation (pre-update prediction error)
     math::Vector prev_pred_pc(cfg_.target_dim, 0.0);
     pc_net_.predict(prev_obs_, prev_pred_pc);
     math::sub(input.observation.span(), prev_pred_pc.span(), err.span());
     const double pc_ss_mse = math::mse_loss(prev_pred_pc.span(), input.observation.span());
     pc_err_ema_ = 0.85 * pc_err_ema_ + 0.15 * pc_ss_mse;
     if (input.use_spiking_pathway) {
-      const double sp_ss_mse = math::mse_loss(prev_spike_pred_.span(), input.observation.span());
-      eprop_err_ema_ = 0.85 * eprop_err_ema_ + 0.15 * sp_ss_mse;
+      eprop_err_ema_ = 0.85 * eprop_err_ema_ +
+                       0.15 * math::mse_loss(prev_spike_pred_.span(), input.observation.span());
+    }
+    if (input.use_cfc_pathway) {
+      cfc_err_ema_ = 0.85 * cfc_err_ema_ +
+                     0.15 * math::mse_loss(prev_cfc_pred_.span(), input.observation.span());
     }
     pre_mse = pc_ss_mse;
   }
@@ -498,8 +715,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.base_cycle.plasticity =
       self_eval_.suggest_plasticity(out.base_cycle.eval, input.enable_plasticity ? input.base_lr : 0.0);
 
-  // 5) Autonomous hypothesis falsification check (before choosing strategy)
-  if (input.has_scalar_probe && has_ext_target) {
+  // 5) Multivariate Observation History & Autonomous Hypothesis Falsification Check
+  if (has_ext_target && (input.has_scalar_probe || cfg_.target_dim >= 1)) {
     const double y_obs = input.target[0];
     out.scalar_error = y_obs - out.scalar_prediction;
     const double sq_err = out.scalar_error * out.scalar_error;
@@ -512,8 +729,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
       if (active_hyp_.falsification_streak >= 3) {
         out.hypothesis_falsified = true;
-        if (hyp_xs_.size() > 2) {
-          hyp_xs_.erase(hyp_xs_.begin(), hyp_xs_.end() - 2);
+        if (hyp_obs_.size() > 2) {
+          hyp_obs_.erase(hyp_obs_.begin(), hyp_obs_.end() - 2);
           hyp_ys_.erase(hyp_ys_.begin(), hyp_ys_.end() - 2);
         }
         active_hyp_.kind = HypothesisKind::NeuralPredictive;
@@ -521,47 +738,99 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         collecting_post_falsification_ = true;
       }
     }
-    hyp_xs_.push_back(input.scalar_probe);
+    hyp_obs_.push_back(hyp_probe);
     hyp_ys_.push_back(y_obs);
-    if (hyp_xs_.size() > 40) {
-      hyp_xs_.erase(hyp_xs_.begin());
+    if (hyp_obs_.size() > 40) {
+      hyp_obs_.erase(hyp_obs_.begin());
       hyp_ys_.erase(hyp_ys_.begin());
     }
   }
 
-  const std::size_t min_pts = collecting_post_falsification_ ? 12 : 14;
-  const bool hyp_ready_to_revise =
-      input.has_scalar_probe &&
-      ((active_hyp_.kind == HypothesisKind::NeuralPredictive && hyp_xs_.size() >= min_pts) ||
-       out.hypothesis_falsified);
-
-  // 6) Metacognitive Strategy Selection via PBWM Controller (actions 0..3)
-  math::Vector meta_feat(8, 0.0);
-  meta_feat[0] = 1.0;
-  meta_feat[1] = out.dam_familiarity;
-  meta_feat[2] = 0.65 * out.concept_similarity + 0.35 * std::tanh(3.0 * out.spiking_firing_rate);
-  meta_feat[3] = std::tanh(out.epistemic_uncertainty);
-  meta_feat[4] = std::tanh(out.base_cycle.state.free_energy);
-  meta_feat[5] = std::tanh(out.base_cycle.eval.surprise_spike);
-  meta_feat[6] = (out.base_cycle.eval.anomaly_detected || out.hypothesis_falsified ||
-                  collecting_post_falsification_)
-                     ? 1.0
-                     : 0.0;
-  meta_feat[7] = (!input.goal_obs.empty() || hyp_ready_to_revise) ? 1.0 : 0.0;
-
-  std::size_t strat_idx = 1;
-  if (input.force_strategy) {
-    strat_idx = static_cast<std::size_t>(input.forced_strategy);
-  } else {
-    // Surprise-driven epistemic exploration boost (neuromodulatory arousal during unexplained error)
-    const double eff_eps =
-        std::min(0.65, input.meta_exploration + (hyp_ready_to_revise ? 0.25 : 0.0));
-    strat_idx = controller_.select_epsilon_greedy_subset(meta_feat, 4, eff_eps);
+  // 6) Raw Observable Telemetry -> Adaptive Internal Representation (Priority 2: NO hardcoded meta_feat!)
+  std::size_t wm_occ = 0;
+  for (std::size_t s = 0; s < working_memory_.capacity(); ++s) {
+    if (working_memory_.read_slot(s).occupied) ++wm_occ;
   }
-  out.chosen_strategy = static_cast<CognitiveStrategy>(strat_idx);
+  const double goal_dist_now =
+      (!input.goal_obs.empty() && input.goal_obs.size() == cfg_.obs_dim)
+          ? std::sqrt(sq_dist(input.observation, input.goal_obs))
+          : 0.0;
 
-  // 7) Execute chosen cognitive strategy
-  double strategy_cost = 0.25;
+  math::Vector raw_telemetry(kRawMetaDim, 0.0);
+  raw_telemetry[0] = math::l2_norm(input.observation.span());
+  raw_telemetry[1] = out.dam_familiarity;
+  raw_telemetry[2] = dam_energy;
+  raw_telemetry[3] = out.concept_similarity;
+  raw_telemetry[4] = out.spiking_firing_rate;
+  raw_telemetry[5] = prior_std;
+  raw_telemetry[6] = ep_kl;
+  raw_telemetry[7] = out.base_cycle.state.free_energy;
+  raw_telemetry[8] = out.base_cycle.eval.surprise_spike;
+  raw_telemetry[9] = static_cast<double>(wm_occ) / static_cast<double>(std::max<std::size_t>(1, cfg_.wm_slots));
+  raw_telemetry[10] = pc_err_ema_ - eprop_err_ema_;
+  raw_telemetry[11] = goal_dist_now;
+
+  math::Vector meta_feat;
+  if (input.allow_adaptive_rep && input.enable_plasticity) {
+    const double rep_outcome_sig = controller_.last_td_error() + out.base_cycle.eval.surprise_spike * 0.5;
+    const auto rep_out = rep_encoder_.adapt(raw_telemetry, rep_outcome_sig, 0.05);
+    meta_feat = rep_out.latent_rep;
+    out.active_rep_dim = rep_out.active_dim;
+    out.rep_grew = rep_out.grew;
+    out.rep_pruned = rep_out.pruned;
+    out.rep_recon_error = rep_out.recon_error;
+    if (rep_out.grew) {
+      controller_.on_representation_dim_grown(rep_out.changed_dim_idx);
+    }
+  } else {
+    meta_feat = rep_encoder_.encode(raw_telemetry);
+    out.active_rep_dim = rep_encoder_.active_dim();
+    out.rep_recon_error = rep_encoder_.recon_error_ema();
+  }
+
+  // Pad/truncate meta_feat safely to controller feature dim
+  const std::size_t ctrl_fdim = make_ctrl_cfg(cfg_).state_feature_dim;
+  if (meta_feat.size() != ctrl_fdim) {
+    math::Vector resized(ctrl_fdim, 0.0);
+    const std::size_t cp = std::min(ctrl_fdim, meta_feat.size());
+    for (std::size_t i = 0; i < cp; ++i) resized[i] = meta_feat[i];
+    meta_feat = std::move(resized);
+  }
+
+  // 7) True Temporal TD Update on PREVIOUS transition (s_{t-1}, g_{t-1}, r_{t-1} -> s_t)
+  // Uses prev_utility_ actually realized after executing prev_meta_gains_ at t-1!
+  if (has_prev_meta_ && input.enable_plasticity && !input.force_strategy) {
+    bool cryst = false;
+    out.temporal_td_error = controller_.learn_temporal_continuous(
+        prev_meta_feat_, prev_meta_gains_, prev_strat_id_, prev_utility_, meta_feat, false,
+        input.allow_strategy_discovery, step_count_, &cryst);
+    out.strategy_crystallized = cryst;
+  }
+
+  // 8) Continuous Composable Strategy Selection (Priority 1: NO closed enum switch!)
+  control::ContinuousPolicyDecision pol_dec;
+  if (input.force_strategy) {
+    pol_dec.gains = strategy_to_gains(input.forced_strategy);
+    pol_dec.matched_strategy_id = static_cast<std::size_t>(input.forced_strategy);
+  } else {
+    const double eff_std = std::clamp(
+        input.meta_exploration + 0.08 * std::tanh(out.base_cycle.eval.surprise_spike), 0.01, 0.45);
+    pol_dec = controller_.select_continuous_strategy(meta_feat, eff_std, step_count_);
+  }
+  out.strategy_gains = pol_dec.gains;
+  out.matched_strategy_id = pol_dec.matched_strategy_id;
+  out.strategy_library_size = controller_.strategy_library().size();
+  out.chosen_strategy = input.force_strategy ? input.forced_strategy
+                                             : gains_to_dominant_summary(pol_dec.gains);
+
+  const double g_mem = pol_dec.gains[0];
+  const double g_pred = pol_dec.gains[1];
+  const double g_sim = pol_dec.gains[2];
+  const double g_hyp = pol_dec.gains[3];
+  const double g_replay = pol_dec.gains[4];
+  const double g_explore = pol_dec.gains[5];
+
+  // 9) Execute Composable Cognitive Mechanisms weighted by Continuous Gains g[0..5]
   math::Vector final_pred = initial_pred;
   double post_mse = pre_mse;
 
@@ -569,123 +838,214 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     math::Vector pc_after(cfg_.target_dim, 0.0);
     pc_net_.predict(input.observation, pc_after);
     for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
-      dst[d] = (1.0 - w_spike) * pc_after[d] + w_spike * spike_pred[d];
+      dst[d] = w_pc * pc_after[d] + w_sp * spike_pred[d] + w_cf * cfc_pred[d];
     }
   };
 
-  if (out.chosen_strategy == CognitiveStrategy::FastAssociativeRecall) {
-    strategy_cost = 0.05;
-    out.used_fast_recall = true;
-    if (dam_hit) {
-      final_pred = dam_val;
-    } else if (out.has_active_concept && has_ext_target) {
-      final_pred = concepts_[out.active_concept_id].expected_target;
+  // (a) Plasticity pathway modulated by g_pred & g_replay
+  working_memory_.decay_step(0.01 * (1.0 - 0.5 * g_mem));
+  if (has_ext_target && input.enable_plasticity && out.base_cycle.plasticity.learning_rate > 0.0 &&
+      g_pred > 0.12) {
+    const double eff_lr = out.base_cycle.plasticity.learning_rate * (0.4 + 0.8 * g_pred);
+    pc_net_.learn_step(input.observation, input.target, eff_lr);
+    if (input.use_spiking_pathway) {
+      eprop_core_.learn_after_step(input.target, eff_lr * 0.25, eff_lr * 0.45);
     }
-    if (has_ext_target) {
-      post_mse = math::mse_loss(final_pred.span(), input.target.span());
+    if (input.use_cfc_pathway) {
+      cfc_core_.online_learn_step(input.observation, input.dt, input.target, eff_lr * 0.5, eff_lr * 0.12);
     }
-  } else if (out.chosen_strategy == CognitiveStrategy::PredictiveInference) {
-    strategy_cost = 0.25;
-    working_memory_.decay_step(0.01);
-    if (has_ext_target && input.enable_plasticity && out.base_cycle.plasticity.learning_rate > 0.0) {
-      const double eff_lr = out.base_cycle.plasticity.learning_rate;
-      pc_net_.learn_step(input.observation, input.target, eff_lr);
-      if (input.use_spiking_pathway) {
-        eprop_core_.learn_after_step(input.target, eff_lr * 0.25, eff_lr * 0.45);
-      }
-      cls_.learn_experience(input.observation, input.target, eff_lr,
-                            out.base_cycle.eval.anomaly_detected ? 4 : 2, step_count_);
-      refresh_neural_pred(final_pred);
-      if (input.has_scalar_probe && active_hyp_.kind != HypothesisKind::NeuralPredictive) {
-        final_pred[0] = active_hyp_.eval_scalar(input.scalar_probe);
-      }
-      post_mse = math::mse_loss(final_pred.span(), input.target.span());
+    const std::size_t replay_k = static_cast<std::size_t>(
+        std::round((out.base_cycle.eval.anomaly_detected ? 2.0 : 1.0) * (1.0 + 4.0 * g_replay)));
+    cls_.learn_experience(input.observation, input.target, eff_lr, replay_k, step_count_);
+    refresh_neural_pred(final_pred);
+  } else if (g_replay > 0.45 && input.enable_plasticity) {
+    cls_.consolidate_replay(static_cast<std::size_t>(std::round(4.0 * g_replay)),
+                            input.base_lr * 0.5);
+  }
+
+  // (b) Structural Plasticity (Priority 6: Synaptic Pruning, Rewiring & PC Neurogenesis)
+  if (input.enable_plasticity && input.allow_structural_plasticity && (step_count_ % 25 == 0)) {
+    if (input.use_spiking_pathway) {
+      eprop_core_.structural_plasticity_step(0.15, 1e-3, 0.04 + 0.04 * g_explore);
     }
-  } else if (out.chosen_strategy == CognitiveStrategy::DeliberateSimulation) {
-    strategy_cost = 0.70;
-    out.used_world_model_sim = true;
-    if (!input.goal_obs.empty() && input.goal_obs.size() == cfg_.obs_dim) {
-      world_model_.observe_initial(input.observation);
-      const auto plan = world_model_.plan_cem_toward_goal(input.goal_obs, 2.0, 5, 32, 6, 3, -1.0,
-                                                          1.0, input.dt);
-      if (!plan.empty()) {
-        out.planned_action = plan[0];
-      }
-    } else {
-      world_model_.observe_initial(input.observation);
-      const auto plan = world_model_.plan_cem(4, 24, 5, 2, -1.0, 1.0, input.dt);
-      if (!plan.empty()) {
-        out.planned_action = plan[0];
-      }
-    }
-    if (has_ext_target && input.enable_plasticity && out.base_cycle.plasticity.learning_rate > 0.0) {
-      const double eff_lr = out.base_cycle.plasticity.learning_rate;
-      pc_net_.learn_step(input.observation, input.target, eff_lr);
-      if (input.use_spiking_pathway) {
-        eprop_core_.learn_after_step(input.target, eff_lr * 0.25, eff_lr * 0.45);
-      }
-      cls_.learn_experience(input.observation, input.target, eff_lr, 2, step_count_);
-      refresh_neural_pred(final_pred);
-      post_mse = math::mse_loss(final_pred.span(), input.target.span());
-    }
-  } else {
-    // CognitiveStrategy::HypothesisRevision
-    strategy_cost = 0.60;
+    pc_net_.structural_reorganize(0.10, 48, 4);
+  }
+
+  // (c) Open-Ended Multivariate Hypothesis Synthesis weighted by g_hyp (applied to neural model before episodic recall)
+  const std::size_t min_hyp_pts = collecting_post_falsification_ ? 12 : 14;
+  if (g_hyp > 0.38 && has_ext_target && hyp_obs_.size() >= min_hyp_pts &&
+      (active_hyp_.kind == HypothesisKind::NeuralPredictive || out.hypothesis_falsified ||
+       out.base_cycle.eval.anomaly_detected)) {
     out.used_math_discovery = true;
-    if (hyp_ready_to_revise) {
-      revise_hypothesis_bic();
-      out.hypothesis_revised = true;
-      collecting_post_falsification_ = false;
-      if (out.has_active_concept) {
-        const std::string hyp_name =
-            (active_hyp_.kind == HypothesisKind::SymbolicExpression)
-                ? ("HYP_SYM_" + std::to_string(active_hyp_.revisions_count))
-                : ("HYP_POLY_" + std::to_string(active_hyp_.poly.degree));
-        const math::Vector tr = vsa_.encode_relation(concepts_[out.active_concept_id].symbol_name,
-                                                     "REVISED_TO", hyp_name);
-        math::axpy(1.0, tr.span(), vsa_kb_.span());
-        has_vsa_kb_ = true;
-        out.used_vsa_binding = true;
-      }
-      if (has_ext_target) {
-        final_pred[0] = active_hyp_.eval_scalar(input.scalar_probe);
-      }
+    revise_hypothesis_open_ended();
+    out.hypothesis_revised = true;
+    out.hypothesis_inadequacy_detected = active_hyp_.inadequacy_triggered;
+    collecting_post_falsification_ = false;
+    if (out.has_active_concept) {
+      const std::string hyp_name =
+          (active_hyp_.kind == HypothesisKind::SymbolicExpression)
+              ? ("HYP_SYM_" + std::to_string(active_hyp_.revisions_count))
+              : ("HYP_POLY_" + std::to_string(active_hyp_.poly.degree));
+      const math::Vector tr = vsa_.encode_relation(
+          concepts_[out.active_concept_id].symbol_name, "REVISED_TO", hyp_name);
+      math::axpy(1.0, tr.span(), vsa_kb_.span());
+      has_vsa_kb_ = true;
+      out.used_vsa_binding = true;
     }
-    if (has_ext_target && input.enable_plasticity && out.base_cycle.plasticity.learning_rate > 0.0) {
-      const double eff_lr = out.base_cycle.plasticity.learning_rate * 1.4;
-      pc_net_.learn_step(input.observation, input.target, eff_lr);
-      if (input.use_spiking_pathway) {
-        eprop_core_.learn_after_step(input.target, eff_lr * 0.25, eff_lr * 0.45);
-      }
-      cls_.learn_experience(input.observation, input.target, eff_lr, 4, step_count_);
-    }
-    if (has_ext_target) {
-      post_mse = math::mse_loss(final_pred.span(), input.target.span());
+  }
+  if (active_hyp_.kind != HypothesisKind::NeuralPredictive && !final_pred.empty() &&
+      (active_hyp_.rolling_mse < 0.12 || g_hyp > 0.50 || input.has_scalar_probe)) {
+    const double h_val = input.has_scalar_probe
+                             ? active_hyp_.eval_scalar(input.scalar_probe)
+                             : active_hyp_.eval_obs(hyp_probe, &math_proc_.macro_library());
+    const double hyp_w = (out.hypothesis_revised || g_hyp > 0.35 || active_hyp_.rolling_mse < 0.05)
+                             ? 1.0
+                             : 0.7;
+    final_pred[0] = hyp_w * h_val + (1.0 - hyp_w) * final_pred[0];
+  }
+
+  // (d) Associative Memory recall & blending weighted by g_mem (applied after model prediction)
+  if (g_mem > 0.25 && (dam_hit || out.has_active_concept)) {
+    out.used_fast_recall = true;
+    const math::Vector& mem_target =
+        dam_hit ? dam_val : concepts_[out.active_concept_id].expected_target;
+    const double mem_blend =
+        input.force_strategy && input.forced_strategy == CognitiveStrategy::FastAssociativeRecall
+            ? 1.0
+            : std::clamp(g_mem * out.dam_familiarity, 0.0, 1.0);
+    for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+      final_pred[d] = (1.0 - mem_blend) * final_pred[d] + mem_blend * mem_target[d];
     }
   }
 
+  // (e) World Model Simulation & Autonomous Subgoal Formation / Execution (Priority 5)
+  if (!input.goal_obs.empty() && input.goal_obs.size() == cfg_.obs_dim) {
+    const bool new_goal_episode = !has_prev_goal_dist_;
+    // Track progress SEPARATELY toward active_subgoal_ vs final_goal so detour subgoals aren't prematurely aborted!
+    if (has_active_subgoal_) {
+      ++subgoal_active_steps_;
+      const double sub_dist_now = std::sqrt(sq_dist(input.observation, active_subgoal_));
+      if (has_prev_subgoal_dist_) {
+        if (sub_dist_now > prev_subgoal_dist_ - 0.025) {
+          ++subgoal_stagnation_steps_;
+        } else {
+          subgoal_stagnation_steps_ = 0;
+        }
+      }
+      prev_subgoal_dist_ = sub_dist_now;
+      has_prev_subgoal_dist_ = true;
+
+      double span_norm = 0.0;
+      for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+        const double std_d = (obs_count_ > 4)
+                                 ? std::sqrt(obs_m2_[d] / static_cast<double>(obs_count_ - 1))
+                                 : 0.5;
+        const double sp = std::max({0.25, std_d, 0.35 * (obs_max_[d] - obs_min_[d])});
+        const double diff = (input.observation[d] - active_subgoal_[d]) / sp;
+        span_norm += diff * diff;
+      }
+      const double norm_dist = std::sqrt(span_norm / static_cast<double>(cfg_.obs_dim));
+      const bool regime_transition = (ep_kl > 1.20 && subgoal_active_steps_ >= 2);
+      if (norm_dist < 0.42 || regime_transition || subgoal_stagnation_steps_ >= 5 ||
+          subgoal_active_steps_ >= 10) {
+        // Subgoal reached, unexpected regime transition triggered, or subgoal stalled -> release to final_goal
+        has_active_subgoal_ = false;
+        has_prev_subgoal_dist_ = false;
+        subgoal_stagnation_steps_ = 0;
+        subgoal_active_steps_ = 0;
+        goal_stagnation_steps_ = 0;
+      }
+    } else {
+      if (has_prev_goal_dist_) {
+        if (goal_dist_now > prev_goal_dist_ - 0.025) {
+          ++goal_stagnation_steps_;
+        } else {
+          goal_stagnation_steps_ = 0;
+        }
+      }
+    }
+    prev_goal_dist_ = goal_dist_now;
+    has_prev_goal_dist_ = true;
+
+    const bool need_sim = (g_sim > 0.20) || input.allow_autonomous_subgoals;
+    if (need_sim) {
+      out.used_world_model_sim = true;
+      if (input.allow_autonomous_subgoals && !has_active_subgoal_ && subgoal_replans_ < 2 &&
+          (new_goal_episode || goal_stagnation_steps_ >= 6)) {
+        ++subgoal_replans_;
+        const auto sub_res = plan_autonomous_subgoals(
+            input.observation, input.goal_obs, 9, input.action_min, input.action_max, input.dt);
+        if (sub_res.subgoal_used) {
+          active_subgoal_ = sub_res.chosen_subgoal;
+          has_active_subgoal_ = true;
+          has_prev_subgoal_dist_ = false;
+          subgoal_stagnation_steps_ = 0;
+          subgoal_active_steps_ = 0;
+          goal_stagnation_steps_ = 0;
+          out.planned_action = sub_res.first_action;
+        } else if (out.planned_action.empty()) {
+          out.planned_action = sub_res.first_action;
+          goal_stagnation_steps_ = 0;
+        }
+      }
+
+      if (out.planned_action.empty()) {
+        const math::Vector& active_tgt = has_active_subgoal_ ? active_subgoal_ : input.goal_obs;
+        const std::size_t min_h = input.allow_autonomous_subgoals ? (has_active_subgoal_ ? 8 : 10) : 5;
+        const std::size_t h_steps =
+            std::clamp<std::size_t>(static_cast<std::size_t>(4 + 6.0 * g_sim), min_h, 11);
+        const std::size_t n_cand = input.allow_autonomous_subgoals ? 72 : 64;
+        const auto plan = world_model_.plan_cem_toward_goal(
+            active_tgt, 5.5, h_steps, n_cand, 10, 4, input.action_min, input.action_max, input.dt);
+        if (!plan.empty()) {
+          out.planned_action = plan[0];
+        }
+      }
+      out.autonomous_subgoal_active = has_active_subgoal_;
+      out.active_subgoal = has_active_subgoal_ ? active_subgoal_ : input.goal_obs;
+    }
+  } else if (g_sim > 0.35) {
+    out.used_world_model_sim = true;
+    if (input.prev_action.size() != cfg_.action_dim) {
+      world_model_.observe_initial(input.observation);
+    }
+    const std::size_t h_steps =
+        std::clamp<std::size_t>(static_cast<std::size_t>(2 + 4.0 * g_sim), 2, 6);
+    const auto plan = world_model_.plan_cem(h_steps, 24, 5, 2, input.action_min, input.action_max, input.dt);
+    if (!plan.empty()) {
+      out.planned_action = plan[0];
+    }
+  }
+
+  if (has_ext_target) {
+    post_mse = math::mse_loss(final_pred.span(), input.target.span());
+  }
+
   out.active_hypothesis_kind = active_hyp_.kind;
-  out.hypothesis_degree = (active_hyp_.kind == HypothesisKind::PolynomialLaw) ? active_hyp_.poly.degree : 0;
+  out.hypothesis_degree =
+      (active_hyp_.kind == HypothesisKind::PolynomialLaw) ? active_hyp_.poly.degree : 0;
+  out.macro_library_size = math_proc_.macro_library().size();
   out.hypothesis_formula = active_hyp_.formula_summary();
   out.output_prediction = final_pred;
   out.base_cycle.post_update_mse = post_mse;
 
-  // Causal precision-tracker & targetless history updates (strictly AFTER predictions)
+  // Update 3-way neural precision trackers causally strictly AFTER prediction
   if (has_ext_target) {
-    const double pc_mse_now = math::mse_loss(pc_pred.span(), input.target.span());
-    pc_err_ema_ = 0.85 * pc_err_ema_ + 0.15 * pc_mse_now;
+    pc_err_ema_ = 0.85 * pc_err_ema_ + 0.15 * math::mse_loss(pc_pred.span(), input.target.span());
     if (input.use_spiking_pathway) {
-      const double sp_mse_now = math::mse_loss(spike_pred.span(), input.target.span());
-      eprop_err_ema_ = 0.85 * eprop_err_ema_ + 0.15 * sp_mse_now;
+      eprop_err_ema_ =
+          0.85 * eprop_err_ema_ + 0.15 * math::mse_loss(spike_pred.span(), input.target.span());
+    }
+    if (input.use_cfc_pathway) {
+      cfc_err_ema_ = 0.85 * cfc_err_ema_ + 0.15 * math::mse_loss(cfc_pred.span(), input.target.span());
     }
   }
 
   if (has_ext_target && input.enable_plasticity && out.has_active_concept &&
-      out.chosen_strategy != CognitiveStrategy::FastAssociativeRecall &&
-      out.active_concept_id < concepts_.size()) {
+      g_mem < 0.7 && out.active_concept_id < concepts_.size()) {
     ConceptPrototype& cp = concepts_[out.active_concept_id];
-    const double alpha = std::clamp(1.0 / static_cast<double>(std::max<std::size_t>(1, cp.activation_count)),
-                                    0.05, 0.25);
+    const double alpha =
+        std::clamp(1.0 / static_cast<double>(std::max<std::size_t>(1, cp.activation_count)), 0.05, 0.25);
     for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
       cp.expected_target[d] += alpha * (input.target[d] - cp.expected_target[d]);
     }
@@ -693,23 +1053,34 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
 
   prev_obs_ = input.observation;
   prev_spike_pred_ = spike_pred;
+  prev_cfc_pred_ = cfc_pred;
   has_prev_obs_ = true;
 
-  // 8) Metacognitive utility feedback to Basal-Ganglia PBWM controller
+  // 10) Compute normalized compute cost & utility of executed continuous allocation (no strategy-specific bonus!)
+  const double strategy_cost =
+      0.05 * g_mem + 0.22 * g_pred + 0.65 * g_sim + 0.60 * g_hyp + 0.15 * g_replay + 0.10 * g_explore;
   const double acc_score =
       (has_ext_target || self_sup_active) ? std::exp(-3.5 * post_mse)
                                           : (1.0 - std::tanh(out.epistemic_uncertainty));
-  const double discovery_bonus =
-      out.hypothesis_revised ? 0.35 * std::max(0.0, pre_mse - post_mse) : 0.0;
-  const double utility = acc_score + discovery_bonus - input.compute_cost_weight * strategy_cost;
+  const double utility = acc_score - input.compute_cost_weight * strategy_cost;
   out.metacognitive_utility = utility;
 
-  if (input.enable_plasticity && !input.force_strategy) {
-    controller_.learn_q_td(meta_feat, strat_idx, utility, meta_feat, true);
-  }
+  // Save current state/action/realized utility for true temporal next-step Bellman update
   prev_meta_feat_ = meta_feat;
-  prev_meta_action_ = strat_idx;
+  prev_meta_gains_ = pol_dec.gains;
+  prev_strat_id_ = pol_dec.matched_strategy_id;
+  prev_action_cost_ = strategy_cost;
+  prev_utility_ = utility;
   has_prev_meta_ = true;
+
+  if (input.episode_done && input.enable_plasticity && !input.force_strategy) {
+    bool cryst = false;
+    out.temporal_td_error = controller_.learn_temporal_continuous(
+        prev_meta_feat_, prev_meta_gains_, prev_strat_id_, utility, meta_feat, true,
+        input.allow_strategy_discovery, step_count_, &cryst);
+    if (cryst) out.strategy_crystallized = true;
+    has_prev_meta_ = false;
+  }
 
   out.base_cycle.step_latency_ms = sw.elapsed_ms();
   const auto mem = core::MemoryTracker::instance().snapshot();
@@ -766,12 +1137,10 @@ math::Vector RedQueenAgent::infer_relational_operator(
   std::vector<math::Vector> mappings;
   mappings.reserve(domain_pairs.size());
   for (const auto& [src, dst] : domain_pairs) {
-    // M = src * permute(dst, +1) so applying M to new z gives permute(dst', +1), invertible via permute(-1)
     mappings.push_back(vsa_.bind(vsa_.symbol(src), vsa_.permute(vsa_.symbol(dst), 1)));
   }
   math::Vector rel_op = vsa_.bundle(mappings);
 
-  // Store summary signature of inferred operator in Working Memory
   math::Vector wm_vec(cfg_.wm_dim, 0.0);
   const std::size_t n = std::min(cfg_.wm_dim, rel_op.size());
   for (std::size_t i = 0; i < n; ++i) wm_vec[i] = rel_op[i] * 8.0;
@@ -814,7 +1183,6 @@ SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
   constexpr double kTerminalWeight = 6.0;
   const std::size_t total_horizon = horizon_per_stage * 2;
 
-  // 1) Evaluate direct single-stage World Model plan over the SAME total horizon (2 * H)
   simulation::LatentWorldModel wm_direct = world_model_;
   wm_direct.observe_initial(current_obs);
   math::Vector direct_end;
@@ -833,16 +1201,12 @@ SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
   best.direct_imagined_score = direct_total;
   best.subgoal_used = false;
 
-  // 2) Evaluate candidate intermediate subgoals (current -> subgoal -> final_goal) over H + H = 2H
   for (const auto& wp : candidate_waypoints) {
-    if (wp.size() != cfg_.obs_dim) {
-      continue;
-    }
+    if (wp.size() != cfg_.obs_dim) continue;
     simulation::LatentWorldModel wm_stage1 = world_model_;
     wm_stage1.observe_initial(current_obs);
     const auto leg1_plan = wm_stage1.plan_cem_toward_goal(
-        wp, kGoalWeight, horizon_per_stage, 96, 12, 5, action_min, action_max, dt,
-        nullptr, nullptr);
+        wp, kGoalWeight, horizon_per_stage, 96, 12, 5, action_min, action_max, dt, nullptr, nullptr);
     double leg1_env_rew = 0.0;
     simulation::LatentWorldModel wm_stage2 = wm_stage1;
     wm_stage2.observe_initial(current_obs);
@@ -865,7 +1229,6 @@ SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
     }
   }
 
-  // Push chosen subgoal & final goal into gated Working Memory slots
   math::Vector wm_sub(cfg_.wm_dim, 0.0), wm_fin(cfg_.wm_dim, 0.0);
   const std::size_t n_copy = std::min(cfg_.wm_dim, cfg_.obs_dim);
   for (std::size_t i = 0; i < n_copy; ++i) {
@@ -882,17 +1245,33 @@ SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
 SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     const math::Vector& current_obs, const math::Vector& final_goal,
     std::size_t horizon_per_stage, double action_min, double action_max, double dt,
-    const math::Vector& subgoal_min, const math::Vector& subgoal_max) {
-  if (current_obs.size() != cfg_.obs_dim || final_goal.size() != cfg_.obs_dim ||
-      subgoal_min.size() != cfg_.obs_dim || subgoal_max.size() != cfg_.obs_dim) {
+    const math::Vector& subgoal_min_in, const math::Vector& subgoal_max_in) {
+  if (current_obs.size() != cfg_.obs_dim || final_goal.size() != cfg_.obs_dim) {
     throw std::invalid_argument("RedQueenAgent::plan_autonomous_subgoals dimension mismatch");
+  }
+
+  // Derive bounds automatically from learned manifold history whenever caller supplies empty bounds!
+  math::Vector eff_min(cfg_.obs_dim, -1.5);
+  math::Vector eff_max(cfg_.obs_dim, 1.5);
+  if (subgoal_min_in.size() == cfg_.obs_dim && subgoal_max_in.size() == cfg_.obs_dim) {
+    eff_min = subgoal_min_in;
+    eff_max = subgoal_max_in;
+  } else if (has_obs_bounds_) {
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      eff_min[d] = std::min({obs_min_[d], current_obs[d], final_goal[d]});
+      eff_max[d] = std::max({obs_max_[d], current_obs[d], final_goal[d]});
+    }
+  } else {
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      eff_min[d] = std::min(current_obs[d], final_goal[d]) - 1.0;
+      eff_max[d] = std::max(current_obs[d], final_goal[d]) + 1.0;
+    }
   }
 
   constexpr double kGoalWeight = 3.5;
   constexpr double kTerminalWeight = 6.0;
   const std::size_t total_horizon = horizon_per_stage * 2;
 
-  // 1) Evaluate direct 2H world-model plan without subgoal decomposition
   simulation::LatentWorldModel wm_direct = world_model_;
   wm_direct.observe_initial(current_obs);
   math::Vector direct_end;
@@ -911,7 +1290,6 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   best.direct_imagined_score = direct_total;
   best.subgoal_used = false;
 
-  // Helper to evaluate a continuous candidate subgoal in latent imagination (no hardcoded options)
   auto eval_subgoal = [&](const math::Vector& wp, std::size_t cand, std::size_t elite,
                           std::size_t iters, math::Vector& out_first_act) -> double {
     simulation::LatentWorldModel wm1 = world_model_;
@@ -933,13 +1311,12 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     return r1 + r2 - kTerminalWeight * sq_dist(leg2_end, final_goal);
   };
 
-  // 2) Hierarchical Continuous Subgoal CEM (seeded with emergent concept prototypes + uniform exploration)
   math::DeterministicRng sub_rng(cfg_.seed + 31337ULL + step_count_);
   math::Vector sub_mean(cfg_.obs_dim, 0.0);
   math::Vector sub_std(cfg_.obs_dim, 0.0);
   for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
-    sub_mean[d] = 0.5 * (subgoal_min[d] + subgoal_max[d]);
-    sub_std[d] = 0.45 * std::max(0.05, subgoal_max[d] - subgoal_min[d]);
+    sub_mean[d] = 0.5 * (eff_min[d] + eff_max[d]);
+    sub_std[d] = 0.45 * std::max(0.05, eff_max[d] - eff_min[d]);
   }
 
   struct SubCand {
@@ -948,7 +1325,7 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     double score = -std::numeric_limits<double>::infinity();
   };
 
-  constexpr std::size_t kSubPop = 18;
+  constexpr std::size_t kSubPop = 20;
   constexpr std::size_t kElites = 5;
   std::vector<SubCand> pop(kSubPop);
 
@@ -956,30 +1333,43 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   math::Vector best_wp_act = best.first_action;
   double best_wp_score = direct_total;
 
-  const std::size_t concept_slots = std::min<std::size_t>(kSubPop / 2, concepts_.size());
-  for (int iter = 0; iter < 3; ++iter) {
+  // Build priority index over discovered concepts: highest epistemic novelty + recency/diversity
+  std::vector<std::size_t> ranked_concepts(concepts_.size());
+  for (std::size_t i = 0; i < concepts_.size(); ++i) ranked_concepts[i] = i;
+  std::sort(ranked_concepts.begin(), ranked_concepts.end(), [&](std::size_t a, std::size_t b) {
+    return concepts_[a].transition_novelty > concepts_[b].transition_novelty;
+  });
+
+  const std::size_t concept_slots = std::min<std::size_t>(12, ranked_concepts.size());
+  for (int iter = 0; iter < 2; ++iter) {
     for (std::size_t c = 0; c < kSubPop; ++c) {
       math::Vector wp(cfg_.obs_dim, 0.0);
       if (iter == 0 && c < concept_slots) {
-        const std::size_t stride = std::max<std::size_t>(1, concepts_.size() / concept_slots);
-        const std::size_t c_idx = concepts_.size() - 1 - ((c * stride) % concepts_.size());
+        // Half from top surprising/transition concepts, half strided across all concepts for manifold coverage
+        const std::size_t c_idx =
+            (c < concept_slots / 2)
+                ? ranked_concepts[c]
+                : concepts_.size() - 1 -
+                      (((c - concept_slots / 2) *
+                        std::max<std::size_t>(1, concepts_.size() / std::max<std::size_t>(1, concept_slots / 2))) %
+                       concepts_.size());
         for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
-          wp[d] = std::clamp(concepts_[c_idx].obs_centroid[d], subgoal_min[d], subgoal_max[d]);
+          wp[d] = std::clamp(concepts_[c_idx].obs_centroid[d], eff_min[d], eff_max[d]);
         }
       } else {
         for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
-          const double span = subgoal_max[d] - subgoal_min[d];
+          const double span = eff_max[d] - eff_min[d];
           if (span <= 1e-9) {
-            wp[d] = subgoal_min[d];
+            wp[d] = eff_min[d];
           } else {
-            const double val = (iter == 0) ? sub_rng.uniform(subgoal_min[d], subgoal_max[d])
+            const double val = (iter == 0) ? sub_rng.uniform(eff_min[d], eff_max[d])
                                            : sub_rng.normal(sub_mean[d], sub_std[d]);
-            wp[d] = std::clamp(val, subgoal_min[d], subgoal_max[d]);
+            wp[d] = std::clamp(val, eff_min[d], eff_max[d]);
           }
         }
       }
       pop[c].wp = std::move(wp);
-      pop[c].score = eval_subgoal(pop[c].wp, 40, 7, 3, pop[c].act);
+      pop[c].score = eval_subgoal(pop[c].wp, 36, 6, 3, pop[c].act);
       if (pop[c].score > best_wp_score) {
         best_wp_score = pop[c].score;
         best_wp = pop[c].wp;
@@ -1005,7 +1395,6 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     }
   }
 
-  // Final high-precision action polish on the autonomously discovered subgoal vs direct baseline
   math::Vector polish_act;
   const double polish_score = eval_subgoal(best_wp, 72, 10, 4, polish_act);
   if (polish_score > direct_total) {
@@ -1015,7 +1404,6 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     best.subgoal_used = true;
   }
 
-  // Store autonomously invented subgoal in WorkingMemory + VSA symbolic binding
   math::Vector wm_sub(cfg_.wm_dim, 0.0), wm_fin(cfg_.wm_dim, 0.0);
   const std::size_t n_copy = std::min(cfg_.wm_dim, cfg_.obs_dim);
   for (std::size_t i = 0; i < n_copy; ++i) {

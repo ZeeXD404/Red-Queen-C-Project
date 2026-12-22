@@ -23,9 +23,9 @@ STAGE1_CORE_SRCS := src/math/linalg.cpp
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS))
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -63,11 +63,19 @@ $(BIN_DIR)/test_stage8_integration: tests/test_stage8_integration.cpp $(CORE_OBJ
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/test_v2_adaptive: tests/test_v2_adaptive.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 $(BIN_DIR)/red_queen_lab: experiments/red_queen_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
 $(BIN_DIR)/stage11_cognitive_audit: experiments/stage11_cognitive_audit.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/reengineering_lab: experiments/reengineering_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
@@ -101,7 +109,18 @@ stage11: $(BIN_DIR)/stage11_cognitive_audit
 	./$(BIN_DIR)/stage11_cognitive_audit
 	python3 scripts/verify_lab_logs.py --stage11
 
-test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 stage7 stage11
+v2_tests: $(BIN_DIR)/test_v2_adaptive
+	./$(BIN_DIR)/test_v2_adaptive
+
+reengineering_lab: $(BIN_DIR)/reengineering_lab
+	./$(BIN_DIR)/reengineering_lab
+
+sanitize:
+	@mkdir -p $(BIN_DIR)
+	$(CXX) -std=c++20 -O1 -g -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
+	./$(BIN_DIR)/test_v2_adaptive_san
+
+test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests stage7
 
 clean:
 	rm -rf $(BUILD_DIR)

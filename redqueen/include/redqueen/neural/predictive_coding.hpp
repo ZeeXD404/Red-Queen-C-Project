@@ -43,8 +43,17 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
   double relax_supervised(const math::Vector& input, const math::Vector& target,
                           std::vector<double>* energy_trace = nullptr);
 
+  // Structural plasticity: recycles silent/dead hidden units and grows hidden capacity
+  // when persistent free energy exceeds growth_fe_thresh (bounded by max_hidden_dim).
+  // Returns true if hidden topology changed.
+  bool structural_reorganize(double growth_fe_thresh = 0.08, std::size_t max_hidden_dim = 64,
+                             std::size_t growth_step = 4);
+
   double last_free_energy() const noexcept { return last_free_energy_; }
+  double free_energy_ema() const noexcept { return fe_ema_; }
   std::size_t num_layers() const noexcept { return cfg_.layer_dims.size(); }
+  std::size_t layer_dim(std::size_t layer_idx) const { return cfg_.layer_dims.at(layer_idx); }
+  std::size_t neurogenesis_events() const noexcept { return neurogenesis_events_; }
   const math::Matrix& weights(std::size_t edge_idx) const { return weights_.at(edge_idx); }
   const math::Vector& state(std::size_t layer_idx) const { return x_.at(layer_idx); }
   const math::Vector& error(std::size_t layer_idx) const { return eps_.at(layer_idx); }
@@ -54,6 +63,7 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
   double compute_errors_and_energy();
 
   PredictiveCodingConfig cfg_;
+  math::DeterministicRng struct_rng_;
   // L = layer_dims.size() - 1; edges k in [0, L-1] map layer k+1 -> layer k
   std::vector<math::Matrix> weights_;
   std::vector<math::Vector> biases_;
@@ -63,7 +73,11 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
   std::vector<math::Vector> mu_;      // Top-down prediction for layer [0..L-1]
   std::vector<math::Vector> eps_;     // Prediction error x_l - mu_l for layer [0..L-1]
   std::vector<math::Vector> dx_buf_;  // Scratch buffer for relaxation update
+  math::Vector hidden_activity_ema_;  // Activity norm EMA for layer 1 (if hidden layer exists)
   double last_free_energy_ = 0.0;
+  double fe_ema_ = 0.0;
+  std::size_t learn_steps_ = 0;
+  std::size_t neurogenesis_events_ = 0;
 };
 
 }  // namespace redqueen::neural

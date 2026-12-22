@@ -5,10 +5,12 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <vector>
 
 namespace redqueen::neural {
 
-EpropRecurrentNetwork::EpropRecurrentNetwork(const EpropConfig& cfg) : cfg_(cfg) {
+EpropRecurrentNetwork::EpropRecurrentNetwork(const EpropConfig& cfg)
+    : cfg_(cfg), struct_rng_(cfg.seed + 9001ULL) {
   if (cfg_.input_dim == 0 || cfg_.hidden_dim == 0 || cfg_.output_dim == 0) {
     throw std::invalid_argument("EpropRecurrentNetwork dimensions must be > 0");
   }
@@ -16,13 +18,20 @@ EpropRecurrentNetwork::EpropRecurrentNetwork(const EpropConfig& cfg) : cfg_(cfg)
 
   W_in_ = math::Matrix::xavier_normal(cfg_.hidden_dim, cfg_.input_dim, rng);
   W_rec_ = math::Matrix::xavier_normal(cfg_.hidden_dim, cfg_.hidden_dim, rng);
+  rec_mask_ = math::Matrix(cfg_.hidden_dim, cfg_.hidden_dim, 1.0);
+  rec_utility_ = math::Matrix(cfg_.hidden_dim, cfg_.hidden_dim, 0.0);
+  hebb_coact_ = math::Matrix(cfg_.hidden_dim, cfg_.hidden_dim, 0.0);
+  v_th_vec_ = math::Vector(cfg_.hidden_dim, cfg_.v_th);
+
   // Zero self-connections and scale recurrent weights near edge of stability
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
     for (std::size_t k = 0; k < cfg_.hidden_dim; ++k) {
       if (j == k) {
         W_rec_(j, k) = 0.0;
+        rec_mask_(j, k) = 0.0;
       } else {
         W_rec_(j, k) *= 0.8;
+        rec_utility_(j, k) = std::abs(W_rec_(j, k));
       }
     }
   }
@@ -71,7 +80,6 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
   const std::size_t H = cfg_.hidden_dim;
   const std::size_t I = cfg_.input_dim;
 
-  // Save previous spikes
   std::copy(z_.span().begin(), z_.span().end(), z_prev_.span().begin());
 
   // 1) Update adaptive threshold state a_j^t = rho * a_j^{t-1} + z_j^{t-1}
@@ -84,26 +92,29 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
   math::gemv(1.0, W_in_, input.span(), 0.0, syn_in.span());
   math::gemv(1.0, W_rec_, z_prev_.span(), 0.0, syn_rec.span());
 
-  // 3) Membrane update, spike emission, and surrogate derivative psi_j^t
+  // 3) Membrane update with per-neuron homeostatic threshold v_th_vec_
   std::size_t spike_count = 0;
   for (std::size_t j = 0; j < H; ++j) {
-    const double reset_term = z_prev_[j] * cfg_.v_th;
+    const double base_vth = v_th_vec_[j];
+    const double reset_term = z_prev_[j] * base_vth;
     v_[j] = cfg_.alpha * v_[j] + syn_in[j] + syn_rec[j] - reset_term;
 
-    const double eff_th = cfg_.v_th + cfg_.beta * a_[j];
+    const double eff_th = base_vth + cfg_.beta * a_[j];
     const double diff = v_[j] - eff_th;
     z_[j] = diff >= 0.0 ? 1.0 : 0.0;
     if (z_[j] > 0.5) {
       ++spike_count;
     }
 
-    const double scaled = std::abs(diff) / std::max(cfg_.v_th, 1e-6);
-    psi_[j] = (cfg_.damp_gamma / std::max(cfg_.v_th, 1e-6)) * std::max(0.0, 1.0 - scaled);
+    const double denom_th = std::max(base_vth, 1e-6);
+    const double scaled = std::abs(diff) / denom_th;
+    psi_[j] = (cfg_.damp_gamma / denom_th) * std::max(0.0, 1.0 - scaled);
     y_filt_[j] = cfg_.kappa * y_filt_[j] + z_[j];
   }
   last_firing_rate_ = static_cast<double>(spike_count) / static_cast<double>(H);
+  firing_rate_ema_ = 0.92 * firing_rate_ema_ + 0.08 * last_firing_rate_;
 
-  // 4) Update filtered presynaptic vectors (shared across postsynaptic neurons)
+  // 4) Update filtered presynaptic vectors
   for (std::size_t i = 0; i < I; ++i) {
     eps_v_in_[i] = cfg_.alpha * eps_v_in_[i] + input[i];
   }
@@ -111,9 +122,7 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
     eps_v_rec_[k] = cfg_.alpha * eps_v_rec_[k] + z_prev_[k];
   }
 
-  // 5) Causal ALIF eligibility traces (Bellec et al. 2020):
-  // e_{ji}^t = psi_j^t * (eps_v_i^t - beta * eps_a_{ji}^{t-1})
-  // eps_a_{ji}^t = psi_j^t * eps_v_i^t + (rho - psi_j^t * beta) * eps_a_{ji}^{t-1}
+  // 5) Causal ALIF eligibility traces & Hebbian co-activity tracking
   for (std::size_t j = 0; j < H; ++j) {
     const double ps = psi_[j];
     const double decay_a = cfg_.rho - ps * cfg_.beta;
@@ -129,8 +138,16 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
 
     double* e_rec_row = e_rec_.row_ptr(j);
     double* ea_rec_row = eps_a_rec_.row_ptr(j);
+    const double* mask_row = rec_mask_.row_ptr(j);
+    double* coact_row = hebb_coact_.row_ptr(j);
+    const double zj = z_[j];
     for (std::size_t k = 0; k < H; ++k) {
       if (j == k) {
+        e_rec_row[k] = 0.0;
+        continue;
+      }
+      coact_row[k] = 0.95 * coact_row[k] + 0.05 * (zj * eps_v_rec_[k] + ps * eps_v_rec_[k] * 0.2);
+      if (mask_row[k] < 0.5) {
         e_rec_row[k] = 0.0;
         continue;
       }
@@ -160,12 +177,10 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
   math::sub(pred_buf_.span(), target.span(), err_buf_.span());
   const double loss = 0.5 * math::dot(err_buf_.span(), err_buf_.span());
 
-  // Broadcast learning signal L_j^t = sum_m W_out_{mj} * (y_hat_m^t - y_m^t)
   math::clip_norm(err_buf_.span(), 5.0);
   math::gemv_t(1.0, W_out_, err_buf_.span(), 0.0, learning_sig_.span());
   math::clip_norm(learning_sig_.span(), 5.0);
 
-  // Three-factor synaptic updates: dW_{jk} = -lr_rec * L_j^t * e_{jk}^t
   const std::size_t H = cfg_.hidden_dim;
   const std::size_t I = cfg_.input_dim;
   for (std::size_t j = 0; j < H; ++j) {
@@ -177,14 +192,17 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
     }
     double* w_rec_row = W_rec_.row_ptr(j);
     const double* e_rec_row = e_rec_.row_ptr(j);
+    const double* mask_row = rec_mask_.row_ptr(j);
+    double* util_row = rec_utility_.row_ptr(j);
     for (std::size_t k = 0; k < H; ++k) {
-      if (j != k) {
-        w_rec_row[k] = w_rec_row[k] * (1.0 - lr_rec * cfg_.weight_decay) + mod * e_rec_row[k];
+      if (j != k && mask_row[k] >= 0.5) {
+        const double dw = mod * e_rec_row[k];
+        w_rec_row[k] = w_rec_row[k] * (1.0 - lr_rec * cfg_.weight_decay) + dw;
+        util_row[k] = 0.96 * util_row[k] + 0.04 * (std::abs(w_rec_row[k]) + 2.0 * std::abs(dw));
       }
     }
   }
 
-  // Readout update
   math::ger(-lr_out, err_buf_.span(), y_filt_.span(), W_out_);
   math::axpy(-lr_out, err_buf_.span(), b_out_.span());
 
@@ -202,6 +220,83 @@ double EpropRecurrentNetwork::step_and_learn(const math::Vector& input, const ma
     return 0.5 * math::dot(err_buf_.span(), err_buf_.span());
   }
   return learn_after_step(target, lr_rec, lr_out);
+}
+
+std::size_t EpropRecurrentNetwork::active_rec_synapses() const noexcept {
+  std::size_t cnt = 0;
+  for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
+    for (std::size_t k = 0; k < cfg_.hidden_dim; ++k) {
+      if (j != k && rec_mask_(j, k) >= 0.5) {
+        ++cnt;
+      }
+    }
+  }
+  return cnt;
+}
+
+EpropRecurrentNetwork::StructuralStats EpropRecurrentNetwork::structural_plasticity_step(
+    double target_firing_rate, double prune_threshold, double rewire_fraction) {
+  const std::size_t H = cfg_.hidden_dim;
+  StructuralStats stats;
+
+  // 1) Homeostatic intrinsic plasticity: adjust firing threshold if neuron pool is silent or saturated
+  const double rate_err = firing_rate_ema_ - target_firing_rate;
+  double mean_th = 0.0;
+  for (std::size_t j = 0; j < H; ++j) {
+    const double local_rate = 0.8 * firing_rate_ema_ + 0.2 * z_[j];
+    const double d_th = 0.015 * (local_rate - target_firing_rate) + 0.01 * rate_err;
+    v_th_vec_[j] = std::clamp(v_th_vec_[j] + d_th, 0.15, 1.8);
+    mean_th += v_th_vec_[j];
+  }
+  stats.mean_threshold = mean_th / static_cast<double>(H);
+
+  // 2) Synaptic pruning of weak, low-utility recurrent connections + candidate collection for rewiring
+  struct EdgeScore {
+    std::size_t j = 0;
+    std::size_t k = 0;
+    double score = 0.0;
+  };
+  std::vector<EdgeScore> dormant_candidates;
+  for (std::size_t j = 0; j < H; ++j) {
+    for (std::size_t k = 0; k < H; ++k) {
+      if (j == k) continue;
+      if (rec_mask_(j, k) >= 0.5) {
+        if (std::abs(W_rec_(j, k)) < prune_threshold && rec_utility_(j, k) < prune_threshold * 2.0) {
+          rec_mask_(j, k) = 0.0;
+          W_rec_(j, k) = 0.0;
+          e_rec_(j, k) = 0.0;
+          eps_a_rec_(j, k) = 0.0;
+          ++stats.pruned_count;
+          ++total_pruned_;
+        }
+      } else {
+        dormant_candidates.push_back({j, k, hebb_coact_(j, k)});
+      }
+    }
+  }
+
+  // 3) Activity-dependent Hebbian regrowth / rewiring up to rewire budget
+  if (!dormant_candidates.empty() && rewire_fraction > 0.0) {
+    std::sort(dormant_candidates.begin(), dormant_candidates.end(),
+              [](const EdgeScore& a, const EdgeScore& b) { return a.score > b.score; });
+    const std::size_t max_rewire =
+        std::min<std::size_t>(dormant_candidates.size(),
+                              std::max<std::size_t>(1, static_cast<std::size_t>(rewire_fraction * H)));
+    const double init_scale = 0.08 / std::sqrt(static_cast<double>(H));
+    for (std::size_t m = 0; m < max_rewire; ++m) {
+      const auto& e = dormant_candidates[m];
+      if (e.score <= 1e-6) break;
+      rec_mask_(e.j, e.k) = 1.0;
+      W_rec_(e.j, e.k) = struct_rng_.normal(0.0, init_scale);
+      rec_utility_(e.j, e.k) = std::abs(W_rec_(e.j, e.k)) + e.score;
+      ++stats.rewired_count;
+      ++total_rewired_;
+    }
+  }
+
+  stats.active_rec_synapses = active_rec_synapses();
+  stats.firing_rate_ema = firing_rate_ema_;
+  return stats;
 }
 
 }  // namespace redqueen::neural

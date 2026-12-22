@@ -33,10 +33,13 @@ struct RedQueenConfig {
   std::size_t pc_hidden_dim = 24;
   std::size_t wm_det_dim = 24;
   std::size_t wm_stoch_dim = 8;
+  std::size_t meta_init_rep_dim = 4;
+  std::size_t meta_max_rep_dim = 24;
   arch::CognitiveBudget budget{};
   std::uint64_t seed = 202610ULL;
 };
 
+// Compatibility/Telemetry enum describing dominant continuous allocation profile (NOT a closed control branch!)
 enum class CognitiveStrategy : std::uint8_t {
   FastAssociativeRecall = 0,
   PredictiveInference = 1,
@@ -56,7 +59,10 @@ struct ConceptPrototype {
   math::Vector obs_centroid;
   math::Vector latent_centroid;
   math::Vector expected_target;
+  double radius_ema = 0.35;
+  double transition_novelty = 0.0;
   std::size_t activation_count = 0;
+  std::uint64_t last_active_step = 0;
 };
 
 struct ActiveHypothesis {
@@ -67,8 +73,11 @@ struct ActiveHypothesis {
   double rolling_mse = 0.0;
   std::size_t falsification_streak = 0;
   std::size_t revisions_count = 0;
+  bool inadequacy_triggered = false;
 
   double eval_scalar(double x) const noexcept;
+  double eval_obs(const math::Vector& obs,
+                  const std::vector<reasoning::MathProcessor::SymbolicTerm>* macro_lib) const noexcept;
   std::string formula_summary() const;
 };
 
@@ -84,16 +93,25 @@ struct DeliberationInput {
   math::Vector observation;
   math::Vector target;       // Optional: empty triggers causal self-supervised next-obs learning when obs_dim==target_dim
   math::Vector prev_action;  // Optional: previous action for world-model tracking
-  math::Vector goal_obs;     // Optional: desired future observation for simulation planning
+  double prev_reward = 0.0;  // Optional: scalar environment reward for world model online tracking
+  math::Vector goal_obs;     // Optional: desired future observation for autonomous hierarchical planning
+  double action_min = -1.0;
+  double action_max = 1.0;
   double scalar_probe = 0.0;
   bool has_scalar_probe = false;
   double dt = 0.1;
   double base_lr = 0.04;
   bool enable_plasticity = true;
-  bool use_spiking_pathway = true;  // Ablation switch: integrates e-prop spiking output into predictions & decisions
+  bool episode_done = false;        // True only at actual episode boundary for temporal TD(lambda)
+  bool use_spiking_pathway = true;  // Ablation switch: integrates e-prop spiking output
+  bool use_cfc_pathway = true;      // Ablation switch: integrates CfC continuous temporal output
   bool allow_concept_minting = true;
+  bool allow_adaptive_rep = true;
+  bool allow_strategy_discovery = true;
+  bool allow_structural_plasticity = true;
+  bool allow_autonomous_subgoals = true;
   double concept_resonance_threshold = 0.78;
-  double meta_exploration = 0.08;
+  double meta_exploration = 0.10;
   double compute_cost_weight = 0.12;
   bool force_strategy = false;
   CognitiveStrategy forced_strategy = CognitiveStrategy::PredictiveInference;
@@ -115,24 +133,45 @@ struct CognitiveCycleResult {
 struct DeliberationResult {
   CognitiveCycleResult base_cycle;
   CognitiveStrategy chosen_strategy = CognitiveStrategy::PredictiveInference;
+  math::Vector strategy_gains;         // Continuous 6D cognitive allocation vector [0..1]
+  std::size_t matched_strategy_id = 0;
+  std::size_t strategy_library_size = 0;
+  bool strategy_crystallized = false;
+
+  std::size_t active_rep_dim = 0;
+  bool rep_grew = false;
+  bool rep_pruned = false;
+  double rep_recon_error = 0.0;
+
   std::size_t active_concept_id = 0;
   bool has_active_concept = false;
   bool concept_minted = false;
   double concept_similarity = 0.0;
   double dam_familiarity = 0.0;
   double epistemic_uncertainty = 0.0;
+
+  double pc_weight = 0.0;
   double spiking_weight = 0.0;
+  double cfc_weight = 0.0;
   double spiking_firing_rate = 0.0;
+
   bool hypothesis_falsified = false;
   bool hypothesis_revised = false;
+  bool hypothesis_inadequacy_detected = false;
   HypothesisKind active_hypothesis_kind = HypothesisKind::NeuralPredictive;
   std::size_t hypothesis_degree = 0;
+  std::size_t macro_library_size = 0;
   std::string hypothesis_formula;
   double scalar_prediction = 0.0;
   double scalar_error = 0.0;
   double metacognitive_utility = 0.0;
+  double temporal_td_error = 0.0;
+
   math::Vector output_prediction;
   math::Vector planned_action;
+  bool autonomous_subgoal_active = false;
+  math::Vector active_subgoal;
+
   bool used_fast_recall = false;
   bool used_world_model_sim = false;
   bool used_math_discovery = false;
@@ -140,37 +179,29 @@ struct DeliberationResult {
   bool used_self_supervision = false;
 };
 
-// Integrated Non-Transformer Artificial Cognitive Architecture combining all 10 verified subsystems:
-// Predictive Coding + CfC Continuous Dynamics + Causal e-prop ALIF + Gated Working Memory +
-// Polynomial DAM / CLS Consolidation + VSA/HDC Reasoning + Symbolic AST Math + CfC-RSSM Imagination +
-// Basal-Ganglia PBWM Control + Surprise-Modulated Self-Evaluation.
+// Reengineered Open-Ended Non-Transformer Cognitive Architecture:
+// Combines Adaptive Representations, Composable Continuous Cognitive Strategies,
+// True Temporal TD(lambda) Metacognition, Multivariate AST+Macro Hypothesis Synthesis,
+// Autonomous Goal/Subgoal Discovery, and 3-Way Precision-Fused Structural Plasticity.
 class RedQueenAgent {
  public:
   explicit RedQueenAgent(const RedQueenConfig& cfg = {});
 
-  // Executes one complete perception -> self-evaluation -> metacognitive gating ->
-  // surprise-modulated local plasticity -> memory consolidation cycle.
   CognitiveCycleResult cognitive_step(const math::Vector& observation,
                                       const math::Vector& target,
                                       double dt,
                                       double base_lr,
                                       bool enable_plasticity = true);
 
-  // Unified 10-subsystem closed cognitive loop combining emergent concepts, open-ended hypothesis revision,
-  // metacognitive strategy routing (PBWM Q-TD), spiking-PC precision fusion, DAM fast recall,
-  // World-Model imagination, and targetless self-supervised learning.
   DeliberationResult deliberate_step(const DeliberationInput& input);
 
-  // Consolidates hippocampal DAM episodes into neocortical predictive network via interleaved replay.
   double consolidate(std::size_t num_replays, double lr);
 
-  // Symbolic math & empirical law discovery via MathProcessor + working memory registration.
   bool solve_math(const std::string& expr, double& out_result);
   reasoning::PolynomialHypothesis discover_law(const std::vector<double>& xs,
                                                const std::vector<double>& ys,
                                                std::size_t max_degree = 3);
 
-  // Hyperdimensional relational reasoning + episodic verification + cross-domain operator transfer.
   void register_relation(const std::string& subj, const std::string& rel, const std::string& obj);
   std::vector<reasoning::CleanupResult> query_relation(const std::string& subj,
                                                        const std::string& rel,
@@ -180,7 +211,6 @@ class RedQueenAgent {
   std::vector<reasoning::CleanupResult> apply_relational_operator(
       const math::Vector& rel_op, const std::string& query_symbol, std::size_t top_k = 3) const;
 
-  // Mental simulation via CfC-RSSM World Model + CEM planning.
   std::vector<math::Vector> imagine_plan(const math::Vector& current_obs,
                                          std::size_t horizon,
                                          std::size_t candidates,
@@ -190,7 +220,6 @@ class RedQueenAgent {
                                          double act_max,
                                          double dt);
 
-  // Goal-directed subgoal evaluation with explicit waypoints (kept for compatibility).
   SubgoalPlanResult plan_with_subgoals(const math::Vector& current_obs,
                                        const math::Vector& final_goal,
                                        std::size_t horizon_per_stage,
@@ -199,24 +228,25 @@ class RedQueenAgent {
                                        double dt,
                                        const std::vector<math::Vector>& candidate_waypoints);
 
-  // Autonomous Subgoal Discovery & Planning (NO programmer-supplied waypoints!):
-  // Evolves continuous bottleneck subgoals inside LatentWorldModel + emergent concepts via hierarchical CEM.
+  // Uses learned internal state manifold bounds when subgoal_min/subgoal_max are empty
   SubgoalPlanResult plan_autonomous_subgoals(const math::Vector& current_obs,
                                              const math::Vector& final_goal,
                                              std::size_t horizon_per_stage,
                                              double action_min,
                                              double action_max,
                                              double dt,
-                                             const math::Vector& subgoal_min,
-                                             const math::Vector& subgoal_max);
+                                             const math::Vector& subgoal_min = {},
+                                             const math::Vector& subgoal_max = {});
 
   void reset_temporal_state();
   void reset_hypothesis_state();
+  void reset_subgoal_state();
 
   const std::vector<ConceptPrototype>& discovered_concepts() const noexcept { return concepts_; }
   const ActiveHypothesis& active_hypothesis() const noexcept { return active_hyp_; }
+  const control::AdaptiveRepresentation& representation() const noexcept { return rep_encoder_; }
+  control::AdaptiveRepresentation& representation() noexcept { return rep_encoder_; }
 
-  // Accessors to integrated subsystems for scientific ablation & telemetry
   neural::PredictiveCodingNetwork& predictive_net() noexcept { return pc_net_; }
   neural::ContinuousTimeModel& cfc_core() noexcept { return cfc_core_; }
   neural::EpropRecurrentNetwork& eprop_core() noexcept { return eprop_core_; }
@@ -233,10 +263,11 @@ class RedQueenAgent {
  private:
   std::size_t match_or_form_concept(const math::Vector& obs, const math::Vector& latent,
                                     const math::Vector* target_opt, double resonance_threshold,
-                                    bool allow_mint, double& out_sim, bool& out_minted,
-                                    bool& out_vsa_bound);
+                                    bool allow_mint, double novelty_signal, double& out_sim,
+                                    bool& out_minted, bool& out_vsa_bound);
+  void merge_or_prune_concepts();
   math::Vector project_vector_to_vsa(const math::Vector& v) const;
-  void revise_hypothesis_bic();
+  void revise_hypothesis_open_ended();
 
   RedQueenConfig cfg_;
   neural::PredictiveCodingNetwork pc_net_;
@@ -247,6 +278,7 @@ class RedQueenAgent {
   reasoning::VsaReasoningEngine vsa_;
   reasoning::MathProcessor math_proc_;
   simulation::LatentWorldModel world_model_;
+  control::AdaptiveRepresentation rep_encoder_;
   control::PbwmController controller_;
   control::SelfEvaluator self_eval_;
 
@@ -255,28 +287,53 @@ class RedQueenAgent {
   std::uint64_t step_count_ = 0;
   double sim_time_sec_ = 0.0;
 
-  // Unified cognition state: emergent concepts, autonomous hypothesis buffer, metacognitive Q-TD state
   std::vector<ConceptPrototype> concepts_;
+  std::size_t next_concept_id_ = 0;
   bool has_prev_concept_ = false;
   std::size_t prev_concept_id_ = 0;
-  math::Matrix vsa_proj_;  // Seeded random projection (vsa_dim x obs_dim) for continuous grounding
+  math::Matrix vsa_proj_;
 
-  // Spiking/PC precision tracking + causal previous observation for targetless self-supervision
+  // 3-Way Neural Precision Tracking (PC + e-prop ALIF + CfC continuous cell)
   double pc_err_ema_ = 0.25;
   double eprop_err_ema_ = 0.25;
+  double cfc_err_ema_ = 0.25;
   math::Vector prev_obs_;
   math::Vector prev_spike_pred_;
+  math::Vector prev_cfc_pred_;
   bool has_prev_obs_ = false;
 
+  // Multivariate Open-Ended Hypothesis State
   ActiveHypothesis active_hyp_;
-  std::vector<double> hyp_xs_;
+  std::vector<math::Vector> hyp_obs_;
   std::vector<double> hyp_ys_;
   double hyp_err_ema_ = 0.01;
   bool collecting_post_falsification_ = false;
 
+  // True Temporal Metacognition State (s_t, g_t -> s_{t+1})
   math::Vector prev_meta_feat_;
-  std::size_t prev_meta_action_ = 1;
+  math::Vector prev_meta_gains_;
+  std::size_t prev_strat_id_ = 0;
+  double prev_action_cost_ = 0.0;
+  double prev_utility_ = 0.0;
   bool has_prev_meta_ = false;
+
+  // Autonomous Goal / Subgoal Discovery & Learned Manifold Bounds
+  math::Vector obs_min_;
+  math::Vector obs_max_;
+  math::Vector obs_mean_;
+  math::Vector obs_m2_;
+  std::size_t obs_count_ = 0;
+  bool has_obs_bounds_ = false;
+  math::Vector active_subgoal_;
+  bool has_active_subgoal_ = false;
+  double prev_goal_dist_ = 0.0;
+  bool has_prev_goal_dist_ = false;
+  std::size_t goal_stagnation_steps_ = 0;
+  double prev_subgoal_dist_ = 0.0;
+  bool has_prev_subgoal_dist_ = false;
+  std::size_t subgoal_stagnation_steps_ = 0;
+  std::size_t subgoal_active_steps_ = 0;
+  std::size_t subgoal_replans_ = 0;
 };
 
 }  // namespace redqueen::engine

@@ -24,6 +24,9 @@ struct CognitiveBudget {
   std::size_t max_wm_slots = 16;
   std::size_t max_episodic_patterns = 4096;
   std::size_t default_vsa_dim = 2048;
+  std::size_t max_concept_prototypes = 256;
+  std::size_t max_meta_rep_dim = 24;
+  std::size_t max_strategies = 24;
 };
 
 struct CognitiveState {

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace redqueen::control {
@@ -53,6 +54,211 @@ arch::PlasticitySignal SelfEvaluator::suggest_plasticity(const arch::EvaluationR
   return sig;
 }
 
+// =========================================================================
+// AdaptiveRepresentation Implementation (Priority 2)
+// =========================================================================
+AdaptiveRepresentation::AdaptiveRepresentation(const AdaptiveRepConfig& cfg)
+    : cfg_(cfg), rng_(cfg.seed) {
+  if (cfg_.raw_dim == 0 || cfg_.max_dim == 0 || cfg_.min_dim == 0 ||
+      cfg_.init_dim < cfg_.min_dim || cfg_.init_dim > cfg_.max_dim) {
+    throw std::invalid_argument("AdaptiveRepresentation: invalid configuration dimensions");
+  }
+  active_dim_ = cfg_.init_dim;
+  raw_mean_ = math::Vector(cfg_.raw_dim, 0.0);
+  raw_var_ = math::Vector(cfg_.raw_dim, 1.0);
+  W_enc_ = math::Matrix::xavier_normal(cfg_.max_dim, cfg_.raw_dim, rng_);
+  b_enc_ = math::Vector(cfg_.max_dim, 0.0);
+  W_dec_ = math::Matrix::xavier_normal(cfg_.raw_dim, cfg_.max_dim, rng_);
+  unit_var_ema_ = math::Vector(cfg_.max_dim, 0.05);
+  unit_age_.assign(cfg_.max_dim, 0);
+  prev_z_ = math::Vector(cfg_.max_dim, 0.0);
+}
+
+math::Vector AdaptiveRepresentation::normalize_raw(const math::Vector& raw_input) const {
+  math::Vector norm(cfg_.raw_dim, 0.0);
+  for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+    const double s = std::sqrt(std::max(raw_var_[i], 1e-4));
+    norm[i] = std::clamp((raw_input[i] - raw_mean_[i]) / s, -5.0, 5.0);
+  }
+  return norm;
+}
+
+math::Vector AdaptiveRepresentation::encode(const math::Vector& raw_input) const {
+  if (raw_input.size() != cfg_.raw_dim) {
+    throw std::invalid_argument("AdaptiveRepresentation::encode dimension mismatch");
+  }
+  const math::Vector x_norm = normalize_raw(raw_input);
+  math::Vector z(cfg_.max_dim, 0.0);
+  for (std::size_t k = 0; k < active_dim_; ++k) {
+    const double act = math::dot(W_enc_.row_span(k), x_norm.span()) + b_enc_[k];
+    z[k] = std::tanh(act);
+  }
+  return z;
+}
+
+AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::Vector& raw_input,
+                                                                    double outcome_td_signal,
+                                                                    double lr) {
+  if (raw_input.size() != cfg_.raw_dim) {
+    throw std::invalid_argument("AdaptiveRepresentation::adapt dimension mismatch");
+  }
+  // 1) Online input normalization statistics (EMA after first sample)
+  if (obs_count_ == 0) {
+    for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+      raw_mean_[i] = raw_input[i];
+      raw_var_[i] = 1.0;
+    }
+  } else {
+    const double a = std::max(0.02, 1.0 / static_cast<double>(std::min<std::uint64_t>(obs_count_ + 1, 50)));
+    for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+      const double diff = raw_input[i] - raw_mean_[i];
+      raw_mean_[i] += a * diff;
+      raw_var_[i] = (1.0 - a) * raw_var_[i] + a * diff * diff;
+    }
+  }
+  ++obs_count_;
+  ++steps_since_struct_;
+
+  const math::Vector x_norm = normalize_raw(raw_input);
+  math::Vector z(cfg_.max_dim, 0.0);
+  math::Vector zp(cfg_.max_dim, 0.0);
+  for (std::size_t k = 0; k < active_dim_; ++k) {
+    const double act = math::dot(W_enc_.row_span(k), x_norm.span()) + b_enc_[k];
+    const double zk = std::tanh(act);
+    z[k] = zk;
+    zp[k] = 1.0 - zk * zk;
+    unit_var_ema_[k] = 0.94 * unit_var_ema_[k] + 0.06 * (zk * zk);
+    ++unit_age_[k];
+  }
+
+  // 2) Reconstruct x_norm using ONLY active latent units
+  math::Vector x_hat(cfg_.raw_dim, 0.0);
+  for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+    double s = 0.0;
+    const double* dec_row = W_dec_.row_ptr(i);
+    for (std::size_t k = 0; k < active_dim_; ++k) {
+      s += dec_row[k] * z[k];
+    }
+    x_hat[i] = s;
+  }
+
+  math::Vector err(cfg_.raw_dim, 0.0);
+  math::sub(x_norm.span(), x_hat.span(), err.span());
+  const double recon_mse = math::mse_loss(x_hat.span(), x_norm.span());
+  recon_err_ema_ = (obs_count_ == 1) ? recon_mse : (0.90 * recon_err_ema_ + 0.10 * recon_mse);
+
+  // Detect TD/outcome aliasing: similar internal z across steps paired with large outcome surprise
+  double aliasing = 0.0;
+  if (has_prev_z_) {
+    double dz_sq = 0.0;
+    for (std::size_t k = 0; k < active_dim_; ++k) {
+      const double d = z[k] - prev_z_[k];
+      dz_sq += d * d;
+    }
+    const double dz_norm = std::sqrt(dz_sq / static_cast<double>(std::max<std::size_t>(1, active_dim_)));
+    aliasing = std::min(3.0, std::abs(outcome_td_signal)) * std::exp(-3.0 * dz_norm);
+    aliasing_ema_ = 0.90 * aliasing_ema_ + 0.10 * aliasing;
+  }
+  prev_z_ = z;
+  has_prev_z_ = true;
+
+  // 3) Update Decoder & Encoder via Reconstruction + Sanger Decorrelated Hebbian Plasticity
+  const double mod_lr = lr * (1.0 + 0.4 * std::min(2.0, std::abs(outcome_td_signal)));
+  math::Vector d_z(active_dim_, 0.0);
+  for (std::size_t k = 0; k < active_dim_; ++k) {
+    double g = 0.0;
+    for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+      g += W_dec_(i, k) * err[i];
+      W_dec_(i, k) = std::clamp(W_dec_(i, k) * (1.0 - 1e-4) + mod_lr * err[i] * z[k], -4.0, 4.0);
+    }
+    d_z[k] = std::clamp(g * zp[k], -3.0, 3.0);
+  }
+
+  // Sanger/GHA decorrelation ensures orthogonal feature directions across active units
+  math::Vector sanger_proj(cfg_.raw_dim, 0.0);
+  for (std::size_t k = 0; k < active_dim_; ++k) {
+    double* enc_row = W_enc_.row_ptr(k);
+    for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+      sanger_proj[i] += z[k] * enc_row[i];
+      const double hebb = z[k] * (x_norm[i] - sanger_proj[i]);
+      enc_row[i] = std::clamp(
+          enc_row[i] * (1.0 - 1e-4) + mod_lr * (d_z[k] * x_norm[i] + 0.15 * hebb), -4.0, 4.0);
+    }
+    b_enc_[k] = std::clamp(b_enc_[k] + mod_lr * d_z[k], -3.0, 3.0);
+  }
+
+  AdaptOutcome outcome;
+  outcome.recon_error = recon_mse;
+  outcome.aliasing_score = aliasing_ema_;
+
+  // 4) Autonomous Dimension Growth when residual or state-aliasing exceeds representation capacity
+  if (obs_count_ >= 16 && steps_since_struct_ >= 10 && active_dim_ < cfg_.max_dim &&
+      (recon_err_ema_ > cfg_.growth_residual_thresh ||
+       aliasing_ema_ > cfg_.growth_residual_thresh * 1.4)) {
+    const std::size_t new_idx = active_dim_;
+    const double e_norm = math::l2_norm(err.span());
+    double* enc_row = W_enc_.row_ptr(new_idx);
+    for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+      const double dir = (e_norm > 1e-6) ? (err[i] / e_norm) : 0.0;
+      enc_row[i] = std::clamp(0.8 * dir + rng_.normal(0.0, 0.15), -3.0, 3.0);
+      W_dec_(i, new_idx) = std::clamp(0.6 * dir + rng_.normal(0.0, 0.1), -3.0, 3.0);
+    }
+    b_enc_[new_idx] = 0.0;
+    unit_var_ema_[new_idx] = 0.15;
+    unit_age_[new_idx] = 0;
+    ++active_dim_;
+    steps_since_struct_ = 0;
+    ++growth_events_;
+
+    outcome.grew = true;
+    outcome.changed_dim_idx = new_idx;
+    // Refresh z[new_idx] immediately with newly spawned feature detector
+    const double act = math::dot(W_enc_.row_span(new_idx), x_norm.span()) + b_enc_[new_idx];
+    z[new_idx] = std::tanh(act);
+  } else if (obs_count_ >= 80 && steps_since_struct_ >= 24 && active_dim_ > cfg_.min_dim) {
+    // 5) Prune chronically dormant representation unit
+    std::size_t dormant_idx = cfg_.max_dim;
+    double lowest_var = cfg_.prune_var_thresh;
+    for (std::size_t k = cfg_.min_dim; k < active_dim_; ++k) {
+      if (unit_age_[k] >= 60 && unit_var_ema_[k] < lowest_var) {
+        lowest_var = unit_var_ema_[k];
+        dormant_idx = k;
+      }
+    }
+    if (dormant_idx < active_dim_) {
+      const std::size_t last = active_dim_ - 1;
+      if (dormant_idx != last) {
+        for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+          W_enc_(dormant_idx, i) = W_enc_(last, i);
+          W_dec_(i, dormant_idx) = W_dec_(i, last);
+        }
+        b_enc_[dormant_idx] = b_enc_[last];
+        unit_var_ema_[dormant_idx] = unit_var_ema_[last];
+        unit_age_[dormant_idx] = unit_age_[last];
+        z[dormant_idx] = z[last];
+      }
+      for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
+        W_enc_(last, i) = 0.0;
+        W_dec_(i, last) = 0.0;
+      }
+      b_enc_[last] = 0.0;
+      z[last] = 0.0;
+      --active_dim_;
+      steps_since_struct_ = 0;
+      ++prune_events_;
+      outcome.pruned = true;
+      outcome.changed_dim_idx = last;
+    }
+  }
+
+  outcome.latent_rep = std::move(z);
+  outcome.active_dim = active_dim_;
+  return outcome;
+}
+
+// =========================================================================
+// PbwmController Implementation (Priorities 1 & 4)
+// =========================================================================
 PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cfg.seed) {
   W_hid_actor_ = math::Matrix::xavier_normal(cfg_.hidden_dim, cfg_.state_feature_dim, rng_);
   b_hid_actor_ = math::Vector(cfg_.hidden_dim, 0.0);
@@ -61,6 +267,12 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
 
   W_actor_ = math::Matrix::xavier_normal(cfg_.num_actions, cfg_.hidden_dim, rng_);
   b_actor_ = math::Vector(cfg_.num_actions, 0.0);
+  {
+    math::DeterministicRng cont_rng(cfg_.seed ^ 0x9e3779b97f4a7c15ULL);
+    W_cont_actor_ =
+        math::Matrix::xavier_normal(cfg_.continuous_gain_dim, cfg_.hidden_dim, cont_rng);
+  }
+  b_cont_actor_ = math::Vector(cfg_.continuous_gain_dim, -0.25);
   w_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
 
   e_hid_actor_ = math::Matrix(cfg_.hidden_dim, cfg_.state_feature_dim, 0.0);
@@ -68,7 +280,27 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
   e_hid_critic_ = math::Matrix(cfg_.hidden_dim, cfg_.state_feature_dim, 0.0);
   e_bhid_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
   e_actor_ = math::Matrix(cfg_.num_actions, cfg_.hidden_dim, 0.0);
+  e_cont_actor_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.hidden_dim, 0.0);
+  e_bcont_actor_ = math::Vector(cfg_.continuous_gain_dim, 0.0);
   e_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
+
+  // Initialize StrategyLibrary with minimal energy-conserving neutral priors (NO task recipes!)
+  {
+    LearnedStrategy s0;
+    s0.id = next_strat_id_++;
+    s0.name = "STRAT_" + std::to_string(s0.id);
+    s0.gains = math::Vector(cfg_.continuous_gain_dim, 0.25);
+    s0.context_centroid = math::Vector(cfg_.state_feature_dim, 0.0);
+    strategies_.push_back(std::move(s0));
+  }
+  {
+    LearnedStrategy s1;
+    s1.id = next_strat_id_++;
+    s1.name = "STRAT_" + std::to_string(s1.id);
+    s1.gains = math::Vector(cfg_.continuous_gain_dim, 0.45);
+    s1.context_centroid = math::Vector(cfg_.state_feature_dim, 0.0);
+    strategies_.push_back(std::move(s1));
+  }
 }
 
 void PbwmController::reset_traces() {
@@ -77,6 +309,8 @@ void PbwmController::reset_traces() {
   e_hid_critic_.zero();
   e_bhid_critic_.zero();
   e_actor_.zero();
+  e_cont_actor_.zero();
+  e_bcont_actor_.zero();
   e_critic_.zero();
 }
 
@@ -100,6 +334,17 @@ void PbwmController::forward_critic_hidden(const math::Vector& features, math::V
   out_hp = math::Vector(cfg_.hidden_dim);
   math::apply_activation(z.span(), out_h.span(), math::ActivationKind::Tanh);
   math::apply_activation_deriv(z.span(), out_hp.span(), math::ActivationKind::Tanh);
+}
+
+math::Vector PbwmController::compute_continuous_mean(const math::Vector& h) const {
+  math::Vector raw(cfg_.continuous_gain_dim);
+  math::gemv(1.0, W_cont_actor_, h.span(), 0.0, raw.span());
+  math::add(raw.span(), b_cont_actor_.span(), raw.span());
+  math::Vector mu(cfg_.continuous_gain_dim);
+  for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+    mu[k] = math::sigmoid(raw[k]);
+  }
+  return mu;
 }
 
 math::Vector PbwmController::extract_cognitive_features(const arch::CognitiveState& state,
@@ -135,7 +380,6 @@ std::size_t PbwmController::select_from_features(const math::Vector& features, b
     return best;
   }
 
-  // Softmax + 6% uniform exploration floor to prevent premature action collapse
   if (rng_.uniform01() < 0.06) {
     return static_cast<std::size_t>(rng_.next_u64() % cfg_.num_actions);
   }
@@ -185,7 +429,6 @@ double PbwmController::learn_td(const math::Vector& prev_features, std::size_t p
 
   const double gl = cfg_.gamma * cfg_.trace_lambda;
 
-  // Actor probabilities
   math::Vector logits(cfg_.num_actions), probs(cfg_.num_actions);
   math::gemv(1.0, W_actor_, ha.span(), 0.0, logits.span());
   math::add(logits.span(), b_actor_.span(), logits.span());
@@ -200,13 +443,11 @@ double PbwmController::learn_td(const math::Vector& prev_features, std::size_t p
     adv_vec[a] = (indicator - probs[a]);
   }
 
-  // Hidden gradients for Actor and Critic independently
   math::Vector d_hid_actor(cfg_.hidden_dim, 0.0), d_hid_critic(cfg_.hidden_dim, 0.0);
   math::gemv_t(1.0, W_actor_, adv_vec.span(), 0.0, d_hid_actor.span());
   math::hadamard(d_hid_actor.span(), hpa.span(), d_hid_actor.span());
   math::hadamard(w_critic_.span(), hpc.span(), d_hid_critic.span());
 
-  // Update Critic head & hidden
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
     e_critic_[j] = gl * e_critic_[j] + hc[j];
     w_critic_[j] = std::clamp(w_critic_[j] + cfg_.lr_critic * delta * e_critic_[j], -8.0, 8.0);
@@ -221,7 +462,6 @@ double PbwmController::learn_td(const math::Vector& prev_features, std::size_t p
   }
   b_critic_ = std::clamp(b_critic_ + cfg_.lr_critic * delta, -8.0, 8.0);
 
-  // Update Actor head & hidden
   for (std::size_t a = 0; a < cfg_.num_actions; ++a) {
     double* e_row = e_actor_.row_ptr(a);
     double* w_row = W_actor_.row_ptr(a);
@@ -308,7 +548,6 @@ double PbwmController::learn_q_td(const math::Vector& prev_features, std::size_t
   const double delta = std::clamp(target - q_curr[prev_action], -5.0, 5.0);
   last_td_error_ = delta;
 
-  // Backpropagate TD error for chosen action only
   math::Vector d_hid(cfg_.hidden_dim, 0.0);
   const double* w_act_row = W_actor_.row_ptr(prev_action);
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
@@ -327,6 +566,258 @@ double PbwmController::learn_q_td(const math::Vector& prev_features, std::size_t
     for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
       wa_row[i] = std::clamp(wa_row[i] + cfg_.lr_actor * delta * d_hid[j] * prev_features[i], -6.0, 6.0);
     }
+  }
+
+  return delta;
+}
+
+void PbwmController::on_representation_dim_grown(std::size_t new_dim_idx) {
+  if (new_dim_idx >= cfg_.state_feature_dim) {
+    return;
+  }
+  const double scale = 0.06 / std::sqrt(static_cast<double>(cfg_.state_feature_dim));
+  for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
+    W_hid_actor_(j, new_dim_idx) = rng_.normal(0.0, scale);
+    W_hid_critic_(j, new_dim_idx) = rng_.normal(0.0, scale);
+    e_hid_actor_(j, new_dim_idx) = 0.0;
+    e_hid_critic_(j, new_dim_idx) = 0.0;
+  }
+}
+
+ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::Vector& features,
+                                                                      double exploration_std,
+                                                                      std::uint64_t step) {
+  if (features.size() != cfg_.state_feature_dim) {
+    throw std::invalid_argument("PbwmController::select_continuous_strategy dimension mismatch");
+  }
+  math::Vector ha, hpa, hc, hpc;
+  forward_actor_hidden(features, ha, hpa);
+  forward_critic_hidden(features, hc, hpc);
+  const double v_est = math::dot(w_critic_.span(), hc.span()) + b_critic_;
+
+  const math::Vector mu = compute_continuous_mean(ha);
+  ContinuousPolicyDecision dec;
+  dec.predicted_value = v_est;
+  dec.gains = math::Vector(cfg_.continuous_gain_dim, 0.0);
+
+  // Match closest StrategyPrototype in context space via localized kernel affinity
+  std::size_t best_idx = 0;
+  double best_score = -std::numeric_limits<double>::infinity();
+  double best_affinity = 0.0;
+  for (std::size_t s = 0; s < strategies_.size(); ++s) {
+    double c_dist = 0.0;
+    for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+      const double d = features[i] - strategies_[s].context_centroid[i];
+      c_dist += d * d;
+    }
+    const double affinity = std::exp(-0.65 * c_dist);
+    const double score = (strategies_[s].utility_ema + 0.25) * affinity;
+    if (score > best_score) {
+      best_score = score;
+      best_idx = s;
+      best_affinity = affinity;
+    }
+  }
+
+  const double u_mode = rng_.uniform01();
+  const double recomb_prob = std::min(0.22, 1.5 * exploration_std);
+  if (u_mode < recomb_prob && strategies_.size() >= 2 && exploration_std > 1e-4) {
+    // Recombine continuous actor mean with a strategy prototype
+    const std::size_t b_idx = static_cast<std::size_t>(rng_.next_u64() % strategies_.size());
+    const double blend = rng_.uniform(0.25, 0.75);
+    for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+      const double base = blend * mu[k] + (1.0 - blend) * strategies_[b_idx].gains[k];
+      dec.gains[k] = std::clamp(base + rng_.normal(0.0, exploration_std), 0.0, 1.0);
+    }
+    dec.was_exploratory = true;
+    dec.matched_strategy_id = strategies_[b_idx].id;
+  } else {
+    // Blend continuous Actor output with context-matched prototype (weighted by context affinity)
+    const double proto_w = strategies_.empty() ? 0.0 : (0.28 * best_affinity);
+    for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+      const double p_val = strategies_.empty() ? mu[k] : strategies_[best_idx].gains[k];
+      const double noise = (exploration_std > 1e-6) ? rng_.normal(0.0, exploration_std) : 0.0;
+      dec.gains[k] = std::clamp((1.0 - proto_w) * mu[k] + proto_w * p_val + noise, 0.0, 1.0);
+    }
+    dec.was_exploratory = (exploration_std > 0.04);
+    dec.matched_strategy_id = strategies_.empty() ? 0 : strategies_[best_idx].id;
+  }
+
+  if (!strategies_.empty()) {
+    // Attribute to closest matching prototype in joint gain + context space
+    double min_jd = std::numeric_limits<double>::infinity();
+    for (const auto& st : strategies_) {
+      double gd = 0.0;
+      for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+        const double d = dec.gains[k] - st.gains[k];
+        gd += d * d;
+      }
+      double cd = 0.0;
+      for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+        const double d = features[i] - st.context_centroid[i];
+        cd += d * d;
+      }
+      const double jd = gd + 0.35 * cd;
+      if (jd < min_jd) {
+        min_jd = jd;
+        dec.matched_strategy_id = st.id;
+      }
+    }
+    for (auto& st : strategies_) {
+      if (st.id == dec.matched_strategy_id) {
+        st.last_used_step = step;
+        ++st.usage_count;
+        break;
+      }
+    }
+  }
+  return dec;
+}
+
+double PbwmController::learn_temporal_continuous(const math::Vector& prev_features,
+                                                 const math::Vector& prev_gains,
+                                                 std::size_t prev_strat_id,
+                                                 double reward,
+                                                 const math::Vector& next_features,
+                                                 bool terminal,
+                                                 bool allow_crystallize,
+                                                 std::uint64_t step,
+                                                 bool* out_crystallized) {
+  if (out_crystallized) *out_crystallized = false;
+  if (prev_features.size() != cfg_.state_feature_dim ||
+      next_features.size() != cfg_.state_feature_dim ||
+      prev_gains.size() != cfg_.continuous_gain_dim) {
+    throw std::invalid_argument("PbwmController::learn_temporal_continuous dimension mismatch");
+  }
+
+  // True Temporal Bellman Transition: s_t (prev_features) -> s_{t+1} (next_features)
+  math::Vector ha, hpa, hc, hpc, hc_next, hpc_next;
+  forward_actor_hidden(prev_features, ha, hpa);
+  forward_critic_hidden(prev_features, hc, hpc);
+  if (!terminal) {
+    forward_critic_hidden(next_features, hc_next, hpc_next);
+  }
+
+  if (rolling_utility_ema_ == 0.0 && b_critic_ == 0.0 && strategies_.size() <= 2) {
+    b_critic_ = reward / std::max(0.2, 1.0 - cfg_.gamma);
+  }
+  const double v_curr = math::dot(w_critic_.span(), hc.span()) + b_critic_;
+  const double v_next = terminal ? 0.0 : (math::dot(w_critic_.span(), hc_next.span()) + b_critic_);
+  const double delta = std::clamp(reward + cfg_.gamma * v_next - v_curr, -5.0, 5.0);
+  last_td_error_ = delta;
+
+  const double gl = cfg_.gamma * cfg_.trace_lambda;
+
+  // 1) Update Critic with TD(lambda) eligibility traces
+  math::Vector d_hid_critic(cfg_.hidden_dim, 0.0);
+  math::hadamard(w_critic_.span(), hpc.span(), d_hid_critic.span());
+  for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
+    e_critic_[j] = gl * e_critic_[j] + hc[j];
+    w_critic_[j] = std::clamp(w_critic_[j] + cfg_.lr_critic * delta * e_critic_[j], -8.0, 8.0);
+    e_bhid_critic_[j] = gl * e_bhid_critic_[j] + d_hid_critic[j];
+    b_hid_critic_[j] =
+        std::clamp(b_hid_critic_[j] + cfg_.lr_critic * delta * e_bhid_critic_[j], -6.0, 6.0);
+    double* ec_row = e_hid_critic_.row_ptr(j);
+    double* wc_row = W_hid_critic_.row_ptr(j);
+    for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+      ec_row[i] = gl * ec_row[i] + d_hid_critic[j] * prev_features[i];
+      wc_row[i] = std::clamp(wc_row[i] + cfg_.lr_critic * delta * ec_row[i], -6.0, 6.0);
+    }
+  }
+  b_critic_ = std::clamp(b_critic_ + cfg_.lr_critic * delta, -8.0, 8.0);
+
+  // 2) Update Continuous Actor (policy gradient w.r.t. logit mu_raw: scaled (g - mu) * delta)
+  const math::Vector mu = compute_continuous_mean(ha);
+  math::Vector score_vec(cfg_.continuous_gain_dim, 0.0);
+  for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+    score_vec[k] = std::clamp((prev_gains[k] - mu[k]) * 3.0, -2.0, 2.0);
+  }
+
+  math::Vector d_hid_actor(cfg_.hidden_dim, 0.0);
+  math::gemv_t(1.0, W_cont_actor_, score_vec.span(), 0.0, d_hid_actor.span());
+  math::hadamard(d_hid_actor.span(), hpa.span(), d_hid_actor.span());
+
+  for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+    double* e_row = e_cont_actor_.row_ptr(k);
+    double* w_row = W_cont_actor_.row_ptr(k);
+    for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
+      e_row[j] = gl * e_row[j] + score_vec[k] * ha[j];
+      w_row[j] = std::clamp(w_row[j] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_row[j], -8.0, 8.0);
+    }
+    e_bcont_actor_[k] = gl * e_bcont_actor_[k] + score_vec[k];
+    b_cont_actor_[k] =
+        std::clamp(b_cont_actor_[k] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_bcont_actor_[k], -6.0, 6.0);
+  }
+
+  for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
+    e_bhid_actor_[j] = gl * e_bhid_actor_[j] + d_hid_actor[j];
+    b_hid_actor_[j] =
+        std::clamp(b_hid_actor_[j] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_bhid_actor_[j], -6.0, 6.0);
+    double* ea_row = e_hid_actor_.row_ptr(j);
+    double* wa_row = W_hid_actor_.row_ptr(j);
+    for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+      ea_row[i] = gl * ea_row[i] + d_hid_actor[j] * prev_features[i];
+      wa_row[i] = std::clamp(wa_row[i] * (1.0 - 1e-5) + cfg_.lr_actor * delta * ea_row[i], -6.0, 6.0);
+    }
+  }
+
+  // 3) Update StrategyLibrary utility & crystallize/prune emergent composed strategies
+  rolling_utility_ema_ = 0.92 * rolling_utility_ema_ + 0.08 * reward;
+  double min_dist = std::numeric_limits<double>::infinity();
+  for (auto& st : strategies_) {
+    double dist_sq = 0.0;
+    for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+      const double d = prev_gains[k] - st.gains[k];
+      dist_sq += d * d;
+    }
+    const double dist = std::sqrt(dist_sq);
+    min_dist = std::min(min_dist, dist);
+
+    if (st.id == prev_strat_id) {
+      st.utility_ema = 0.82 * st.utility_ema + 0.18 * reward;
+      st.td_advantage_ema = 0.82 * st.td_advantage_ema + 0.18 * delta;
+      // Gently drift winning prototype toward beneficial gain refinements
+      if (delta > 0.0 || reward > st.utility_ema) {
+        const double drift = 0.12;
+        for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+          st.gains[k] = std::clamp(st.gains[k] + drift * (prev_gains[k] - st.gains[k]), 0.0, 1.0);
+        }
+        for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+          st.context_centroid[i] += 0.12 * (prev_features[i] - st.context_centroid[i]);
+        }
+      }
+    }
+  }
+
+  if (allow_crystallize && min_dist > 0.30 &&
+      (delta > 0.03 || reward > rolling_utility_ema_ + 0.02)) {
+    if (strategies_.size() >= cfg_.max_strategies) {
+      // Prune weakest non-recent strategy before adding a novel effective one
+      std::size_t worst_idx = 0;
+      double worst_score = std::numeric_limits<double>::infinity();
+      for (std::size_t i = 0; i < strategies_.size(); ++i) {
+        const double s = strategies_[i].utility_ema + 0.25 * strategies_[i].td_advantage_ema;
+        if (s < worst_score) {
+          worst_score = s;
+          worst_idx = i;
+        }
+      }
+      strategies_.erase(strategies_.begin() + static_cast<std::ptrdiff_t>(worst_idx));
+      ++strategy_prunes_;
+    }
+
+    LearnedStrategy ns;
+    ns.id = next_strat_id_++;
+    ns.name = "STRAT_" + std::to_string(ns.id);
+    ns.gains = prev_gains;
+    ns.context_centroid = prev_features;
+    ns.utility_ema = reward;
+    ns.td_advantage_ema = delta;
+    ns.usage_count = 1;
+    ns.last_used_step = step;
+    strategies_.push_back(std::move(ns));
+    ++crystallizations_;
+    if (out_crystallized) *out_crystallized = true;
   }
 
   return delta;

@@ -43,16 +43,41 @@ class EpropRecurrentNetwork {
   // Applies three-factor local plasticity using the state & eligibility traces from the most recent step().
   double learn_after_step(const math::Vector& target, double lr_rec, double lr_out);
 
+  // Adaptive structural plasticity: prunes weak/low-utility recurrent synapses,
+  // rewires toward co-active neuron pairs (Hebbian trace correlation), and applies
+  // homeostatic threshold adaptation to keep spiking population responsive.
+  struct StructuralStats {
+    std::size_t active_rec_synapses = 0;
+    std::size_t pruned_count = 0;
+    std::size_t rewired_count = 0;
+    double firing_rate_ema = 0.0;
+    double mean_threshold = 0.6;
+  };
+  StructuralStats structural_plasticity_step(double target_firing_rate = 0.15,
+                                               double prune_threshold = 1e-3,
+                                               double rewire_fraction = 0.04);
+
   double last_firing_rate() const noexcept { return last_firing_rate_; }
+  double firing_rate_ema() const noexcept { return firing_rate_ema_; }
+  std::size_t active_rec_synapses() const noexcept;
+  std::size_t total_pruned() const noexcept { return total_pruned_; }
+  std::size_t total_rewired() const noexcept { return total_rewired_; }
   const EpropConfig& config() const noexcept { return cfg_; }
 
  private:
   EpropConfig cfg_;
+  math::DeterministicRng struct_rng_;
 
   math::Matrix W_in_;   // hidden x input
   math::Matrix W_rec_;  // hidden x hidden (diagonal forced 0)
   math::Matrix W_out_;  // output x hidden
   math::Vector b_out_;
+
+  // Dynamic connectivity mask & rolling utility for structural plasticity
+  math::Matrix rec_mask_;      // 1.0 active, 0.0 pruned
+  math::Matrix rec_utility_;   // EMA of |W_rec * e_rec| + co-activity
+  math::Matrix hebb_coact_;    // EMA of z_j * eps_v_rec_k for activity-dependent rewiring
+  math::Vector v_th_vec_;      // Per-neuron homeostatic baseline threshold
 
   // Neuron state
   math::Vector v_;         // Membrane potential
@@ -74,6 +99,9 @@ class EpropRecurrentNetwork {
   math::Vector pred_buf_;
   math::Vector err_buf_;
   double last_firing_rate_ = 0.0;
+  double firing_rate_ema_ = 0.15;
+  std::size_t total_pruned_ = 0;
+  std::size_t total_rewired_ = 0;
 };
 
 }  // namespace redqueen::neural

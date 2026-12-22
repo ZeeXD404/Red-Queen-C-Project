@@ -6,6 +6,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace redqueen::control {
 
@@ -28,10 +30,113 @@ class SelfEvaluator final : public arch::ISelfEvaluator {
   std::uint64_t count_ = 0;
 };
 
+// =========================================================================
+// Adaptive Internal Representation (Priority 2)
+// Self-organizing encoder over raw observable telemetry with:
+//   - online input statistics whitening (no manual normalization constants)
+//   - Sanger/Oja decorrelating Hebbian + outcome-modulated error learning
+//   - autonomous residual/aliasing-driven dimension growth & dormant pruning
+// =========================================================================
+struct AdaptiveRepConfig {
+  std::size_t raw_dim = 12;
+  std::size_t init_dim = 4;
+  std::size_t min_dim = 2;
+  std::size_t max_dim = 24;
+  double growth_residual_thresh = 0.22;
+  double prune_var_thresh = 5e-4;
+  std::uint64_t seed = 202615ULL;
+};
+
+class AdaptiveRepresentation {
+ public:
+  explicit AdaptiveRepresentation(const AdaptiveRepConfig& cfg = {});
+
+  // Encodes raw observable vector into padded max_dim vector (only [0..active_dim-1] active).
+  math::Vector encode(const math::Vector& raw_input) const;
+
+  // Adapts normalization, encoder/decoder weights, and triggers structural growth or pruning.
+  // Returns true if active dimensionality changed (growth or pruning).
+  struct AdaptOutcome {
+    math::Vector latent_rep;
+    double recon_error = 0.0;
+    double aliasing_score = 0.0;
+    bool grew = false;
+    bool pruned = false;
+    std::size_t changed_dim_idx = 0;
+    std::size_t active_dim = 0;
+  };
+  AdaptOutcome adapt(const math::Vector& raw_input, double outcome_td_signal, double lr);
+
+  std::size_t active_dim() const noexcept { return active_dim_; }
+  std::size_t max_dim() const noexcept { return cfg_.max_dim; }
+  std::size_t raw_dim() const noexcept { return cfg_.raw_dim; }
+  std::size_t growth_events() const noexcept { return growth_events_; }
+  std::size_t prune_events() const noexcept { return prune_events_; }
+  double recon_error_ema() const noexcept { return recon_err_ema_; }
+
+ private:
+  math::Vector normalize_raw(const math::Vector& raw_input) const;
+
+  AdaptiveRepConfig cfg_;
+  math::DeterministicRng rng_;
+  std::size_t active_dim_ = 4;
+
+  math::Vector raw_mean_;
+  math::Vector raw_var_;
+  std::uint64_t obs_count_ = 0;
+
+  math::Matrix W_enc_;  // max_dim x raw_dim
+  math::Vector b_enc_;  // max_dim
+  math::Matrix W_dec_;  // raw_dim x max_dim
+
+  math::Vector unit_var_ema_;
+  std::vector<std::uint64_t> unit_age_;
+  math::Vector prev_z_;
+  bool has_prev_z_ = false;
+  double recon_err_ema_ = 0.0;
+  double aliasing_ema_ = 0.0;
+  std::size_t steps_since_struct_ = 0;
+  std::size_t growth_events_ = 0;
+  std::size_t prune_events_ = 0;
+};
+
+// =========================================================================
+// Open-Ended Strategy Prototype & Continuous Control (Priorities 1 & 4)
+// Gains vector g in [0, 1]^6 modulates cognitive resource allocation:
+//   0: associative memory recall gain
+//   1: neural predictive & temporal plasticity gain
+//   2: world-model internal simulation / rollout depth gain
+//   3: hypothesis testing & structural synthesis gain
+//   4: hippocampal-neocortical consolidation replay gain
+//   5: epistemic novelty / exploration drive gain
+// =========================================================================
+inline constexpr std::size_t kNumCognitiveGains = 6;
+
+struct LearnedStrategy {
+  std::size_t id = 0;
+  std::string name;
+  math::Vector gains;             // size = kNumCognitiveGains in [0, 1]
+  math::Vector context_centroid;  // adaptive representation centroid
+  double utility_ema = 0.0;
+  double td_advantage_ema = 0.0;
+  std::size_t usage_count = 0;
+  std::uint64_t last_used_step = 0;
+};
+
+struct ContinuousPolicyDecision {
+  math::Vector gains;             // executed continuous cognitive allocation vector [0..1]^6
+  std::size_t matched_strategy_id = 0;
+  bool was_exploratory = false;
+  bool strategy_crystallized = false;
+  double predicted_value = 0.0;
+};
+
 struct ControllerConfig {
   std::size_t state_feature_dim = 8;
   std::size_t hidden_dim = 24;
   std::size_t num_actions = 7;
+  std::size_t continuous_gain_dim = kNumCognitiveGains;
+  std::size_t max_strategies = 24;
   double gamma = 0.92;
   double lr_actor = 0.04;
   double lr_critic = 0.08;
@@ -40,8 +145,9 @@ struct ControllerConfig {
   std::uint64_t seed = 202606ULL;
 };
 
-// PBWM-inspired Two-Layer Nonlinear Actor-Critic Basal Ganglia Controller (O'Reilly & Frank 2006)
-// Learns conjunctive Go/NoGo gating and cognitive control policies via TD(lambda) eligibility traces.
+// PBWM-inspired Two-Layer Nonlinear Actor-Critic Basal Ganglia Controller
+// Supports both discrete gating (backward compatible) and continuous open-ended
+// cognitive strategy synthesis with true temporal TD(lambda) eligibility traces.
 class PbwmController final : public arch::ICognitiveController {
  public:
   explicit PbwmController(const ControllerConfig& cfg = {});
@@ -54,7 +160,6 @@ class PbwmController final : public arch::ICognitiveController {
   double learn_td(const math::Vector& prev_features, std::size_t prev_action, double reward,
                   const math::Vector& next_features, bool terminal);
 
-  // Off-policy Basal Ganglia action-value TD(0) update: delta = r + gamma * max_a' Q(s', a') - Q(s, a)
   double learn_q_td(const math::Vector& prev_features, std::size_t prev_action, double reward,
                     const math::Vector& next_features, bool terminal);
 
@@ -62,15 +167,40 @@ class PbwmController final : public arch::ICognitiveController {
   std::size_t select_epsilon_greedy_subset(const math::Vector& features, std::size_t active_actions,
                                            double epsilon);
 
+  // Continuous open-ended cognitive allocation & emergent strategy discovery
+  ContinuousPolicyDecision select_continuous_strategy(const math::Vector& features,
+                                                      double exploration_std,
+                                                      std::uint64_t step);
+
+  // True temporal transition update (s_t, g_t, r_t, s_{t+1}, terminal) using TD(lambda) traces.
+  // Returns TD error delta; also evaluates whether (g_t, advantage) warrants crystallizing or
+  // pruning a strategy prototype in StrategyLibrary.
+  double learn_temporal_continuous(const math::Vector& prev_features,
+                                   const math::Vector& prev_gains,
+                                   std::size_t prev_strat_id,
+                                   double reward,
+                                   const math::Vector& next_features,
+                                   bool terminal,
+                                   bool allow_crystallize,
+                                   std::uint64_t step,
+                                   bool* out_crystallized = nullptr);
+
+  // Initializes incoming actor/critic weights cleanly when AdaptiveRepresentation spawns a new dim
+  void on_representation_dim_grown(std::size_t new_dim_idx);
+
   void reset_traces();
   void set_temperature(double temp) noexcept { cfg_.temperature = std::max(temp, 0.05); }
   double last_td_error() const noexcept { return last_td_error_; }
+  const std::vector<LearnedStrategy>& strategy_library() const noexcept { return strategies_; }
+  std::size_t strategy_crystallizations() const noexcept { return crystallizations_; }
+  std::size_t strategy_prunes() const noexcept { return strategy_prunes_; }
 
  private:
   void forward_actor_hidden(const math::Vector& features, math::Vector& out_h, math::Vector& out_hp) const;
   void forward_critic_hidden(const math::Vector& features, math::Vector& out_h, math::Vector& out_hp) const;
   math::Vector extract_cognitive_features(const arch::CognitiveState& state,
                                           const arch::EvaluationReport& eval) const;
+  math::Vector compute_continuous_mean(const math::Vector& h) const;
 
   ControllerConfig cfg_;
   math::DeterministicRng rng_;
@@ -81,19 +211,30 @@ class PbwmController final : public arch::ICognitiveController {
   math::Matrix W_hid_critic_;
   math::Vector b_hid_critic_;
 
-  // Actor & Critic heads
+  // Discrete Actor & Continuous Actor heads + Critic head
   math::Matrix W_actor_;
   math::Vector b_actor_;
+  math::Matrix W_cont_actor_;
+  math::Vector b_cont_actor_;
   math::Vector w_critic_;
   double b_critic_ = 0.0;
 
-  // TD(lambda) eligibility traces
+  // TD(lambda) eligibility traces (discrete + continuous actor + critic)
   math::Matrix e_hid_actor_;
   math::Vector e_bhid_actor_;
   math::Matrix e_hid_critic_;
   math::Vector e_bhid_critic_;
   math::Matrix e_actor_;
+  math::Matrix e_cont_actor_;
+  math::Vector e_bcont_actor_;
   math::Vector e_critic_;
+
+  // Emergent Strategy Archive (no predefined task recipes!)
+  std::vector<LearnedStrategy> strategies_;
+  std::size_t next_strat_id_ = 0;
+  std::size_t crystallizations_ = 0;
+  std::size_t strategy_prunes_ = 0;
+  double rolling_utility_ema_ = 0.0;
 
   double last_td_error_ = 0.0;
 };
