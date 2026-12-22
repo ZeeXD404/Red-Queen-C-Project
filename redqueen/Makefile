@@ -23,7 +23,7 @@ STAGE1_CORE_SRCS := src/math/linalg.cpp
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS))
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab sanitize test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full sanitize test clean
 
 all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab
 
@@ -115,12 +115,15 @@ v2_tests: $(BIN_DIR)/test_v2_adaptive
 reengineering_lab: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab
 
+reengineering_lab_full: $(BIN_DIR)/reengineering_lab
+	./$(BIN_DIR)/reengineering_lab --full
+
 sanitize:
 	@mkdir -p $(BIN_DIR)
 	$(CXX) -std=c++20 -O1 -g -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
 	./$(BIN_DIR)/test_v2_adaptive_san
 
-test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests stage7
+test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)

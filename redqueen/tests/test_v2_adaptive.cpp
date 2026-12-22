@@ -215,6 +215,79 @@ void test_structural_plasticity_and_memory_eviction() {
             << ", concepts=" << ag.discovered_concepts().size() << ")\n";
 }
 
+void test_open_ended_operators_and_topology() {
+  // 1) AdaptiveRepresentation dynamic input channel expansion
+  control::AdaptiveRepConfig rcfg;
+  rcfg.raw_dim = 6;
+  rcfg.init_dim = 3;
+  rcfg.max_dim = 10;
+  control::AdaptiveRepresentation rep(rcfg);
+  const auto o1 = rep.adapt(math::Vector(6, 0.5), 0.2, 0.05);
+  assert(o1.latent_rep.size() == 10);
+  rep.expand_input_channel(4);
+  assert(rep.raw_dim() == 10);
+  assert(rep.input_expansion_events() == 1);
+  const auto o2 = rep.adapt(math::Vector(10, 0.3), 0.1, 0.05);
+  assert(o2.latent_rep.size() == 10);
+
+  // 2) DynamicCognitiveGraph operator spawning, plasticity & pruning
+  control::DynamicTopologyConfig tcfg;
+  tcfg.num_hubs = 6;
+  tcfg.init_operators = 2;
+  tcfg.max_operators = 8;
+  tcfg.min_operators = 1;
+  control::DynamicCognitiveGraph graph(tcfg);
+  assert(graph.operator_count() == 2);
+  math::Vector hubs(6, 0.4);
+  const auto mod0 = graph.forward(hubs);
+  assert(mod0.size() == 6);
+  assert(graph.spawn_operator(hubs, "plateau_test"));
+  assert(graph.operator_count() == 3);
+  assert(graph.spawn_events() == 1);
+  graph.adapt(hubs, 0.8, 0.5, 0.05);
+  const auto mod1 = graph.forward(hubs);
+  assert(mod1.size() == 6);
+  assert(graph.active_edge_count() > 0);
+
+  // 3) MathProcessor data-learned continuous operator primitive synthesis
+  reasoning::MathProcessor mp;
+  std::vector<double> us, res;
+  for (int i = 0; i < 40; ++i) {
+    const double u = -2.0 + 4.0 * static_cast<double>(i) / 39.0;
+    us.push_back(u);
+    res.push_back(0.9 * std::tanh(2.5 * u - 0.7) - 0.6 * std::tanh(3.0 * u + 1.1));
+  }
+  const int op_idx = mp.synthesize_learned_operator(us, res, 7777ULL, 5, 8);
+  assert(op_idx >= 0);
+  assert(!mp.learned_operators().empty());
+  const double sample_err =
+      std::abs(mp.learned_operators()[static_cast<std::size_t>(op_idx)].eval(us[10]) - res[10]);
+  assert(sample_err < 0.35);
+
+  // 4) RedQueenAgent dynamic channel expansion + objective formulation
+  engine::RedQueenConfig rc;
+  rc.obs_dim = 4;
+  rc.target_dim = 2;
+  rc.seed = 3344;
+  engine::RedQueenAgent ag(rc);
+  const std::size_t orig_raw = ag.representation().raw_dim();
+  assert(orig_raw == 2 * 4 + 2 + 10);
+  ag.expand_representation_channels(2);
+  assert(ag.representation().raw_dim() == orig_raw + 2);
+  for (int t = 0; t < 25; ++t) {
+    engine::DeliberationInput di;
+    di.observation = math::Vector(4, std::sin(0.3 * t));
+    di.target = math::Vector(2, std::cos(0.3 * t));
+    const auto dr = ag.deliberate_step(di);
+    assert(dr.topology_operators >= 1);
+    assert(dr.topology_edges >= 1);
+  }
+
+  std::cout << "[PASS] Open-ended operators & topology (raw_dim=" << orig_raw << "->"
+            << ag.representation().raw_dim() << ", graph_ops=" << graph.operator_count()
+            << ", learned_op_err=" << sample_err << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +295,7 @@ int main() {
   test_true_temporal_credit_and_strategy_discovery();
   test_multivariate_hypothesis_and_macros();
   test_structural_plasticity_and_memory_eviction();
+  test_open_ended_operators_and_topology();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
   std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes

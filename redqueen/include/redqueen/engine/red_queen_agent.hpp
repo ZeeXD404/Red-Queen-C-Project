@@ -65,6 +65,33 @@ struct ConceptPrototype {
   std::uint64_t last_active_step = 0;
 };
 
+enum class LearningObjectiveKind : std::uint8_t {
+  None = 0,
+  ReducePredictionResidual,
+  ResolveStateAliasing,
+  ExpandOperatorCapacity,
+  CompressRedundantTopology,
+  ExploreHighNovelty,
+  RefineHypothesisResidual
+};
+
+struct LearningObjective {
+  LearningObjectiveKind kind = LearningObjectiveKind::None;
+  double urgency = 0.0;
+  double learning_progress = 0.0;
+  std::uint64_t created_step = 0;
+  std::string rationale;
+};
+
+struct ProceduralSkill {
+  std::size_t id = 0;
+  math::Vector rel_goal_dir;     // goal - start observation delta
+  math::Vector rel_subgoal;      // chosen_subgoal - start observation delta
+  math::Vector first_action;     // initial action seed
+  double expected_gain = 0.0;
+  std::size_t usage_count = 0;
+};
+
 struct ActiveHypothesis {
   HypothesisKind kind = HypothesisKind::NeuralPredictive;
   reasoning::PolynomialHypothesis poly;
@@ -76,8 +103,10 @@ struct ActiveHypothesis {
   bool inadequacy_triggered = false;
 
   double eval_scalar(double x) const noexcept;
-  double eval_obs(const math::Vector& obs,
-                  const std::vector<reasoning::MathProcessor::SymbolicTerm>* macro_lib) const noexcept;
+  double eval_obs(
+      const math::Vector& obs,
+      const std::vector<reasoning::MathProcessor::SymbolicTerm>* macro_lib,
+      const std::vector<reasoning::MathProcessor::LearnedOperatorPrimitive>* learned_ops = nullptr) const noexcept;
   std::string formula_summary() const;
 };
 
@@ -158,14 +187,24 @@ struct DeliberationResult {
   bool hypothesis_falsified = false;
   bool hypothesis_revised = false;
   bool hypothesis_inadequacy_detected = false;
+  bool learned_operator_synthesized = false;
   HypothesisKind active_hypothesis_kind = HypothesisKind::NeuralPredictive;
   std::size_t hypothesis_degree = 0;
   std::size_t macro_library_size = 0;
+  std::size_t learned_op_library_size = 0;
   std::string hypothesis_formula;
   double scalar_prediction = 0.0;
   double scalar_error = 0.0;
   double metacognitive_utility = 0.0;
   double temporal_td_error = 0.0;
+
+  std::size_t topology_operators = 0;
+  std::size_t topology_edges = 0;
+  bool topology_spawned = false;
+  bool topology_pruned = false;
+  LearningObjectiveKind active_objective = LearningObjectiveKind::None;
+  double learning_progress = 0.0;
+  std::size_t procedural_skill_count = 0;
 
   math::Vector output_prediction;
   math::Vector planned_action;
@@ -246,6 +285,11 @@ class RedQueenAgent {
   const ActiveHypothesis& active_hypothesis() const noexcept { return active_hyp_; }
   const control::AdaptiveRepresentation& representation() const noexcept { return rep_encoder_; }
   control::AdaptiveRepresentation& representation() noexcept { return rep_encoder_; }
+  const control::DynamicCognitiveGraph& cognitive_graph() const noexcept { return cognitive_graph_; }
+  control::DynamicCognitiveGraph& cognitive_graph() noexcept { return cognitive_graph_; }
+  const std::vector<ProceduralSkill>& procedural_skills() const noexcept { return procedural_skills_; }
+  const LearningObjective& last_objective() const noexcept { return last_objective_; }
+  void expand_representation_channels(std::size_t extra_channels);
 
   neural::PredictiveCodingNetwork& predictive_net() noexcept { return pc_net_; }
   neural::ContinuousTimeModel& cfc_core() noexcept { return cfc_core_; }
@@ -268,6 +312,12 @@ class RedQueenAgent {
   void merge_or_prune_concepts();
   math::Vector project_vector_to_vsa(const math::Vector& v) const;
   void revise_hypothesis_open_ended();
+  LearningObjective formulate_learning_objective(double pred_err, double recon_err,
+                                                 double aliasing, double ep_unc,
+                                                 double hyp_err);
+  void record_procedural_skill(const math::Vector& start_obs, const math::Vector& goal_obs,
+                               const math::Vector& chosen_subgoal, const math::Vector& first_act,
+                               double score_gain);
 
   RedQueenConfig cfg_;
   neural::PredictiveCodingNetwork pc_net_;
@@ -279,6 +329,7 @@ class RedQueenAgent {
   reasoning::MathProcessor math_proc_;
   simulation::LatentWorldModel world_model_;
   control::AdaptiveRepresentation rep_encoder_;
+  control::DynamicCognitiveGraph cognitive_graph_;
   control::PbwmController controller_;
   control::SelfEvaluator self_eval_;
 
@@ -308,6 +359,7 @@ class RedQueenAgent {
   std::vector<double> hyp_ys_;
   double hyp_err_ema_ = 0.01;
   bool collecting_post_falsification_ = false;
+  std::size_t steps_since_hyp_rev_ = 100;
 
   // True Temporal Metacognition State (s_t, g_t -> s_{t+1})
   math::Vector prev_meta_feat_;
@@ -334,6 +386,19 @@ class RedQueenAgent {
   std::size_t subgoal_stagnation_steps_ = 0;
   std::size_t subgoal_active_steps_ = 0;
   std::size_t subgoal_replans_ = 0;
+
+  // Self-Generated Learning Objectives (learning-progress derivative instead of fixed % 25 timer!)
+  double err_fast_ema_ = 0.25;
+  double err_slow_ema_ = 0.25;
+  double lp_ema_ = 0.0;
+  std::size_t steps_since_plastic_reorg_ = 0;
+  std::size_t steps_since_topo_change_ = 0;
+  LearningObjective last_objective_;
+  math::Vector prev_err_;
+
+  // Autonomous Procedural Macro Skill Library
+  std::vector<ProceduralSkill> procedural_skills_;
+  std::size_t next_skill_id_ = 0;
 };
 
 }  // namespace redqueen::engine

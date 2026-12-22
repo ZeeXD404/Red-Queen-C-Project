@@ -67,12 +67,17 @@ class AdaptiveRepresentation {
   };
   AdaptOutcome adapt(const math::Vector& raw_input, double outcome_td_signal, double lr);
 
+  // Dynamically appends new raw sensory/telemetry channels without losing learned weights
+  void expand_input_channel(std::size_t add_channels = 1);
+
   std::size_t active_dim() const noexcept { return active_dim_; }
   std::size_t max_dim() const noexcept { return cfg_.max_dim; }
   std::size_t raw_dim() const noexcept { return cfg_.raw_dim; }
   std::size_t growth_events() const noexcept { return growth_events_; }
   std::size_t prune_events() const noexcept { return prune_events_; }
+  std::size_t input_expansion_events() const noexcept { return input_expansions_; }
   double recon_error_ema() const noexcept { return recon_err_ema_; }
+  double aliasing_ema() const noexcept { return aliasing_ema_; }
 
  private:
   math::Vector normalize_raw(const math::Vector& raw_input) const;
@@ -97,6 +102,69 @@ class AdaptiveRepresentation {
   double aliasing_ema_ = 0.0;
   std::size_t steps_since_struct_ = 0;
   std::size_t growth_events_ = 0;
+  std::size_t prune_events_ = 0;
+  std::size_t input_expansions_ = 0;
+};
+
+// =========================================================================
+// Dynamic Cognitive Topology & Adaptive Operators
+// Connects core computational hubs (obs, mem, neural, wm, hyp, sim) with
+// runtime-spawned nonlinear operator nodes and learnable directed edges.
+// Topology grows when persistent residual/epistemic bottlenecks arise and
+// prunes weak low-utility operators to maintain metabolic efficiency.
+// =========================================================================
+struct AdaptiveOperatorNode {
+  std::size_t id = 0;
+  std::vector<double> in_weights;   // directed weighted connections from prior hubs/operators
+  std::vector<double> out_weights;  // feedback weights toward core modulation channels
+  double bias = 0.0;
+  double activation = 0.0;
+  double activity_ema = 0.0;
+  double utility_ema = 0.0;
+  std::uint64_t age = 0;
+  std::string origin_reason;
+};
+
+struct DynamicTopologyConfig {
+  std::size_t num_hubs = 6;       // [obs_norm, mem_fam, neural_err, wm_occ, hyp_err, ep_unc]
+  std::size_t init_operators = 2;
+  std::size_t max_operators = 16;
+  std::size_t min_operators = 1;
+  double edge_prune_thresh = 0.015;
+  std::uint64_t seed = 202699ULL;
+};
+
+class DynamicCognitiveGraph {
+ public:
+  explicit DynamicCognitiveGraph(const DynamicTopologyConfig& cfg = {});
+
+  // Computes directed modulation vector (size = num_hubs) from current hub signals
+  math::Vector forward(const math::Vector& hub_signals);
+
+  // Local three-factor plasticity over directed edges & operator parameters
+  void adapt(const math::Vector& hub_signals, double td_delta, double residual_err, double lr);
+
+  // Dynamically spawns a new nonlinear cognitive operator node driven by an objective
+  bool spawn_operator(const math::Vector& hub_signals, const std::string& reason);
+
+  // Prunes redundant/low-utility operators and weak directed connections
+  std::size_t prune_weak_operators();
+
+  std::size_t hub_count() const noexcept { return cfg_.num_hubs; }
+  std::size_t operator_count() const noexcept { return operators_.size(); }
+  std::size_t active_edge_count() const noexcept;
+  std::size_t spawn_events() const noexcept { return spawn_events_; }
+  std::size_t prune_events() const noexcept { return prune_events_; }
+  double topology_density() const noexcept;
+  const std::vector<AdaptiveOperatorNode>& operators() const noexcept { return operators_; }
+
+ private:
+  DynamicTopologyConfig cfg_;
+  math::DeterministicRng rng_;
+  std::vector<AdaptiveOperatorNode> operators_;
+  std::vector<double> hub_out_adj_;  // num_hubs x num_hubs direct hub-to-hub routing
+  std::size_t next_op_id_ = 0;
+  std::size_t spawn_events_ = 0;
   std::size_t prune_events_ = 0;
 };
 
@@ -142,6 +210,7 @@ struct ControllerConfig {
   double lr_critic = 0.08;
   double trace_lambda = 0.75;
   double temperature = 0.5;
+  bool use_metabolic_resting_bias = true;
   std::uint64_t seed = 202606ULL;
 };
 

@@ -256,6 +256,243 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
   return outcome;
 }
 
+void AdaptiveRepresentation::expand_input_channel(std::size_t add_channels) {
+  if (add_channels == 0) {
+    return;
+  }
+  const std::size_t old_raw = cfg_.raw_dim;
+  const std::size_t new_raw = old_raw + add_channels;
+  cfg_.raw_dim = new_raw;
+
+  math::Vector new_mean(new_raw, 0.0);
+  math::Vector new_var(new_raw, 1.0);
+  for (std::size_t i = 0; i < old_raw; ++i) {
+    new_mean[i] = raw_mean_[i];
+    new_var[i] = raw_var_[i];
+  }
+  raw_mean_ = std::move(new_mean);
+  raw_var_ = std::move(new_var);
+
+  math::Matrix new_enc(cfg_.max_dim, new_raw, 0.0);
+  const double scale = 0.08 / std::sqrt(static_cast<double>(new_raw));
+  for (std::size_t k = 0; k < cfg_.max_dim; ++k) {
+    for (std::size_t i = 0; i < old_raw; ++i) {
+      new_enc(k, i) = W_enc_(k, i);
+    }
+    for (std::size_t i = old_raw; i < new_raw; ++i) {
+      new_enc(k, i) = (k < active_dim_) ? rng_.normal(0.0, scale) : 0.0;
+    }
+  }
+  W_enc_ = std::move(new_enc);
+
+  math::Matrix new_dec(new_raw, cfg_.max_dim, 0.0);
+  for (std::size_t i = 0; i < old_raw; ++i) {
+    for (std::size_t k = 0; k < cfg_.max_dim; ++k) {
+      new_dec(i, k) = W_dec_(i, k);
+    }
+  }
+  for (std::size_t i = old_raw; i < new_raw; ++i) {
+    for (std::size_t k = 0; k < active_dim_; ++k) {
+      new_dec(i, k) = rng_.normal(0.0, scale);
+    }
+  }
+  W_dec_ = std::move(new_dec);
+  ++input_expansions_;
+}
+
+// =========================================================================
+// DynamicCognitiveGraph Implementation
+// =========================================================================
+DynamicCognitiveGraph::DynamicCognitiveGraph(const DynamicTopologyConfig& cfg)
+    : cfg_(cfg), rng_(cfg.seed) {
+  hub_out_adj_.assign(cfg_.num_hubs * cfg_.num_hubs, 0.0);
+  for (std::size_t i = 0; i < cfg_.num_hubs; ++i) {
+    hub_out_adj_[i * cfg_.num_hubs + i] = 0.15;
+  }
+  math::Vector neutral(cfg_.num_hubs, 0.25);
+  for (std::size_t k = 0; k < cfg_.init_operators; ++k) {
+    spawn_operator(neutral, "init");
+  }
+  // Initial operators are baseline topology, don't count as runtime spawns
+  spawn_events_ = 0;
+}
+
+math::Vector DynamicCognitiveGraph::forward(const math::Vector& hub_signals) {
+  const std::size_t H = cfg_.num_hubs;
+  math::Vector out(H, 0.0);
+  const std::size_t n_in = std::min(H, hub_signals.size());
+
+  // Direct hub-to-hub weighted routing
+  for (std::size_t j = 0; j < H; ++j) {
+    double s = 0.0;
+    for (std::size_t i = 0; i < n_in; ++i) {
+      s += hub_out_adj_[j * H + i] * hub_signals[i];
+    }
+    out[j] = s;
+  }
+
+  // Forward through dynamically spawned nonlinear operators (feedforward ordered by creation)
+  for (std::size_t k = 0; k < operators_.size(); ++k) {
+    auto& op = operators_[k];
+    double z = op.bias;
+    for (std::size_t i = 0; i < n_in && i < op.in_weights.size(); ++i) {
+      z += op.in_weights[i] * hub_signals[i];
+    }
+    for (std::size_t p = 0; p < k && (H + p) < op.in_weights.size(); ++p) {
+      z += op.in_weights[H + p] * operators_[p].activation;
+    }
+    op.activation = std::tanh(z);
+    op.activity_ema = 0.90 * op.activity_ema + 0.10 * std::abs(op.activation);
+    ++op.age;
+    for (std::size_t j = 0; j < H && j < op.out_weights.size(); ++j) {
+      out[j] += op.out_weights[j] * op.activation;
+    }
+  }
+
+  for (std::size_t j = 0; j < H; ++j) {
+    out[j] = std::tanh(out[j]);
+  }
+  return out;
+}
+
+void DynamicCognitiveGraph::adapt(const math::Vector& hub_signals, double td_delta,
+                                  double residual_err, double lr) {
+  const std::size_t H = cfg_.num_hubs;
+  const std::size_t n_in = std::min(H, hub_signals.size());
+  const double mod = std::clamp(td_delta, -2.0, 2.0);
+  const double err_drive = std::clamp(residual_err, 0.0, 2.0);
+
+  // Adapt direct hub routing with gentle L2 decay
+  for (std::size_t j = 0; j < H; ++j) {
+    for (std::size_t i = 0; i < n_in; ++i) {
+      double& w = hub_out_adj_[j * H + i];
+      w = std::clamp(w * (1.0 - 0.002) + lr * 0.25 * mod * hub_signals[i], -2.0, 2.0);
+    }
+  }
+
+  // Three-factor local plasticity over emergent operator nodes & directed edges
+  for (std::size_t k = 0; k < operators_.size(); ++k) {
+    auto& op = operators_[k];
+    op.utility_ema = 0.90 * op.utility_ema + 0.10 * (mod * op.activity_ema);
+    const double deriv = 1.0 - op.activation * op.activation;
+    const double hebb_gate = lr * (mod + 0.12 * err_drive) * deriv;
+    for (std::size_t i = 0; i < n_in && i < op.in_weights.size(); ++i) {
+      op.in_weights[i] =
+          std::clamp(op.in_weights[i] * (1.0 - 0.001) + hebb_gate * hub_signals[i], -2.5, 2.5);
+    }
+    for (std::size_t p = 0; p < k && (H + p) < op.in_weights.size(); ++p) {
+      op.in_weights[H + p] = std::clamp(
+          op.in_weights[H + p] * (1.0 - 0.001) + hebb_gate * operators_[p].activation, -2.5, 2.5);
+    }
+    op.bias = std::clamp(op.bias + lr * 0.2 * mod * deriv, -2.0, 2.0);
+    for (std::size_t j = 0; j < H && j < op.out_weights.size(); ++j) {
+      op.out_weights[j] =
+          std::clamp(op.out_weights[j] * (1.0 - 0.001) + lr * 0.35 * mod * op.activation, -2.0, 2.0);
+    }
+  }
+}
+
+bool DynamicCognitiveGraph::spawn_operator(const math::Vector& hub_signals,
+                                           const std::string& reason) {
+  if (operators_.size() >= cfg_.max_operators) {
+    return false;
+  }
+  const std::size_t H = cfg_.num_hubs;
+  const std::size_t in_dim = H + operators_.size();
+  AdaptiveOperatorNode op;
+  op.id = next_op_id_++;
+  op.in_weights.assign(in_dim, 0.0);
+  op.out_weights.assign(H, 0.0);
+  const double scale = 0.35 / std::sqrt(static_cast<double>(std::max<std::size_t>(1, in_dim)));
+  double sig_norm = 0.0;
+  for (std::size_t i = 0; i < std::min(H, hub_signals.size()); ++i) {
+    sig_norm += hub_signals[i] * hub_signals[i];
+  }
+  sig_norm = std::sqrt(sig_norm);
+  for (std::size_t i = 0; i < H; ++i) {
+    const double dir = (i < hub_signals.size() && sig_norm > 1e-6) ? (hub_signals[i] / sig_norm) : 0.0;
+    op.in_weights[i] = std::clamp(0.45 * dir + rng_.normal(0.0, scale), -1.5, 1.5);
+    op.out_weights[i] = rng_.normal(0.0, 0.20);
+  }
+  for (std::size_t p = H; p < in_dim; ++p) {
+    op.in_weights[p] = rng_.normal(0.0, scale);
+  }
+  op.bias = rng_.normal(0.0, 0.05);
+  op.activity_ema = 0.20;
+  op.utility_ema = 0.0;
+  op.age = 0;
+  op.origin_reason = reason;
+  operators_.push_back(std::move(op));
+  ++spawn_events_;
+  return true;
+}
+
+std::size_t DynamicCognitiveGraph::prune_weak_operators() {
+  std::size_t pruned = 0;
+  // Prune tiny dead directed edges first
+  for (double& w : hub_out_adj_) {
+    if (std::abs(w) < cfg_.edge_prune_thresh * 0.5) w = 0.0;
+  }
+  for (auto& op : operators_) {
+    for (double& w : op.in_weights) {
+      if (std::abs(w) < cfg_.edge_prune_thresh) w = 0.0;
+    }
+    for (double& w : op.out_weights) {
+      if (std::abs(w) < cfg_.edge_prune_thresh) w = 0.0;
+    }
+  }
+  // Remove dormant low-utility operator nodes while preserving min_operators
+  if (operators_.size() <= cfg_.min_operators) {
+    return 0;
+  }
+  for (std::size_t k = 0; k < operators_.size() && operators_.size() > cfg_.min_operators;) {
+    const auto& op = operators_[k];
+    const bool weak = (op.age >= 40) && (op.activity_ema < 0.04) && (op.utility_ema <= 0.0);
+    if (weak) {
+      operators_.erase(operators_.begin() + static_cast<std::ptrdiff_t>(k));
+      // Resize downstream operators' recurrent parent inputs safely
+      for (std::size_t d = k; d < operators_.size(); ++d) {
+        const std::size_t rm_idx = cfg_.num_hubs + k;
+        if (rm_idx < operators_[d].in_weights.size()) {
+          operators_[d].in_weights.erase(operators_[d].in_weights.begin() +
+                                         static_cast<std::ptrdiff_t>(rm_idx));
+        }
+      }
+      ++prune_events_;
+      ++pruned;
+    } else {
+      ++k;
+    }
+  }
+  return pruned;
+}
+
+std::size_t DynamicCognitiveGraph::active_edge_count() const noexcept {
+  std::size_t cnt = 0;
+  for (double w : hub_out_adj_) {
+    if (std::abs(w) > 1e-6) ++cnt;
+  }
+  for (const auto& op : operators_) {
+    for (double w : op.in_weights) {
+      if (std::abs(w) > 1e-6) ++cnt;
+    }
+    for (double w : op.out_weights) {
+      if (std::abs(w) > 1e-6) ++cnt;
+    }
+  }
+  return cnt;
+}
+
+double DynamicCognitiveGraph::topology_density() const noexcept {
+  std::size_t max_edges = cfg_.num_hubs * cfg_.num_hubs;
+  for (std::size_t k = 0; k < operators_.size(); ++k) {
+    max_edges += (cfg_.num_hubs + k) + cfg_.num_hubs;
+  }
+  return (max_edges == 0) ? 0.0
+                          : static_cast<double>(active_edge_count()) /
+                                static_cast<double>(max_edges);
+}
+
 // =========================================================================
 // PbwmController Implementation (Priorities 1 & 4)
 // =========================================================================
@@ -272,7 +509,16 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
     W_cont_actor_ =
         math::Matrix::xavier_normal(cfg_.continuous_gain_dim, cfg_.hidden_dim, cont_rng);
   }
+  // Energy-conserving metabolic resting bias (proportional to intrinsic channel cost, zero task hints!)
   b_cont_actor_ = math::Vector(cfg_.continuous_gain_dim, -0.25);
+  if (cfg_.use_metabolic_resting_bias && cfg_.continuous_gain_dim >= 6) {
+    b_cont_actor_[0] = 0.05;   // low-cost recall channel
+    b_cont_actor_[1] = -0.15;  // moderate-cost predictive plasticity
+    b_cont_actor_[2] = -1.25;  // high-cost world-model simulation rests low until justified
+    b_cont_actor_[3] = -1.15;  // high-cost hypothesis synthesis rests low until justified
+    b_cont_actor_[4] = -0.55;  // consolidation replay
+    b_cont_actor_[5] = -0.60;  // exploration drive
+  }
   w_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
 
   e_hid_actor_ = math::Matrix(cfg_.hidden_dim, cfg_.state_feature_dim, 0.0);
@@ -289,7 +535,15 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
     LearnedStrategy s0;
     s0.id = next_strat_id_++;
     s0.name = "STRAT_" + std::to_string(s0.id);
-    s0.gains = math::Vector(cfg_.continuous_gain_dim, 0.25);
+    s0.gains = math::Vector(cfg_.continuous_gain_dim, 0.18);
+    if (cfg_.use_metabolic_resting_bias && cfg_.continuous_gain_dim >= 6) {
+      s0.gains[0] = 0.55;
+      s0.gains[1] = 0.25;
+      s0.gains[2] = 0.10;
+      s0.gains[3] = 0.10;
+      s0.gains[4] = 0.15;
+      s0.gains[5] = 0.10;
+    }
     s0.context_centroid = math::Vector(cfg_.state_feature_dim, 0.0);
     strategies_.push_back(std::move(s0));
   }
@@ -297,7 +551,15 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
     LearnedStrategy s1;
     s1.id = next_strat_id_++;
     s1.name = "STRAT_" + std::to_string(s1.id);
-    s1.gains = math::Vector(cfg_.continuous_gain_dim, 0.45);
+    s1.gains = math::Vector(cfg_.continuous_gain_dim, 0.42);
+    if (cfg_.use_metabolic_resting_bias && cfg_.continuous_gain_dim >= 6) {
+      s1.gains[0] = 0.15;
+      s1.gains[1] = 0.60;
+      s1.gains[2] = 0.20;
+      s1.gains[3] = 0.20;
+      s1.gains[4] = 0.35;
+      s1.gains[5] = 0.30;
+    }
     s1.context_centroid = math::Vector(cfg_.state_feature_dim, 0.0);
     strategies_.push_back(std::move(s1));
   }
@@ -600,7 +862,12 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   dec.predicted_value = v_est;
   dec.gains = math::Vector(cfg_.continuous_gain_dim, 0.0);
 
-  // Match closest StrategyPrototype in context space via localized kernel affinity
+  // Match closest StrategyPrototype in context space via dimension-normalized kernel affinity
+  double feat_energy = 0.0;
+  for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+    feat_energy += (features[i] * features[i] > 1e-6) ? 1.0 : 0.0;
+  }
+  const double ctx_scale = std::max(4.0, feat_energy);
   std::size_t best_idx = 0;
   double best_score = -std::numeric_limits<double>::infinity();
   double best_affinity = 0.0;
@@ -610,8 +877,8 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
       const double d = features[i] - strategies_[s].context_centroid[i];
       c_dist += d * d;
     }
-    const double affinity = std::exp(-0.65 * c_dist);
-    const double score = (strategies_[s].utility_ema + 0.25) * affinity;
+    const double affinity = std::exp(-2.8 * (c_dist / ctx_scale));
+    const double score = (strategies_[s].utility_ema + 0.15) * affinity;
     if (score > best_score) {
       best_score = score;
       best_idx = s;
@@ -632,8 +899,9 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
     dec.was_exploratory = true;
     dec.matched_strategy_id = strategies_[b_idx].id;
   } else {
-    // Blend continuous Actor output with context-matched prototype (weighted by context affinity)
-    const double proto_w = strategies_.empty() ? 0.0 : (0.28 * best_affinity);
+    // Episodic-cortical blend: gentle pull from high-utility context-matched strategy alongside Actor mean
+    const bool good_proto = !strategies_.empty() && strategies_[best_idx].utility_ema > 0.0;
+    const double proto_w = good_proto ? (0.12 * best_affinity) : 0.0;
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
       const double p_val = strategies_.empty() ? mu[k] : strategies_[best_idx].gains[k];
       const double noise = (exploration_std > 1e-6) ? rng_.normal(0.0, exploration_std) : 0.0;
@@ -644,7 +912,7 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   }
 
   if (!strategies_.empty()) {
-    // Attribute to closest matching prototype in joint gain + context space
+    // Attribute to closest matching prototype in joint gain + dimension-normalized context space
     double min_jd = std::numeric_limits<double>::infinity();
     for (const auto& st : strategies_) {
       double gd = 0.0;
@@ -657,7 +925,7 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
         const double d = features[i] - st.context_centroid[i];
         cd += d * d;
       }
-      const double jd = gd + 0.35 * cd;
+      const double jd = gd + 1.8 * (cd / ctx_scale);
       if (jd < min_jd) {
         min_jd = jd;
         dec.matched_strategy_id = st.id;
@@ -708,6 +976,11 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
 
   const double gl = cfg_.gamma * cfg_.trace_lambda;
 
+  const double fan_in_scale =
+      1.0 / std::sqrt(std::max(1.0, static_cast<double>(cfg_.state_feature_dim) / 6.0));
+  const double hid_lr_c = cfg_.lr_critic * fan_in_scale;
+  const double hid_lr_a = cfg_.lr_actor * fan_in_scale;
+
   // 1) Update Critic with TD(lambda) eligibility traces
   math::Vector d_hid_critic(cfg_.hidden_dim, 0.0);
   math::hadamard(w_critic_.span(), hpc.span(), d_hid_critic.span());
@@ -716,12 +989,12 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     w_critic_[j] = std::clamp(w_critic_[j] + cfg_.lr_critic * delta * e_critic_[j], -8.0, 8.0);
     e_bhid_critic_[j] = gl * e_bhid_critic_[j] + d_hid_critic[j];
     b_hid_critic_[j] =
-        std::clamp(b_hid_critic_[j] + cfg_.lr_critic * delta * e_bhid_critic_[j], -6.0, 6.0);
+        std::clamp(b_hid_critic_[j] + hid_lr_c * delta * e_bhid_critic_[j], -6.0, 6.0);
     double* ec_row = e_hid_critic_.row_ptr(j);
     double* wc_row = W_hid_critic_.row_ptr(j);
     for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
       ec_row[i] = gl * ec_row[i] + d_hid_critic[j] * prev_features[i];
-      wc_row[i] = std::clamp(wc_row[i] + cfg_.lr_critic * delta * ec_row[i], -6.0, 6.0);
+      wc_row[i] = std::clamp(wc_row[i] + hid_lr_c * delta * ec_row[i], -6.0, 6.0);
     }
   }
   b_critic_ = std::clamp(b_critic_ + cfg_.lr_critic * delta, -8.0, 8.0);
@@ -742,22 +1015,23 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     double* w_row = W_cont_actor_.row_ptr(k);
     for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
       e_row[j] = gl * e_row[j] + score_vec[k] * ha[j];
-      w_row[j] = std::clamp(w_row[j] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_row[j], -8.0, 8.0);
+      w_row[j] = std::clamp(w_row[j] * (1.0 - 2e-4) + cfg_.lr_actor * delta * e_row[j], -5.0, 5.0);
     }
     e_bcont_actor_[k] = gl * e_bcont_actor_[k] + score_vec[k];
-    b_cont_actor_[k] =
-        std::clamp(b_cont_actor_[k] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_bcont_actor_[k], -6.0, 6.0);
+    b_cont_actor_[k] = std::clamp(
+        b_cont_actor_[k] * (1.0 - 2e-4) + (0.25 * cfg_.lr_actor) * delta * e_bcont_actor_[k],
+        -4.5, 4.5);
   }
 
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
     e_bhid_actor_[j] = gl * e_bhid_actor_[j] + d_hid_actor[j];
     b_hid_actor_[j] =
-        std::clamp(b_hid_actor_[j] * (1.0 - 1e-5) + cfg_.lr_actor * delta * e_bhid_actor_[j], -6.0, 6.0);
+        std::clamp(b_hid_actor_[j] * (1.0 - 2e-4) + hid_lr_a * delta * e_bhid_actor_[j], -5.0, 5.0);
     double* ea_row = e_hid_actor_.row_ptr(j);
     double* wa_row = W_hid_actor_.row_ptr(j);
     for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
       ea_row[i] = gl * ea_row[i] + d_hid_actor[j] * prev_features[i];
-      wa_row[i] = std::clamp(wa_row[i] * (1.0 - 1e-5) + cfg_.lr_actor * delta * ea_row[i], -6.0, 6.0);
+      wa_row[i] = std::clamp(wa_row[i] * (1.0 - 2e-4) + hid_lr_a * delta * ea_row[i], -5.0, 5.0);
     }
   }
 

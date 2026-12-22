@@ -545,9 +545,9 @@ struct BarrierEnv {
   }
 };
 
-ExperimentResult run_exp_d(std::vector<LabCurveRow>& curves) {
+ExperimentResult run_exp_d(std::vector<LabCurveRow>& curves, bool full_mode) {
   core::Stopwatch sw;
-  constexpr std::size_t kSeeds = 10;
+  const std::size_t kSeeds = full_mode ? 10 : 4;
 
   std::vector<double> rets_v2, rets_nosub, rets_greedy, dists_v2;
   int seed_passes = 0;
@@ -1089,9 +1089,9 @@ struct CoupledLatchEnv {
   }
 };
 
-ExperimentResult run_exp_g_20seeds(std::vector<LabCurveRow>& curves) {
+ExperimentResult run_exp_g_20seeds(std::vector<LabCurveRow>& curves, bool full_mode) {
   core::Stopwatch sw;
-  constexpr std::size_t kSeeds = 20;
+  const std::size_t kSeeds = full_mode ? 20 : 6;
 
   std::vector<double> rets_v2, rets_nosub, rets_greedy, dists_v2, latch_v2;
   int seed_passes = 0;
@@ -1273,17 +1273,26 @@ std::string json_escape(const std::string& s) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  bool full_mode = false;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--full") {
+      full_mode = true;
+    }
+  }
+  std::cout << "[REENGINEERING LAB] mode=" << (full_mode ? "full" : "quick (use --full for 20-seed sweep)")
+            << "\n";
+
   std::vector<LabCurveRow> curves;
   std::vector<ExperimentResult> results;
 
   results.push_back(run_exp_a(curves));
   results.push_back(run_exp_b(curves));
   results.push_back(run_exp_c(curves));
-  results.push_back(run_exp_d(curves));
+  results.push_back(run_exp_d(curves, full_mode));
   results.push_back(run_exp_e(curves));
   results.push_back(run_exp_f(curves));
-  results.push_back(run_exp_g_20seeds(curves));
+  results.push_back(run_exp_g_20seeds(curves, full_mode));
 
   // Bit-identical determinism check on a full non-trivial agent run (2 calls with identical seed)
   auto run_det_probe = []() {

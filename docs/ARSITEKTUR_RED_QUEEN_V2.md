@@ -1,92 +1,65 @@
-# Arsitektur Kognitif Terbuka Red Queen v2 (`/redqueen/`)
+# Arsitektur Kognitif Terbuka Red Queen (`/redqueen/`)
 
-**Red Queen v2** adalah sistem kognitif buatan non-Transformer berbasis native C++20 yang merekayasa ulang v1 dari sekumpulan modul tertutup menjadi arsitektur **open-ended, self-organizing, dan temporally grounded**. Seluruh perilaku tingkat tinggi muncul dari interaksi mekanisme plastisitas adaptif, alokasi sumber daya kognitif kontinu, pembentukan abstraksi simbolik, dan simulasi world model internal.
+Dokumen ini mendeskripsikan arsitektur terbaru yang terpasang langsung di **`/redqueen/`** (tanpa folder `/redqueen_v2/` terpisah). Arsitektur ini memperluas Red Queen dengan lima mekanisme adaptif/terbuka tambahan sekaligus menjaga pemisahan tegas antara **infrastruktur komputasional** dan **mekanisme kognitif adaptif**.
 
 ---
 
-## 1. Diagram Alir Arsitektur & Siklus Deliberasi Kognitif
+## 1. Diagram Alir Arsitektur & Siklus Deliberasi
 
 ```mermaid
 flowchart TB
-    OBS["Observasi x_t & prev_action u_{t-1}"] --> MANIFOLD["Pelacak Manifold Online\n(obs_min, obs_max, Welford mean/M2)"]
-    OBS --> ESS{"Tanpa Target?"}
-    ESS -- Ya --> SSL["Self-Supervisi Kausal (x_{t-1} -> x_t)"]
-    ESS -- Tidak --> NC
-    SSL --> NC
+    OBS["Observasi x_t, delta x_t, error e_t\n(raw_dim = 2*obs_dim + target_dim + 10)"] --> MANIFOLD["Pelacak Manifold Online\n(obs_min, obs_max, Welford mean/M2)"]
+    OBS --> NC["Fusi 3-Inti Neural (Inverse-Variance)\nPC (+neurogenesis) + e-prop ALIF (+rewiring) + CfC"]
+    OBS --> WM["Latent World Model (RSSM + CfC)"]
+    OBS --> DAM["Hippocampus DAM (energy & unit-normalized drift)"]
 
-    subgraph NC["1. Fusi 3-Inti Neural (Precision-Weighted Inverse Variance)"]
-        PC["Predictive Coding Network\n(+ Neurogenesis structural_reorganize)"]
-        EP["e-prop ALIF Spiking RNN\n(+ Pruning/Rewiring structural_plasticity)"]
-        CFC["Closed-Form CfC Cell\n(Dinamika waktu kontinu irregular dt)"]
-        PC --> FUSE["y_neural = w_pc*y_pc + w_sp*y_sp + w_cf*y_cf"]
-        EP --> FUSE
-        CFC --> FUSE
-    end
+    NC --> HUB["6 Sinyal Hub Internal + DynamicCognitiveGraph\n(operator node spawn/prune & edge adaptif)"]
+    WM --> HUB
+    DAM --> HUB
 
-    OBS --> WM["Latent World Model (RSSM + CfC)\nobserve_initial / observe_and_learn"]
-    WM --> CON["Konsep & VSA Binding\nConceptPrototype (transition_novelty) + DAM Probe"]
-    FUSE --> ERR["SelfEvaluator (Free Energy, Z-Surprise, Anomaly)"]
-    ERR --> TELE["Telemetri Mentah 12D (Tanpa Normalisasi Manual)"]
+    OBS --> AREP["AdaptiveRepresentation\n(expand_input_channel + Sanger/Oja + growth/prune)"]
+    HUB --> META["Vektor Fitur Kontroler\n[latent_rep | 6 slot hub non-overlapping]"]
+    AREP --> META
 
-    TELE --> AREP["2. AdaptiveRepresentation (P2)\nWelford Z-norm + Sanger Decorrelated Hebbian\n+ Residual Growth (d_min..24) + Dormant Prune"]
-    AREP --> META_TD["3. True Temporal TD(lambda) Update (P4)\n(s_{t-1}, g_{t-1}, r_{t-1} -> s_t, !done)"]
-    AREP --> STRAT["4. PbwmController Kontinu (P1)\nContinuous Policy g in [0,1]^6 +\nStrategyLibrary Crystallization & Recombination"]
+    META --> TD["True Temporal TD(lambda)\n(s_{t-1}, g_{t-1}, r_{t-1} -> s_t)"]
+    META --> CTRL["PbwmController Kontinu 6D\n(resting bias metabolik + StrategyLibrary)"]
 
-    STRAT -->|"g_pred, g_replay"| PLAST["Plastisitas 3-Inti + CLS Replay"]
-    STRAT -->|"g_hyp"| HYP["5. MathProcessor Multivariat (P3)\nAST VarX + MacroCall + Inadequacy 2-Pass"]
-    HYP --> MERGE1["Integrasi Model Prediksi"]
-    PLAST --> MERGE1
-    STRAT -->|"g_mem"| DAM["Recall DAM Hippocampus (Final Blend)"]
-    MERGE1 --> DAM
+    CTRL --> OBJ["Self-Generated LearningObjective\n(learning-progress derivative & plateau)"]
+    OBJ -->|"Expand / Resolve / Compress"| TOPO["Evolusi Struktural\ne-prop + PC + DynamicCognitiveGraph"]
 
-    STRAT -->|"g_sim, goal_obs"| SUB["6. Perencana Subgoal Otonom (P5)\nCEM + Novel Concept Seeding\n(Pelacakan progres subgoal terpisah)"]
-```
-
-```
-Siklus Waktu Sebenarnya (TD(lambda) Anti-Bandit Bug):
-t-1 : observasi(s_{t-1}) -> pilih g_{t-1} -> eksekusi mekanisme -> hitung utility r_{t-1} -> simpan (s_{t-1}, g_{t-1}, r_{t-1})
-  |
-  v
-  t : observasi(s_t) -> learn_temporal_continuous(s_{t-1}, g_{t-1}, prev_utility_, s_t, terminal=false)
-                      -> TD error = r_{t-1} + gamma * V(s_t) - V(s_{t-1})
+    CTRL -->|"g_hyp"| HYP["MathProcessor Multivariat\nAST VarX + MacroCall + LearnedOperatorPrimitive (Pass 3)"]
+    CTRL -->|"g_mem"| MEM["Recall Memori Asosiatif (tanpa free-lunch fallback)"]
+    CTRL -->|"g_sim, goal_obs"| SUB["Subgoal Planner Adaptif Ketidakpastian\n+ ProceduralSkillLibrary"]
 ```
 
 ---
 
-## 2. Sintesis Multidisipliner 6 Prioritas Inti
+## 2. Mekanisme Baru yang Benar-Benar Adaptif
 
-### Prioritas 1: Strategi Kognitif Terbuka (`PbwmController` Kontinu)
-- **Mekanisme**: Alih-alih memilih dari 4 kategori tetap (`switch(strategy)`), kontroler basal-ganglia memetakan fitur representasi adaptif ke vektor alokasi kognitif kontinu **6 dimensi** $g \in [0, 1]^6$:
-  - $g_0$ (`g_mem`): intensitas modulasi recall episodik DAM/konsep.
-  - $g_1$ (`g_pred`): laju pembelajaran plastisitas 3 inti neural & integrasi prediksi.
-  - $g_2$ (`g_sim`): kedalaman cakrawala imajinasi RSSM (`horizon`) & aktivasi perencanaan aksi.
-  - $g_3$ (`g_hyp`): pemicu sintesis dan falsifikasi hukum simbolik multivariat.
-  - $g_4$ (`g_replay`): jumlah siklus konsolidasi hipokampus–neokorteks CLS.
-  - $g_5$ (`g_explore`): intensitas rewiring eksploratif e-prop & varians eksplorasi kebijakan.
-- **Kristalisasi & Rekombinasi**: Ketika suatu vektor kontinu $g$ menghasilkan keunggulan temporal positif berulang terhadap nilai baseline, `PbwmController` mengkristalkannya menjadi prototipe `LearnedStrategy` dengan sentroid konteks $c_k$, skor afinitas RBF terlokalisasi $\exp(-0.65 \|s - c_k\|_2^2)$, dan rekombinasi campuran hibrida antar-strategi teratas.
-
-### Prioritas 2: Representasi Internal Adaptif (`AdaptiveRepresentation`)
-- **Mekanisme**: Menerima telemetri observasi mentah 12D (`||obs||`, familiaritas DAM, energi DAM, kesamaan konsep, firing rate e-prop, prior std RSSM, novelty KL, free energy, Z-surprise, okupansi WM, selisih EMA error PC–eprop, jarak goal) dan melakukan **pemutihan statistik Welford online** tanpa konstanta skala manual.
-- **Plastisitas & Organisasi Dimensi**: Bobot proyeksi mempelajari representasi kompak melalui aturan Sanger/Oja terdekorrelasi ditambah pembaruan rekonstruksi termodulasi kesalahan TD. Apabila residu rekonstruksi atau sinyal *temporal aliasing* melewati ambang adaptif, unit baru ditumbuhkan (inisialisasi Net2Wider kecil `0.06` agar tidak mengganggu kebijakan berjalan, diikuti pemberitahuan `on_representation_dim_grown()` ke Actor-Critic). Unit dorman bervarians rendah dipangkas kembali.
-
-### Prioritas 3: Pembentukan Hipotesis Terbuka Multivariat (`MathProcessor`)
-- **Ekspresi AST Multivariat & Makro**: Node `VarX` mendukung indeks vektor masukan arbitrer $x_0 \dots x_{D-1}$. Struktur yang teruji diekstrak ke `macro_library_` (`extract_macros_from_hypothesis` baik untuk ekspresi 1-variabel maupun multivariat) dan dipanggil ulang melalui operator `MacroCall`.
-- **Deteksi Ketidakcukupan & Stabilitas OOD**: `discover_multivariate_law()` memantau rasio MSE terhadap varians target. Bila rasio masih di atas ambang ketidakcukupan pada Pass 1, Pass 2 memperluas kedalaman pohon, jumlah node, jumlah term boosted, dan menginjeksikan makro dari Pass 1. Fungsi evaluasi BIC (`fit_affine_mv` & `fit_joint_hypothesis_mv`) menerapkan penalti kompleksitas ketidakstabilan struktural (`Div`, `Exp`, dan komposisi `Square`/`Mul` tersarang) serta conditioning ridge untuk menekan ledakan ekstrapolasi di luar distribusi latih (OOD).
-
-### Prioritas 4: Metakognisi Temporal Sejati ($\text{TD}(\lambda)$)
-- **Perbaikan Bug Bandit v1**: Pada v1, `learn_q_td(meta_feat, s, u, meta_feat, true)` selalu memutus rantai temporal karena `next == curr` dan `terminal = true`. Di v2, `deliberate_step()` menyimpan `(prev_meta_feat_, prev_meta_gains_, prev_strat_id_, prev_utility_)` — menggunakan **utilitas yang benar-benar terealisasi setelah eksekusi aksi pada $t-1$** — lalu melakukan pembaruan aktor-kritik kontinu dengan eligibility trace $\text{TD}(\lambda)$ saat observasi $s_t$ tiba, serta bootstrapping penuh pada akhir episode (`episode_done`).
-
-### Prioritas 5: Pembentukan Goal & Subgoal Otonom Closed-Loop
-- **Tanpa Oracle & Tanpa Loop Eksternal**: `RedQueenAgent` melacak batas manifold observasi secara online (`obs_min_`, `obs_max_`, rata-rata/M2 Welford). Saat `goal_obs` diberikan dalam `deliberate_step()`, perencanaan dua-tahap `plan_autonomous_subgoals()` diaktifkan otomatis di awal episode atau saat progres stagnan.
-- **Konsep Novelty & Progres Terpisah**: Prototipe konsep menyimpan `transition_novelty` berbasis KL epistemik + lonjakan observasi, dipertahankan selama konsolidasi/eviksi memori, dan diprioritaskan sebagai kandidat waypoint pertama. Yang terpenting, progres subgoal dilacak **terpisah** terhadap `active_subgoal_` (bukan terhadap `final_goal`), sehingga subgoal memutar melewati rintangan tidak dibatalkan secara prematur di tengah perjalanan.
-
-### Prioritas 6: Organisasi Neural & Plastisitas Struktural Terpadu
-- **Fusi 3-Jalur Berpresisi Inversi-Varians**: $w_m \propto (\text{EMA}_m + 10^{-3})^{-2}$ atas `PredictiveCodingNetwork`, `EpropRecurrentNetwork` (ALIF spiking + trace kausal), dan `ContinuousTimeModel` (CfC closed-form), semuanya dilatih paralel secara online maupun melalui self-supervisi kausal tanpa target.
-- **Plastisitas Struktural**: `eprop_core_.structural_plasticity_step()` memangkas sinapsis rekuren lemah dan melakukan rewiring Hebbian; `pc_net_.structural_reorganize()` menumbuhkan kapasitas neuron tersembunyi ketika kesalahan residu bertahan; `concepts_` tidak lagi terhenti pada batas `< 64`.
+1. **Operator Fungsional Kontinu Adaptif (`LearnedOperatorPrimitive` / `SymNode::Op::LearnedOp`)**
+   - File: `include/redqueen/reasoning/math_processor.hpp`, `src/reasoning/math_processor.cpp`.
+   - Ketika grammar simbolik diskrit masih menyisakan galat residual tinggi pada `discover_multivariate_law()`, **Pass 3** menyintesis basis nonlinear kontinu multi-unit `tanh` yang dilatih dengan Adam (`synthesize_learned_operator()`), lalu memasukkannya ke `learned_ops_` untuk dipakai ulang oleh AST lewat `MacroCall`/`LearnedOp`.
+2. **Topologi Kognitif Dinamis (`DynamicCognitiveGraph`)**
+   - File: `include/redqueen/control/cognitive_controller.hpp`, `src/control/cognitive_controller.cpp`.
+   - Graf berarah antara 6 hub internal dan operator nonlinear yang dapat **bertumbuh** (`spawn_operator()`), **beradaptasi tiga-faktor** (`adapt()`), dan **dipangkas** (`prune_weak_operators()`). Keluarannya dialirkan ke **6 slot aferen khusus yang tidak saling menimpa** di bagian atas `meta_feat` (`state_feature_dim = max(meta_max_rep_dim, 8) + 6`).
+3. **Representasi Sensorik & Internal Lebih Terbuka**
+   - `raw_dim` tidak lagi dikunci 12 variabel tetap: sekarang dihitung dinamis `2 * obs_dim + target_dim + 10` (`obs`, `obs_delta`, `err`, + 10 hub internal), dilengkapi `AdaptiveRepresentation::expand_input_channel()` untuk menambah kanal input baru saat runtime.
+4. **Objektif Pembelajaran Mandiri (`LearningObjective`)**
+   - Pemicu periodik kaku `step_count_ % 25` di `RedQueenAgent` diganti oleh `formulate_learning_objective()` yang memantau turunan laju kemajuan belajar (*learning progress*) dan plateau residu prediksi/aliasing untuk mengarahkan plastisitas struktural (`eprop_core_`, `pc_net_`) serta pertumbuhan/pemangkasan `DynamicCognitiveGraph`.
+5. **Perpustakaan Keterampilan Prosedural (`ProceduralSkillLibrary`) & Perencanaan Adaptif Ketidakpastian**
+   - `plan_autonomous_subgoals()` menyesuaikan anggaran kandidat CEM terhadap ketidakpastian epistemik world model (`kSubPop = 24/28`, `kElites = 6`, `kIters = 3`, `eval = 48/56`) serta menginisialisasi kandidat awal dari `procedural_skills_` yang direkam dari pengalaman berhasil.
+6. **Perbaikan Mekanisme Memori & Metakognisi (Tanpa Task Hints)**
+   - **Fix bug normalisasi unit `dam_familiarity`** (`red_queen_agent.cpp`): `DenseAssociativeMemory::recall_full()` mengembalikan `dam_key` ber-norma unit (`||dam_key|| = 1`). Sebelumnya `sq_dist(obs, dam_key)` membandingkan observasi mentah (`||obs|| ≈ 2`) terhadap vektor unit sehingga meruntuhkan familiaritas ke `~0.248`. Kini perbandingan dilakukan pada arah query ternormalisasi terhadap `dam_key` ditambah ketajaman sudut (`pow(dam_cos, 8)`), menghasilkan pemisahan alami `FAM ≈ 0.98` vs `NOV ≈ 0.02`.
+   - **Penghapusan celah *free-lunch* `g_mem`** (`red_queen_agent.cpp`): sebelumnya `mem_blend = g_mem * dam_familiarity` memungkinkan agen bebas menaikkan `g_mem` pada stimulus baru dengan biaya rendah sambil diam-diam jatuh kembali ke `neural_pred`. Kini alokasi `g_mem` benar-benar berkomitmen pada `mem_target`.
+   - **Penyeimbangan laju belajar kontekstual vs bias** (`cognitive_controller.cpp`): menurunkan laju belajar bias output buta-konteks `b_cont_actor_` (`0.25 * lr_actor`), menggunakan penskalaan fan-in moderat (`1/sqrt(max(1, dim/6))`), normalisasi dimensi pada afinitas konteks `StrategyLibrary`, `trace_lambda = 0.30` khusus meta-controller `RedQueenAgent`, dan *energy-conserving metabolic resting bias*.
+   - **Perbaikan EMA hipotesis teracuni & masa refrakter** (`red_queen_agent.cpp`): batas `ref_err = clamp(hyp_err_ema_, 1e-4, 0.08)`, pemangkasan prefiks anomali `cur_sq > max(0.18, 8 * ref_err)`, dan masa refrakter `steps_since_hyp_rev_ >= 6`.
 
 ---
 
-## 3. Batasan Infrastruktur vs Kendala Kognitif yang Disisakan secara Sadar
+## 3. Batasan yang Masih Tersisa (Jujur)
 
-1. **`CognitiveBudget`** (`max_ram_bytes = 128 MB`, `max_concept_prototypes = 256`, `max_strategies = 24`, `max_meta_rep_dim = 24`): tetap dipertahankan sebagai pagar pengaman memori deterministik C++ dan pelacakan bebas kebocoran (`live_bytes = 0`).
-2. **Stabilitas Numerik & Keselamatan Komputasi**: Penjagaan batas argumen `exp` (`[-12, 12]`), pembagi minimum `Div` (`0.05`), serta batas langkah replanning (`subgoal_replans_ < 2` per episode) ditetapkan sebagai guardrail waktu nyata dan stabilitas numerik, bukan resep kognitif khusus domain.
+- Ruang aksi metakognitif inti `kNumCognitiveGains = 6` masih tetap sebagai 6 kanal pengatur utama, walaupun di atasnya kini terdapat `DynamicCognitiveGraph` yang dapat menumbuhkan/memangkas node operator antar-hub secara dinamis.
+- `CognitiveBudget` (`max_strategies = 24`, `max_operators = 16`, `max_meta_rep_dim = 24`, `max_ram_bytes = 128 MB`) tetap ada sebagai batas infrastruktur memori deterministik.
+- Pada `MathProcessor`, operator baru (`LearnedOperatorPrimitive`) memperluas kelas fungsi kontinu di luar AST diskrit, tetapi optimisasinya masih menggunakan Adam di dalam templat basis `tanh` yang ditentukan di infrastruktur C++.
+- Perencanaan subgoal masih berbasis sampling/CEM 2-tahap adaptif ketidakpastian, bukan penciptaan algoritma perencana baru dari nol.
+- `stage11` belum 100% lulus di seluruh metrik dan seed alternatif (lihat `/docs/HASIL_EKSPERIMEN_DAN_EVALUASI.md`).

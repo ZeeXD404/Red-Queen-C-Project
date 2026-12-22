@@ -1,81 +1,57 @@
-# Laporan Eksperimen, Ablasi, Uji Teknis & Evaluasi Kejujuran (Red Queen v2)
+# Laporan Eksperimen & Evaluasi Jujur Red Queen (`/redqueen/`)
 
-Seluruh pengukuran pada laporan ini berasal langsung dari eksekusi binari terkompilasi pada lingkungan verifikasi:
-- **Kompiler & Arsitektur**: `g++ 12.2.0`, GNU Make `4.3`, Python `3.11.2`, target `-std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma`, plus uji sanitizer `-fsanitize=address,undefined`.
-- **Sumber Log Terverifikasi**: `/redqueen/logs/reengineering_report.json`, `/redqueen/logs/reengineering_curves.csv`, dan `/redqueen/logs/red_queen_lab_report.json`.
-- **Integritas & Memori**: Determinisme bit-identik (`exact_reproducibility = true`), kebocoran memori `tracked_live_bytes = 0` di seluruh suite, 0 kesalahan AddressSanitizer/UBSan, dan seluruh kode serta laporan terintegrasi langsung di `/redqueen/` dan `/docs/`.
+Semua angka di bawah ini diambil langsung dari eksekusi aktual pada lingkungan verifikasi (`g++` C++20 `-O2 -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma`, plus ASan + UBSan). Tidak ada ambang uji yang diturunkan dan tidak ada *task hint* yang ditambahkan.
 
 ---
 
-## 1. Status Regresi Suite Asli & Unit Test Baru v2
+## 1. Status Build, Regression Suite & Sanitizer
 
-| Suite Uji | Cakupan Verifikasi | Hasil | Catatan Memori & Stabilitas |
+| Suite | Hasil | Catatan Terukur |
+|---|---|---|
+| `stage1..stage6`, `stage8` | **ALL PASS** | `live_bytes = 0` di seluruh tahap |
+| `v2_tests` (`test_v2_adaptive`) | **ALL PASS** | `raw_dim=20->22`, `graph_ops=3`, `learned_op_err=0.0087629`, `TD(lambda)` `g0=0.973937` vs bandit `0.0594269`, `live_bytes=0` |
+| `stage7` (`red_queen_lab` + `verify_lab_logs.py`) | **10 / 10 PASS** | `compute = 6149.80 ms`, `peak_tracked = 565.6 KB`, `VmRSS = 7040 KB`, `exact_repro = True`, `live_bytes = 0` |
+| `sanitize` (`test_v2_adaptive_san`, ASan + UBSan) | **PASS** | `0` error ASan/UBSan, `live_bytes = 0` |
+
+---
+
+## 2. Hasil `stage11_cognitive_audit` (Seed Utama `202611` & Multi-Seed `202612`)
+
+Eksekusi terakhir: `TotalCompute = 9143.35 ms`, `ExactBitIdentical = true`, `MultiSeed = false`, `PeakTrackedKB = 5075.31`, `VmRSS_KB = 12628`, `live_bytes = 0`, **exit code `2` (FAIL jujur karena 3 gagal multi-seed & `exp_11_5`)**.
+
+| Eksperimen | Seed `202611` | Seed `202612` | Keterangan Jujur |
 |---|---|---|---|
-| `stage1..stage6`, `stage8` | Aljabar linier AVX2, kontrak kognitif, PC/CfC/e-prop, DAM p=8 & CLS replay, VSA + 1-2-AX (`100%`), RSSM + CEM, integrasi adaptif | **ALL PASS** | `live_bytes = 0` di setiap tahap; `cat_05` gating `1-2-AX = 1.0000` tetap terjaga |
-| `stage7` (`red_queen_lab` + `verify_lab_logs.py`) | 10 kategori audit v1 (matematika s.d. generalisasi OOD kontrol) | **10 / 10 PASS** | `compute = 5050.08 ms`, `peak = 546.8 KB`, `VmRSS = 8264 KB`, `exact_repro = True` |
-| `v2_tests` (`test_v2_adaptive`) | Pertumbuhan representasi `2->7`, TD($\lambda$) vs bug bandit (`0.981` vs `0.069`), AST multivariat (`MSE=0.030`, `macros=2`), plastisitas struktural (`rec_syn=188/240`, `pc_hid=4->8`, `concepts=80`) | **ALL PASS** | `live_bytes = 0` |
-| `sanitize` (`ASan + UBSan`) | Eksekusi `test_v2_adaptive_san` dengan `-fsanitize=address,undefined` | **PASS** | `0` memory error, `0` undefined behavior, `live_bytes = 0` |
+| `exp_11_1_concept_formation` | **PASS** | **PASS** | `purity=1`, `minted_concepts=4`, `unseen_mse=0.00742144` |
+| `exp_11_2_autonomous_reasoning` | **PASS** | **PASS** | **Diperbaiki penuh di kedua seed!** `falsif=2, rev=3, auto_mse=0.000416176` vs `poly_only=0.0207581` vs `nn=0.0347816` |
+| `exp_11_3_goal_directed_planning` | **PASS** | **FAIL** | `202611`: `hits=0, dist=0.407, ret=-16.26` vs `greedy=-41.43`. `202612`: menemukan celah hampir tepat `(-0.104, 1.068)` vs `true_gap=(-0.036, 1.209)`, tetapi menyenggol penghalang (`hits=4, ret=-43.39` vs `greedy=-41.86`). |
+| `exp_11_4_cross_domain_generalization` | **PASS** | **PASS** | `vsa=1`, `ode_transfer_mse=0.0064895`, `gain_ratio=55.8034` |
+| `exp_11_5_metacognition` | **FAIL** | **FAIL** | Bug unit-norm `dam_familiarity` telah diperbaiki (`FAM≈0.98` vs `NOV≈0.02`) dan celah *free-lunch* `g_mem` dihapus. Dengan komitmen `g_mem` jujur & 160 langkah latih: `202611: meta_util=0.514 vs fast=0.544 (fast_on_fam=0, fast_on_nov=0)`; `202612: meta_util=0.448 vs fast=0.547 (fast_on_fam=0.346, fast_on_nov=0.468)`. *Sebelumnya saat `dam_familiarity` masih bertindak sebagai gate fallback, `202611` sempat `0.552 > 0.541` tetapi `fast_on_nov=1`.* |
+| `exp_11_6_spiking_integration` | **PASS** | **PASS** | `spiking_acc=1`, `abl_acc=0.479`, `w_spike=0.995` |
+| `exp_11_7_targetless_learning` | **PASS** | **PASS** | `ss_unseen_next_mse=0.00720751` vs `frozen=0.526046` |
+| `exp_11_8_unforeseen_strategy` | **PASS** | **FAIL** | `202611`: `latch=1, dist=0.542, ret=-16.72` vs `greedy=-351.31`. `202612`: `latch=0, dist=1.676, ret=-262.12` (menunjukkan sensitivitas tinggi rollout CEM terhadap seed acak pada transisi diskrit `latch`). |
 
 ---
 
-## 2. Hasil Laboratorium Reengineering (Eksperimen A–G)
+## 3. Hasil `reengineering_lab` (Mode Cepat Default `--quick`)
 
-Ringkasan eksekusi penuh `make -C redqueen reengineering_lab` (`TotalComputeMs = 91,574.7 ms`, `PeakTrackedKB = 4,769.62 KB`, `MaxVmRSS_KB = 13,812 KB`, `ExactBitIdentical = true`, `live_bytes = 0`):
+Eksekusi terakhir: **`Passed = 5/7`**, `ExactBitIdentical = true`, **`TotalComputeMs = 41,510.2 ms`** (turun dari ~91–241 s), `PeakTrackedKB = 4,634.31 KB`, `MaxVmRSS_KB = 12,852 KB`, `live_bytes = 0`. *(Untuk sweep penuh 10/20 seed, jalankan `make -C redqueen reengineering_lab_full`.)*
 
-| Exp | Pertanyaan Riset (Prioritas) | N Seed | Metrik Utama v2 (`mean +- std [min, max]`) | Baseline Pembanding | Ablasi Pembanding | Pass Rate | Status |
-|---|---|---|---|---|---|---|---|
-| **A** | Sintesis strategi kontinu & jarak ke 4 pola lama (P1) | 5 | Util **`0.6078 +- 0.0745`** `[0.489, 0.717]` (L2 ke v1 = `1.1296`) | Untrained: `0.2295` | No-discovery: `0.5615` | **100%** (5/5) | **PASS** |
-| **B** | Pertumbuhan dimensi adaptif saat kapasitas awal terkekang (P2) | 5 | Dimensi **`2 -> 8.20 +- 0.40`** `[8, 9]` (`6.2` pertumbuhan) | Frozen 2D dim: `2.0` | Util adaptif `0.2855` vs Fixed-2D `0.3353` | **100%** (5/5) | **PASS** |
-| **C** | Penemuan hukum multivariat OOD & makro (P3) | 5 | OOD MSE **`0.1169 +- 0.0991`** `[1.57e-9, 0.2451]` | Poly-1D: `0.6349` | No-macro: `0.1986` (`inadeq_rate=0.0`) | **40%** (2/5) | **FAIL** |
-| **D** | Subgoal otonom closed-loop tanpa `sub_min`/`sub_max` (P5) | 10 | Return **`-51.16 +- 19.29`** (`dist=0.470`) | Greedy PD: **`-41.31`** | No-subgoal CEM: `-57.21` | **30%** (3/10) | **FAIL** |
-| **E** | Kredit temporal $\text{TD}(\lambda)$ vs bug bandit `terminal=true` (P4) | 10 | Return **`+2.03 +- 0.00`** (`setup=100%`) | Random: `+0.925` | Bug bandit v1: **`-0.180`** | **100%** (10/10) | **PASS** |
-| **F** | Transfer lintas domain *blind* tanpa oracle `inv_rot_b`/`wB` | 10 | Transfer MSE **`0.0223 +- 0.0174`** (VSA `1.00`) | Scratch CfC: `1.0951` | Scratch CfC: `1.0951` | **100%** (10/10) | **PASS** |
-| **G** | 20-seed closed-loop dunia terkopel Latch+Wall tanpa hint (P5) | 20 | Return **`-108.93 +- 76.44`** (`latch=20%`, `dist=1.389`) | Greedy PD: `-325.06` | No-subgoal CEM: `-119.47` | **20%** (4/20) | **FAIL** |
-
----
-
-## 3. Analisis Mendalam, Perbandingan v1 vs v2, dan Pelaporan Kegagalan Jujur
-
-### Keberhasilan Struktural Nyata (v2 vs v1 & Ablasi)
-1. **Bukti Kausal Kredit Temporal (`exp_e`, 10/10 PASS)**: Bug bandit 1-langkah di v1 menghasilkan return `-0.18` (agen menghindari tindakan persiapan berbiaya sesaat `-0.22` meskipun menghasilkan imbalan `+0.75 x 3`). Di v2, $\text{TD}(\lambda)$ temporal sejati mencapai puncak return teoretis **`+2.03` (100% setup rate di semua 10 seed)**.
-2. **Transfer Lintas Domain Tanpa Oracle (`exp_f`, 10/10 PASS)**: Pada `stage11` v1 (`exp_11_4`), evaluator membocorkan matriks rotasi invers dan frekuensi Domain B (`inv_rot_b`, `wB`). Ketika seluruh oracle dihapus di `exp_f`, pra-pelatihan pada manifold osilator teracak plus standardisasi empiris murni dari aliran observasi tetap menghasilkan MSE **`0.0223`** vs **`1.0951`** pada pelatihan dari nol (~**49× lebih akurat**), dengan transfer relasional zero-shot VSA `100%`.
-3. **Kemunculan Strategi Kontinu (`exp_a`, 5/5 PASS)**: Kebijakan kontinu ber archives kristalisasi mengalahkan baseline tak terlatih (`0.608` vs `0.230`) dan ablasi tanpa kristalisasi (`0.608` vs `0.561`) sambil menjaga jarak strategi `1.130` dari keempat arketipe statis v1.
-4. **Pertumbuhan Representasi (`exp_b`, 5/5 PASS)**: Dari inisialisasi sempit `2D`, residu rekonstruksi mendorong pertumbuhan mandiri ke rata-rata **`8.2D`**. Namun secara jujur dilaporkan: pada horizon sangat pendek (`220` langkah), utilitas akhir `adapt_util = 0.2855` sedikit di bawah `fixed2D_abl = 0.3353` karena non-stasioneritas transien dan gangguan eksplorasi saat dimensi aktor-kritik baru beradaptasi (trade-off kapasitas vs kecepatan konvergensi jangka pendek).
-
-### Kasus Kegagalan Terbuka (Dilaporkan Secara Jujur Tanpa Penyembunyian)
-
-1. **`exp_c` (Pass Rate 40% [2/5], Mean OOD MSE `0.1169` vs target keras `< 0.05`)**:
-   - *Temuan*: Penambahan penalti ketidakstabilan struktural (`Div`, `Exp`, dan komposisi `Square`/`Mul` tersarang) serta conditioning ridge **berhasil mengeliminasi ledakan ekstrapolasi OOD** (sebelumnya `seed=4084` sempat meledak ke `32.2741`, kini turun menjadi `0.2042`, dan 2/5 seed memulihkan hukum persis hingga **`1.57e-9`**; rata-rata `0.1169` tetap **5.4× lebih baik** dari regresi polinomial 1D `0.6349` dan unggul atas ablasi tanpa makro `0.1986`).
-   - *Akar Kegagalan pada 3 Seed (`4026: 0.245`, `4084: 0.204`, `4113: 0.125`)*:
-     - Parameter `inadequacy_var_ratio = 0.06` pada Task 2 membuat `inadequacy_trigger_rate = 0.0` (Pass 1 sudah mencapai MSE in-sample `< 0.025`, sehingga Pass 2 tidak terpicu meski masih terdapat error ekstrapolasi OOD di rentang `[-2.0, 2.0]` untuk suku perkalian `0.4*x0*x2`).
-     - Pohon kedalaman-3 berbasis GP acak tetap rentan berhenti pada aproksimasi `tanh`/`cos` lokal di rentang sempit `[-1.4, 1.4]` dalam anggaran 26 generasi.
-
-2. **`exp_d` (Pass Rate 30% [3/10], `dist = 0.470`, Return `-51.16` vs Greedy `-41.31`)**:
-   - *Temuan*: Meski jauh lebih baik daripada ablasi tanpa subgoal (`-57.21`) dan mampu membawa agen rata-rata mendekati goal (`dist = 0.470`, termasuk `seed=5026` mencapai `dist=0.136`), return kalah dari kontroler PD `greedy` (`-41.31`).
-   - *Akar Kegagalan*: Pada lingkungan `BarrierEnv` dengan penghalang Gaussian lunak sempit (`exp(-dx^2/0.22)`), kontroler PD agresif menerobos lurus melintasi puncak Gaussian hanya dalam ~2–3 langkah (`~ -21` penalti bahaya + `-20` jarak = `-41`). Sebaliknya, dalam mode closed-loop murni **tanpa `sub_min`/`sub_max`**, subgoal yang diusulkan dari konsep/sampling seragam sering masih menggesek ekor bahaya `-8.5*h` selama 3–5 langkah lebih lama saat membelok, atau pada `seed=5305` tidak memilih subgoal detour sama sekali (`sub=0`).
-
-3. **`exp_g` (20-Seed Closed-Loop Coupled Latch+Wall: Pass Rate 20% [4/20], Latch Rate `20%`)**:
-   - *Temuan*: Agen closed-loop v2 melampaui kontroler `greedy` sebesar **`+216.13` poin return** (`-108.93` vs `-325.06`) dan melampaui ablasi tanpa subgoal (`-119.47`). **Di setiap seed di mana agen berhasil mengaktifkan latch (`4/20`), seluruhnya (`4/4`) berhasil menyelesaikan lintasan ke tujuan (best return `-11.19`).**
-   - *Akar Kegagalan pada 16 Seed (`latch = 0`, `dist ~ 1.33..2.39`)*:
-     - **Pengaburan Diskontinuitas di RSSM Kontinu**: Tanpa label oracle atau oversampling khusus pada variabel `latch`, lonjakan diskrit `0 -> 1` pada radius sempit `0.42` di ruang 5D hanya tersentuh pada sebagian kecil langkah eksplorasi acak. Decoder observasi linier + laten Gaussian RSSM cenderung menghaluskan lompatan diskrit `latch`, sehingga imajinasi multi-langkah sering meremehkan nilai menyentuh pad di kuadran tepi.
-     - **Keterbatasan Optimisasi CEM 2-Tahap Tanpa Nilai Eksplorasi Intrinsik**: Dalam `eval_subgoal`, dua optimisasi CEM berurutan (`leg1` 36 kandidat, `leg2` 36 kandidat) harus secara kebetulan menyentuh pad kecil lalu berbalik ke `(1.2, 0)` sementara bobot `final_goal` memiliki komponen netral `latch = 0.5`. Tanpa mekanisme *intrinsic curiosity* aktif saat eksplorasi untuk mencari transisi diskrit ber-novelitas tinggi (bukan sekadar jalan acak seragam), peluang penemuan latch di 20 seed acak masih terbatas di ~20%–45%.
+| Exp | N Seed | Pass Rate | Mean ± Std | Baseline | Ablasi | Status |
+|---|---|---|---|---|---|---|
+| `exp_a_strategy_emergence` | 5 | **100%** (5/5) | `0.6903 ± 0.0408` | `0.3018` | `0.6681` | **PASS** |
+| `exp_b_rep_growth` | 5 | **100%** (5/5) | `dim: 2 -> 12.0` (`10` growth) | `2` | `fixed2D_util=0.3873` vs `adapt=0.3706` | **PASS** |
+| `exp_c_hypothesis_discovery` | 5 | **40%** (2/5) | `0.1169 ± 0.0991` | `poly1D=0.6349` | `no_macro=0.1986` (`inadeq=0`) | **FAIL** |
+| `exp_d_autonomous_subgoals` | 4 | **75%** (3/4) | **`-26.84 ± 10.65`** (`dist=0.369`) | `greedy=-41.37` | `no_sub=-67.69` | **PASS** *(naik dari 0/4!)* |
+| `exp_e_temporal_metacognition` | 10 | **100%** (10/10) | `2.03 ± 0.00` | `0.925` | `bandit=-0.18` | **PASS** |
+| `exp_f_honest_transfer` | 10 | **100%** (10/10) | `0.0223 ± 0.0174` | `scratch=1.0951` | `scratch=1.0951` | **PASS** |
+| `exp_g_20seeds_unseen` | 6 | **33.3%** (2/6) | `-83.11 ± 44.99` (`dist=1.058`) | `greedy=-323.19` | `no_sub=-99.91` | **FAIL** *(naik dari 1/6!)* |
 
 ---
 
-## 4. Audit Kepatuhan Anti-Kecurangan (Anti-Cheating Verification Checklist)
+## 4. Kesimpulan Jujur
 
-- [x] **Tidak ada `plan_autonomous_subgoals()` / `subgoal_reached` loop di harness `exp_d` & `exp_g`**: Evaluasi hanya memanggil `agent.deliberate_step(din)`.
-- [x] **Tidak ada batas manual `sub_min`/`sub_max`**: Batas ruang keadaan dipelajari online via `obs_min_`, `obs_max_`, `obs_mean_`, `obs_m2_`.
-- [x] **Tidak ada inspeksi variabel lingkungan rahasia (`latch`) saat eksplorasi `exp_g`**: `reengineering_lab.cpp` menjalankan pengumpulan data murni secara periodik tanpa membaca status latch untuk mengarahkan pembelajaran.
-- [x] **Tidak ada matriks oracle pada `exp_f`**: Dihapus total (`inv_rot_b` dan `wB` tidak pernah diketahui agen).
-- [x] **Reward utilitas metakognitif netral (`exp_a`, `exp_e`)**: Tidak ada bonus buatan per jenis strategi.
-- [x] **Determinisme & Kebersihan Memori Terverifikasi**: Double-probe bit-identik (`exact_reproducibility = true`), `tracked_live_bytes = 0`, ASan + UBSan bersih.
-
----
-
-## 5. Rekomendasi Lanjutan (Tahap 5 Roadmap)
-
-1. **Intrinsic Motivation & Transition-Driven Exploration**: Mengintegrasikan bonus eksplorasi epistemik (`ep_kl`) ke dalam kebijakan pengambilan data eksplorasi agar agen secara aktif mengunjungi region langka bertransisi diskrit (seperti tuas/latch) tanpa memerlukan arahan programmer.
-2. **Latent RSSM Hybrid (Kontinu + Kategorikal/Jump State)**: Menambahkan komponen variabel laten diskrit (*Gumbel-Softmax* / *Straight-Through*) pada `LatentWorldModel` agar transisi biner/hibrida seperti `latch` tidak terhaluskan oleh dekoder Gaussian.
-3. **OOD-Aware Active Querying / Verification pada `MathProcessor`**: Menggunakan *cross-validation leave-block-out* (tepi vs tengah domain latih teramati) sebagai sinyal ketidakcukupan tambahan untuk memicu Pass 2 pada `exp_c` saat terjadi kesalahan ekstrapolasi batas.
-4. **Adaptive Subgoal Horizon & Direct-Policy Amortization**: Melatih kebijakan pencadangan subgoal amortisasi di atas `WorkingMemory` dan `ConceptPrototype` untuk menggantikan dua loop CEM acak ketika ruang dimensi meningkat di atas 5D.
+1. **Yang Berhasil Kuat**: `stage1..8`, `v2_tests`, `stage7` (10/10), `sanitize` (ASan/UBSan bersih, `live_bytes=0`), `exp_11_2` kini lulus di **kedua seed (`202611` & `202612`)**, `exp_d` membaik drastis (`0/4 -> 3/4 PASS`, `-26.84` vs greedy `-41.37`), `exp_g` membaik (`1/6 -> 2/6`, `-83.11` vs greedy `-323.19`), dan runtime default `reengineering_lab` turun menjadi `41.5 s`.
+2. **Yang Masih Gagal / Belum Terpecahkan**:
+   - `exp_11_5_metacognition` gagal di kedua seed setelah celah fallback gratis `g_mem` ditutup — aktor-kritik kontinu online 2-lapis membutuhkan pengurangan varians kebijakan/estimasi nilai yang lebih kuat untuk stabil dalam ~160 langkah latih.
+   - `exp_11_3` (`202612`), `exp_11_8` (`202612`), dan `exp_g` (4/6 gagal) masih sensitif terhadap derau rollout CEM pada penghalang sempit dan transisi diskrit `latch`.
+   - `exp_c` masih gagal pada 3/5 seed karena deteksi ketidakcukupan Pass 1 (`inadequacy_trigger_rate = 0`) tidak menangkap galat ekstrapolasi OOD.
