@@ -505,9 +505,14 @@ bool is_binary(SymOp op) noexcept {
   return op == SymOp::Add || op == SymOp::Sub || op == SymOp::Mul || op == SymOp::Div;
 }
 
-SymOp random_unary(math::DeterministicRng& rng, std::size_t num_macros) noexcept {
-  if (num_macros > 0 && rng.uniform01() < 0.16) {
+SymOp random_unary(math::DeterministicRng& rng, std::size_t num_macros,
+                   std::size_t num_learned_ops = 0) noexcept {
+  const double u = rng.uniform01();
+  if (num_macros > 0 && u < 0.16) {
     return SymOp::MacroCall;
+  }
+  if (num_learned_ops > 0 && u >= 0.16 && u < 0.28) {
+    return SymOp::LearnedOp;
   }
   constexpr SymOp ops[] = {SymOp::Sin, SymOp::Cos, SymOp::Exp, SymOp::Tanh,
                            SymOp::Square, SymOp::SqrtAbs, SymOp::Log1pSq};
@@ -520,7 +525,7 @@ SymOp random_binary(math::DeterministicRng& rng) noexcept {
 }
 
 int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, std::size_t var_dim,
-                         std::size_t num_macros, std::size_t max_nodes,
+                         std::size_t num_macros, std::size_t num_ops, std::size_t max_nodes,
                          math::DeterministicRng& rng) {
   if (max_depth <= 0 || nodes.size() + 3 >= max_nodes) {
     SymNode leaf;
@@ -553,19 +558,29 @@ int build_random_subtree(std::vector<SymNode>& nodes, int max_depth, std::size_t
   if (u < 0.62) {
     const int id = static_cast<int>(nodes.size());
     SymNode un;
-    un.op = random_unary(rng, num_macros);
-    un.var_idx = (un.op == SymOp::MacroCall && num_macros > 0)
-                     ? static_cast<int>(rng.next_u64() % num_macros)
-                     : 0;
+    un.op = random_unary(rng, num_macros, num_ops);
+    if (un.op == SymOp::MacroCall && num_macros > 0) {
+      un.var_idx = static_cast<int>(rng.next_u64() % num_macros);
+    } else if (un.op == SymOp::LearnedOp && num_ops > 0) {
+      un.var_idx = static_cast<int>(rng.next_u64() % num_ops);
+    } else {
+      un.var_idx = 0;
+    }
     nodes.push_back(un);
-    const int child = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
+    int child = -1;
+    if (un.op == SymOp::MacroCall && rng.uniform01() < 0.55) {
+      child = static_cast<int>(nodes.size());
+      nodes.push_back(SymNode{SymOp::VarX, 0, 1.0, -1, -1});
+    } else {
+      child = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, num_ops, max_nodes, rng);
+    }
     nodes[static_cast<std::size_t>(id)].left = child;
     return id;
   }
   const int id = static_cast<int>(nodes.size());
   nodes.push_back(SymNode{random_binary(rng), 0, 1.0, -1, -1});
-  const int l = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
-  const int r = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, max_nodes, rng);
+  const int l = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, num_ops, max_nodes, rng);
+  const int r = build_random_subtree(nodes, max_depth - 1, var_dim, num_macros, num_ops, max_nodes, rng);
   nodes[static_cast<std::size_t>(id)].left = l;
   nodes[static_cast<std::size_t>(id)].right = r;
   return id;
@@ -600,9 +615,10 @@ SymbolicTerm compact_term(const std::vector<SymNode>& raw, int root_idx, double 
 }
 
 SymbolicTerm make_random_term(int max_depth, std::size_t var_dim, std::size_t num_macros,
-                              std::size_t max_nodes, math::DeterministicRng& rng) {
+                              std::size_t num_ops, std::size_t max_nodes,
+                              math::DeterministicRng& rng) {
   SymbolicTerm t;
-  t.root = build_random_subtree(t.nodes, max_depth, var_dim, num_macros, max_nodes, rng);
+  t.root = build_random_subtree(t.nodes, max_depth, var_dim, num_macros, num_ops, max_nodes, rng);
   return t;
 }
 
@@ -630,9 +646,10 @@ SymbolicTerm crossover_terms(const SymbolicTerm& a, const SymbolicTerm& b,
 }
 
 SymbolicTerm mutate_term(const SymbolicTerm& src, std::size_t var_dim, std::size_t num_macros,
-                         std::size_t max_nodes, math::DeterministicRng& rng) {
+                         std::size_t num_ops, std::size_t max_nodes,
+                         math::DeterministicRng& rng) {
   if (src.nodes.empty()) {
-    return make_random_term(3, var_dim, num_macros, max_nodes, rng);
+    return make_random_term(3, var_dim, num_macros, num_ops, max_nodes, rng);
   }
   SymbolicTerm t = src;
   const std::size_t idx = static_cast<std::size_t>(rng.next_u64() % t.nodes.size());
@@ -647,10 +664,14 @@ SymbolicTerm mutate_term(const SymbolicTerm& src, std::size_t var_dim, std::size
     return t;
   }
   if (is_unary(n.op) && u < 0.6) {
-    n.op = random_unary(rng, num_macros);
-    n.var_idx = (n.op == SymOp::MacroCall && num_macros > 0)
-                    ? static_cast<int>(rng.next_u64() % num_macros)
-                    : 0;
+    n.op = random_unary(rng, num_macros, num_ops);
+    if (n.op == SymOp::MacroCall && num_macros > 0) {
+      n.var_idx = static_cast<int>(rng.next_u64() % num_macros);
+    } else if (n.op == SymOp::LearnedOp && num_ops > 0) {
+      n.var_idx = static_cast<int>(rng.next_u64() % num_ops);
+    } else {
+      n.var_idx = 0;
+    }
     return t;
   }
   if (is_binary(n.op) && u < 0.6) {
@@ -658,7 +679,7 @@ SymbolicTerm mutate_term(const SymbolicTerm& src, std::size_t var_dim, std::size
     return t;
   }
   std::vector<SymNode> raw = t.nodes;
-  const int fresh = build_random_subtree(raw, 2, var_dim, num_macros, max_nodes + 6, rng);
+  const int fresh = build_random_subtree(raw, 2, var_dim, num_macros, num_ops, max_nodes + 6, rng);
   if (static_cast<int>(idx) == t.root) {
     return compact_term(raw, fresh);
   }
@@ -677,40 +698,64 @@ struct AffineFit {
   double bic = std::numeric_limits<double>::infinity();
 };
 
-double structural_instability_penalty(const SymbolicTerm& term, int idx, int mul_sq_depth) noexcept {
+double structural_instability_penalty(const SymbolicTerm& term, int idx, int mul_sq_depth,
+                                      int unary_chain = 0,
+                                      SymOp parent_op = SymOp::VarX) noexcept {
   if (idx < 0 || static_cast<std::size_t>(idx) >= term.nodes.size()) return 0.0;
   const SymNode& n = term.nodes[static_cast<std::size_t>(idx)];
   double pen = 0.0;
   int next_deg = mul_sq_depth;
+  int next_unary = is_unary(n.op) ? (unary_chain + 1) : 0;
+
+  // Heavy penalty against degenerate redundant unary wrappers: tanh(tanh(x)), sin(sin(x)), etc.
+  if (unary_chain >= 1 && is_unary(parent_op) && is_unary(n.op)) {
+    const bool both_bounded =
+        (parent_op == SymOp::Tanh || parent_op == SymOp::Sin || parent_op == SymOp::Cos ||
+         parent_op == SymOp::Log1pSq || parent_op == SymOp::SqrtAbs) &&
+        (n.op == SymOp::Tanh || n.op == SymOp::Sin || n.op == SymOp::Cos ||
+         n.op == SymOp::Log1pSq || n.op == SymOp::SqrtAbs);
+    if (parent_op == n.op) {
+      pen += 5.0;
+    } else if (both_bounded) {
+      pen += 2.8;
+    } else if (unary_chain >= 2) {
+      pen += 2.2 * static_cast<double>(unary_chain - 1);
+    }
+  }
+
   if (n.op == SymOp::Exp) {
     pen += 1.6;
     next_deg += 1;
   } else if (n.op == SymOp::Div) {
-    pen += 2.2;
+    pen += 1.6;
     next_deg += 1;
   } else if (n.op == SymOp::Square) {
-    if (mul_sq_depth >= 1) pen += 1.8 * static_cast<double>(mul_sq_depth);
+    if (mul_sq_depth >= 1) pen += 2.6 * static_cast<double>(mul_sq_depth);
     next_deg = mul_sq_depth + 1;
   } else if (n.op == SymOp::Mul) {
-    if (mul_sq_depth >= 2) pen += 1.0;
+    if (mul_sq_depth >= 1) pen += 1.8 * static_cast<double>(mul_sq_depth);
     next_deg = mul_sq_depth + 1;
+  } else if (n.op == SymOp::Log1pSq) {
+    pen += 1.4;
+    next_deg = 0;
   } else if (n.op == SymOp::Sin || n.op == SymOp::Cos || n.op == SymOp::Tanh ||
-             n.op == SymOp::Log1pSq || n.op == SymOp::SqrtAbs || n.op == SymOp::LearnedOp) {
+             n.op == SymOp::SqrtAbs || n.op == SymOp::LearnedOp) {
     next_deg = 0;  // Bounded smooth nonlinearity resets polynomial blowup depth
   }
-  if (n.left >= 0) pen += structural_instability_penalty(term, n.left, next_deg);
-  if (n.right >= 0) pen += structural_instability_penalty(term, n.right, next_deg);
+  if (n.left >= 0) pen += structural_instability_penalty(term, n.left, next_deg, next_unary, n.op);
+  if (n.right >= 0) pen += structural_instability_penalty(term, n.right, next_deg, 0, n.op);
   return pen;
 }
 
 AffineFit fit_affine_mv(const SymbolicTerm& term, const std::vector<math::Vector>& xs,
                         const std::vector<double>& ys,
-                        const std::vector<SymbolicTerm>* macro_lib) {
+                        const std::vector<SymbolicTerm>* macro_lib,
+                        const std::vector<LearnedOp>* learned_ops = nullptr) {
   const std::size_t N = xs.size();
   double mf = 0.0, my = 0.0;
   std::vector<double> fvals(N);
   for (std::size_t i = 0; i < N; ++i) {
-    const double v = term.eval_mv(xs[i], macro_lib);
+    const double v = term.eval_mv(xs[i], macro_lib, learned_ops);
     if (!std::isfinite(v) || std::abs(v) > 1e4) {
       return AffineFit{};
     }
@@ -745,7 +790,7 @@ AffineFit fit_affine_mv(const SymbolicTerm& term, const std::vector<math::Vector
   fit.mse = sse / static_cast<double>(N);
   const double instab_pen = structural_instability_penalty(term, term.root, 0);
   const double k_eff = 2.0 + static_cast<double>(term.const_count()) +
-                       0.30 * static_cast<double>(term.complexity()) + instab_pen;
+                       0.35 * static_cast<double>(term.complexity()) + instab_pen;
   fit.bic = static_cast<double>(N) * std::log(std::max(fit.mse, 1e-12)) +
             k_eff * std::log(static_cast<double>(N));
   return fit;
@@ -753,14 +798,15 @@ AffineFit fit_affine_mv(const SymbolicTerm& term, const std::vector<math::Vector
 
 AffineFit tune_term_constants_mv(SymbolicTerm& term, const std::vector<math::Vector>& xs,
                                    const std::vector<double>& ys,
-                                   const std::vector<SymbolicTerm>* macro_lib) {
+                                   const std::vector<SymbolicTerm>* macro_lib,
+                                   const std::vector<LearnedOp>* learned_ops = nullptr) {
   std::vector<std::size_t> c_indices;
   for (std::size_t i = 0; i < term.nodes.size(); ++i) {
     if (term.nodes[i].op == SymOp::Const) {
       c_indices.push_back(i);
     }
   }
-  AffineFit best = fit_affine_mv(term, xs, ys, macro_lib);
+  AffineFit best = fit_affine_mv(term, xs, ys, macro_lib, learned_ops);
   if (c_indices.empty() || !std::isfinite(best.mse)) {
     return best;
   }
@@ -774,7 +820,7 @@ AffineFit tune_term_constants_mv(SymbolicTerm& term, const std::vector<math::Vec
         for (double delta : {-h, h}) {
           const double cand_val = std::clamp(orig + delta, -8.0, 8.0);
           term.nodes[ci].value = cand_val;
-          const AffineFit f = fit_affine_mv(term, xs, ys, macro_lib);
+          const AffineFit f = fit_affine_mv(term, xs, ys, macro_lib, learned_ops);
           if (f.mse + 1e-11 < best.mse) {
             best = f;
             improved = true;
@@ -792,6 +838,7 @@ SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
                                    const std::vector<double>& ys,
                                    std::size_t var_dim,
                                    const std::vector<SymbolicTerm>* macro_lib,
+                                   const std::vector<LearnedOp>* learned_ops,
                                    int max_depth,
                                    std::size_t max_nodes,
                                    std::size_t pop_size,
@@ -803,19 +850,38 @@ SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
     AffineFit fit;
   };
   const std::size_t num_macros = macro_lib ? macro_lib->size() : 0;
+  const std::size_t num_ops = learned_ops ? learned_ops->size() : 0;
 
   std::vector<Ind> pop;
   pop.reserve(pop_size);
   // Seed atomic coordinate projections x_0..x_{D-1}
-  for (std::size_t d = 0; d < std::min<std::size_t>(var_dim, pop_size / 2); ++d) {
+  for (std::size_t d = 0; d < std::min<std::size_t>(var_dim, pop_size / 3); ++d) {
     SymbolicTerm vx;
     vx.nodes.push_back(SymNode{SymOp::VarX, static_cast<int>(d), 1.0, -1, -1});
     vx.root = 0;
-    pop.push_back({vx, fit_affine_mv(vx, xs, ys, macro_lib)});
+    pop.push_back({vx, fit_affine_mv(vx, xs, ys, macro_lib, learned_ops)});
+  }
+  // Seed bilinear coordinate interactions x_i * x_j and macro invocations M_k(x_0)
+  for (std::size_t i = 0; i < std::min<std::size_t>(var_dim, 4) && pop.size() + 2 < pop_size; ++i) {
+    for (std::size_t j = i + 1; j < std::min<std::size_t>(var_dim, 4) && pop.size() + 2 < pop_size; ++j) {
+      SymbolicTerm mul_t;
+      mul_t.nodes.push_back(SymNode{SymOp::VarX, static_cast<int>(i), 1.0, -1, -1});
+      mul_t.nodes.push_back(SymNode{SymOp::VarX, static_cast<int>(j), 1.0, -1, -1});
+      mul_t.nodes.push_back(SymNode{SymOp::Mul, 0, 1.0, 0, 1});
+      mul_t.root = 2;
+      pop.push_back({mul_t, fit_affine_mv(mul_t, xs, ys, macro_lib, learned_ops)});
+    }
+  }
+  for (std::size_t m = 0; m < std::min<std::size_t>(num_macros, 6) && pop.size() < pop_size; ++m) {
+    SymbolicTerm mt;
+    mt.nodes.push_back(SymNode{SymOp::VarX, 0, 1.0, -1, -1});
+    mt.nodes.push_back(SymNode{SymOp::MacroCall, static_cast<int>(m), 1.0, 0, -1});
+    mt.root = 1;
+    pop.push_back({mt, fit_affine_mv(mt, xs, ys, macro_lib, learned_ops)});
   }
   while (pop.size() < pop_size) {
-    SymbolicTerm t = make_random_term(max_depth, var_dim, num_macros, max_nodes, rng);
-    const AffineFit f = fit_affine_mv(t, xs, ys, macro_lib);
+    SymbolicTerm t = make_random_term(max_depth, var_dim, num_macros, num_ops, max_nodes, rng);
+    const AffineFit f = fit_affine_mv(t, xs, ys, macro_lib, learned_ops);
     pop.push_back({std::move(t), f});
   }
 
@@ -826,7 +892,7 @@ SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
 
     const std::size_t tune_k = std::min<std::size_t>(6, pop.size());
     for (std::size_t i = 0; i < tune_k; ++i) {
-      pop[i].fit = tune_term_constants_mv(pop[i].term, xs, ys, macro_lib);
+      pop[i].fit = tune_term_constants_mv(pop[i].term, xs, ys, macro_lib, learned_ops);
     }
     std::sort(pop.begin(), pop.end(), [](const Ind& a, const Ind& b) {
       return a.fit.bic < b.fit.bic;
@@ -853,11 +919,11 @@ SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
       if (u < 0.45) {
         child = crossover_terms(pick(), pick(), max_nodes, rng);
       } else if (u < 0.88) {
-        child = mutate_term(pick(), var_dim, num_macros, max_nodes, rng);
+        child = mutate_term(pick(), var_dim, num_macros, num_ops, max_nodes, rng);
       } else {
-        child = make_random_term(max_depth, var_dim, num_macros, max_nodes, rng);
+        child = make_random_term(max_depth, var_dim, num_macros, num_ops, max_nodes, rng);
       }
-      const AffineFit f = fit_affine_mv(child, xs, ys, macro_lib);
+      const AffineFit f = fit_affine_mv(child, xs, ys, macro_lib, learned_ops);
       next.push_back({std::move(child), f});
     }
     pop = std::move(next);
@@ -868,6 +934,106 @@ SymbolicTerm evolve_single_term_mv(const std::vector<math::Vector>& xs,
   });
   out_fit = pop[0].fit;
   return pop[0].term;
+}
+
+void compute_cv_metrics(const SymbolicHypothesis& hyp, const std::vector<math::Vector>& xs,
+                        const std::vector<double>& ys,
+                        const std::vector<SymbolicTerm>* macro_lib,
+                        const std::vector<LearnedOp>* learned_ops,
+                        double& out_cv_mse, double& out_res_struct) {
+  const std::size_t N = xs.size();
+  const std::size_t D = xs.empty() ? 0 : xs[0].size();
+  const std::size_t M = hyp.terms.size();
+  const std::size_t P = M + 1;
+
+  // Precompute design columns for fast CV linear solves
+  std::vector<std::vector<double>> feats(N, std::vector<double>(P, 1.0));
+  for (std::size_t i = 0; i < N; ++i) {
+    for (std::size_t m = 0; m < M; ++m) {
+      const double v = hyp.terms[m].eval_mv(xs[i], macro_lib, learned_ops);
+      feats[i][m + 1] = std::isfinite(v) ? std::clamp(v, -1e4, 1e4) : 0.0;
+    }
+  }
+
+  std::vector<double> cv_res(N, 0.0);
+  if (N >= 12 && P + 3 <= N) {
+    constexpr std::size_t kFolds = 4;
+    double sse_cv = 0.0;
+    for (std::size_t f = 0; f < kFolds; ++f) {
+      std::vector<std::vector<double>> XtX(P, std::vector<double>(P, 0.0));
+      std::vector<double> Xty(P, 0.0);
+      for (std::size_t i = 0; i < N; ++i) {
+        if ((i % kFolds) == f) continue;
+        for (std::size_t r = 0; r < P; ++r) {
+          Xty[r] += feats[i][r] * ys[i];
+          for (std::size_t c = 0; c < P; ++c) {
+            XtX[r][c] += feats[i][r] * feats[i][c];
+          }
+        }
+      }
+      for (std::size_t r = 0; r < P; ++r) XtX[r][r] += (r == 0 ? 1e-6 : 1e-3);
+      const auto coef = solve_linear_system(XtX, Xty);
+      for (std::size_t i = f; i < N; i += kFolds) {
+        double pred = coef[0];
+        for (std::size_t m = 0; m < M; ++m) pred += coef[m + 1] * feats[i][m + 1];
+        const double e = ys[i] - pred;
+        cv_res[i] = e;
+        sse_cv += e * e;
+      }
+    }
+    out_cv_mse = sse_cv / static_cast<double>(N);
+  } else {
+    double sse = 0.0;
+    for (std::size_t i = 0; i < N; ++i) {
+      const double pred = hyp.eval_mv(xs[i], macro_lib, learned_ops);
+      const double e = ys[i] - pred;
+      cv_res[i] = e;
+      sse += e * e;
+    }
+    const double raw_mse = sse / static_cast<double>(std::max<std::size_t>(1, N));
+    // Finite-sample variance inflation (GCV-style) when P approaches N
+    const double dof = std::max(1.0, static_cast<double>(N) - static_cast<double>(P));
+    const double infl = static_cast<double>(N) / dof;
+    out_cv_mse = raw_mse * infl * infl;
+  }
+
+  // Residual structure test: max |corr(cv_res, x_d)| or |corr(cv_res, x_i * x_j)|
+  out_res_struct = 0.0;
+  if (N >= 8 && D > 0) {
+    double mr = 0.0;
+    for (double r : cv_res) mr += r;
+    mr /= static_cast<double>(N);
+    double vr = 0.0;
+    for (double r : cv_res) vr += (r - mr) * (r - mr);
+    if (vr > 1e-12) {
+      auto check_basis = [&](const std::vector<double>& g) {
+        double mg = 0.0;
+        for (double v : g) mg += v;
+        mg /= static_cast<double>(N);
+        double vg = 0.0, num = 0.0;
+        for (std::size_t i = 0; i < N; ++i) {
+          const double dg = g[i] - mg;
+          vg += dg * dg;
+          num += dg * (cv_res[i] - mr);
+        }
+        if (vg > 1e-12) {
+          out_res_struct = std::max(out_res_struct, std::abs(num) / std::sqrt(vg * vr));
+        }
+      };
+      std::vector<double> col(N);
+      for (std::size_t d = 0; d < D; ++d) {
+        for (std::size_t i = 0; i < N; ++i) col[i] = xs[i][d];
+        check_basis(col);
+      }
+      const std::size_t max_pair_d = std::min<std::size_t>(D, 4);
+      for (std::size_t i = 0; i < max_pair_d; ++i) {
+        for (std::size_t j = i; j < max_pair_d; ++j) {
+          for (std::size_t s = 0; s < N; ++s) col[s] = xs[s][i] * xs[s][j];
+          check_basis(col);
+        }
+      }
+    }
+  }
 }
 
 double fit_joint_hypothesis_mv(SymbolicHypothesis& hyp, const std::vector<math::Vector>& xs,
@@ -902,10 +1068,12 @@ double fit_joint_hypothesis_mv(SymbolicHypothesis& hyp, const std::vector<math::
 
   double sse = 0.0;
   for (std::size_t i = 0; i < N; ++i) {
-    const double err = hyp.eval_mv(xs[i], macro_lib) - ys[i];
+    const double err = hyp.eval_mv(xs[i], macro_lib, learned_ops) - ys[i];
     sse += err * err;
   }
   hyp.mse = sse / static_cast<double>(N);
+  compute_cv_metrics(hyp, xs, ys, macro_lib, learned_ops, hyp.cv_mse, hyp.residual_structure_score);
+
   std::size_t c_cnt = 0;
   double instab_pen = 0.0;
   for (const auto& t : hyp.terms) {
@@ -913,8 +1081,9 @@ double fit_joint_hypothesis_mv(SymbolicHypothesis& hyp, const std::vector<math::
     instab_pen += structural_instability_penalty(t, t.root, 0);
   }
   const double k_eff = 1.0 + static_cast<double>(M) + static_cast<double>(c_cnt) +
-                       0.30 * static_cast<double>(hyp.total_complexity()) + instab_pen;
-  hyp.bic = static_cast<double>(N) * std::log(std::max(hyp.mse, 1e-12)) +
+                       0.35 * static_cast<double>(hyp.total_complexity()) + instab_pen;
+  const double lik_mse = (N >= 16) ? (0.65 * hyp.cv_mse + 0.35 * hyp.mse) : hyp.mse;
+  hyp.bic = static_cast<double>(N) * std::log(std::max(lik_mse, 1e-12)) +
             k_eff * std::log(static_cast<double>(N));
   return hyp.mse;
 }
@@ -923,6 +1092,7 @@ SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& 
                                                const std::vector<double>& ys,
                                                std::size_t var_dim,
                                                const std::vector<SymbolicTerm>* macro_lib,
+                                               const std::vector<LearnedOp>* learned_ops,
                                                int max_depth,
                                                std::size_t max_nodes,
                                                std::size_t pop_size,
@@ -939,6 +1109,7 @@ SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& 
   SymbolicHypothesis best;
   best.bias = my;
   best.mse = sse0 / static_cast<double>(N);
+  best.cv_mse = best.mse;
   best.bic = static_cast<double>(N) * std::log(std::max(best.mse, 1e-12)) +
              std::log(static_cast<double>(N));
 
@@ -948,40 +1119,73 @@ SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& 
 
   for (std::size_t round = 0; round < std::max<std::size_t>(1, max_terms); ++round) {
     AffineFit fit;
-    SymbolicTerm new_term = evolve_single_term_mv(xs, residual, var_dim, macro_lib, max_depth,
-                                                  max_nodes, pop_size, gens, rng, fit);
+    SymbolicTerm new_term =
+        evolve_single_term_mv(xs, residual, var_dim, macro_lib, learned_ops, max_depth,
+                              max_nodes, pop_size, gens, rng, fit);
     if (!std::isfinite(fit.mse)) {
       break;
     }
 
     SymbolicHypothesis cand = current;
     cand.terms.push_back(std::move(new_term));
-    fit_joint_hypothesis_mv(cand, xs, ys, macro_lib);
+    fit_joint_hypothesis_mv(cand, xs, ys, macro_lib, learned_ops);
 
     if (!cand.terms.empty()) {
       std::vector<double> partial_res(N);
       for (std::size_t i = 0; i < N; ++i) {
         double other = cand.bias;
         for (std::size_t m = 0; m + 1 < cand.terms.size(); ++m) {
-          other += cand.terms[m].weight * cand.terms[m].eval_mv(xs[i], macro_lib);
+          other += cand.terms[m].weight * cand.terms[m].eval_mv(xs[i], macro_lib, learned_ops);
         }
         partial_res[i] = ys[i] - other;
       }
-      tune_term_constants_mv(cand.terms.back(), xs, partial_res, macro_lib);
-      fit_joint_hypothesis_mv(cand, xs, ys, macro_lib);
+      tune_term_constants_mv(cand.terms.back(), xs, partial_res, macro_lib, learned_ops);
+      fit_joint_hypothesis_mv(cand, xs, ys, macro_lib, learned_ops);
     }
 
     if (cand.bic + 0.5 < best.bic) {
       best = cand;
       current = std::move(cand);
       for (std::size_t i = 0; i < N; ++i) {
-        residual[i] = ys[i] - current.eval_mv(xs[i], macro_lib);
+        residual[i] = ys[i] - current.eval_mv(xs[i], macro_lib, learned_ops);
       }
-      if (best.mse < 1e-5) {
+      if (best.mse < 1e-5 && best.cv_mse < 5e-5) {
         break;
       }
     } else {
       break;
+    }
+  }
+
+  // Domain-agnostic 1-opt operator polishing: test alternative unary primitives on each unary
+  // node (and re-tune constants if improved) to escape local functional-family optima (e.g.,
+  // tanh vs sin/cos/exp/sqrt).
+  if (!best.terms.empty() && best.mse > 1e-6) {
+    constexpr SymOp kUnaryCandidates[] = {SymOp::Sin,    SymOp::Cos,    SymOp::Tanh,
+                                          SymOp::Exp,    SymOp::Square, SymOp::SqrtAbs,
+                                          SymOp::Log1pSq};
+    bool any_improved = true;
+    for (int sweep = 0; sweep < 2 && any_improved; ++sweep) {
+      any_improved = false;
+      for (std::size_t m = 0; m < best.terms.size(); ++m) {
+        for (std::size_t ni = 0; ni < best.terms[m].nodes.size(); ++ni) {
+          const SymOp orig_op = best.terms[m].nodes[ni].op;
+          if (!is_unary(orig_op) || orig_op == SymOp::MacroCall ||
+              orig_op == SymOp::LearnedOp) {
+            continue;
+          }
+          for (SymOp cand_op : kUnaryCandidates) {
+            if (cand_op == orig_op) continue;
+            SymbolicHypothesis trial = best;
+            trial.terms[m].nodes[ni].op = cand_op;
+            fit_joint_hypothesis_mv(trial, xs, ys, macro_lib, learned_ops);
+            if (trial.bic + 1e-2 < best.bic && trial.cv_mse <= best.cv_mse + 1e-6) {
+              best = std::move(trial);
+              any_improved = true;
+            }
+          }
+        }
+      }
     }
   }
   return best;
@@ -1078,21 +1282,25 @@ SymbolicHypothesis MathProcessor::discover_symbolic_law(const std::vector<double
     x_mv.push_back(std::move(v));
   }
   math::DeterministicRng rng(seed);
-  return run_boosted_symbolic_search(x_mv, ys, 1, &macro_library_, 3, 17, 56, 18, max_terms, rng);
+  return run_boosted_symbolic_search(x_mv, ys, 1, &macro_library_, &learned_operators_, 3, 17, 56,
+                                     18, max_terms, rng);
 }
 
 std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothesis& hyp,
                                                           std::size_t max_macros) {
   std::size_t added = 0;
-  for (const auto& term : hyp.terms) {
-    if (term.nodes.size() < 3) continue;
+  auto try_add_subtree = [&](const std::vector<SymNode>& nodes, int sub_root) {
+    SymbolicTerm macro = compact_term(nodes, sub_root, 1.0);
+    if (macro.nodes.size() < 3 || macro.nodes.size() > 11) return;
+    if (structural_instability_penalty(macro, macro.root, 0) > 2.2) return;
+
     std::vector<int> vars_used;
     bool already_macro = false;
-    for (const auto& n : term.nodes) {
-      if (n.op == SymOp::MacroCall) already_macro = true;
+    for (const auto& n : macro.nodes) {
+      if (n.op == SymOp::MacroCall || n.op == SymOp::LearnedOp) already_macro = true;
       if (n.op == SymOp::VarX) vars_used.push_back(n.var_idx);
     }
-    if (already_macro || vars_used.empty()) continue;
+    if (already_macro || vars_used.empty()) return;
 
     bool single_var = true;
     for (int v : vars_used) {
@@ -1101,28 +1309,33 @@ std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothes
         break;
       }
     }
-
-    SymbolicTerm macro = compact_term(term.nodes, term.root, 1.0);
     if (single_var) {
-      // Canonicalize single variable index to 0 so unary macro binds cleanly to any child expr u
       for (auto& n : macro.nodes) {
         if (n.op == SymOp::VarX) n.var_idx = 0;
       }
     }
     const std::string mstr = macro.to_string();
-    bool dup = false;
     for (const auto& existing : macro_library_) {
-      if (existing.to_string() == mstr) {
-        dup = true;
-        break;
-      }
+      if (existing.to_string() == mstr) return;
     }
-    if (!dup && macro.nodes.size() >= 3 && macro.nodes.size() <= 16) {
-      if (macro_library_.size() >= max_macros) {
-        macro_library_.erase(macro_library_.begin());
+    if (macro_library_.size() >= max_macros) {
+      // Preserve stable indices for existing MacroCall references; do not erase front.
+      return;
+    }
+    macro_library_.push_back(std::move(macro));
+    ++added;
+  };
+
+  for (const auto& term : hyp.terms) {
+    if (std::abs(term.weight) < 0.05 || term.nodes.size() < 3) continue;
+    try_add_subtree(term.nodes, term.root);
+    // Also extract clean informative inner subtrees (e.g., sin(x0*x1) inside a composite expression)
+    for (int nid = 0; nid < static_cast<int>(term.nodes.size()); ++nid) {
+      if (nid != term.root &&
+          (is_unary(term.nodes[static_cast<std::size_t>(nid)].op) ||
+           term.nodes[static_cast<std::size_t>(nid)].op == SymOp::Mul)) {
+        try_add_subtree(term.nodes, nid);
       }
-      macro_library_.push_back(std::move(macro));
-      ++added;
     }
   }
   return added;
@@ -1217,7 +1430,8 @@ int MathProcessor::synthesize_learned_operator(const std::vector<double>& us,
   }
 
   if (learned_operators_.size() >= max_ops) {
-    learned_operators_.erase(learned_operators_.begin());
+    // Preserve stable indices for existing LearnedOp references; do not erase front.
+    return -1;
   }
   const int op_idx = static_cast<int>(learned_operators_.size());
   op.label = "L" + std::to_string(op_idx);
@@ -1244,39 +1458,50 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   for (double y : ys) var_y += (y - my) * (y - my);
   var_y = std::max(1e-6, var_y / static_cast<double>(N));
 
-  // Pass 1: Baseline search over current library and standard depth/node budget
-  SymbolicHypothesis best =
-      run_boosted_symbolic_search(xs, ys, D, &macro_library_, 3, 18, 92, 26, base_max_terms, rng);
+  // Pass 1: Compact baseline search over current library (avoids overfit depth in initial pass)
+  SymbolicHypothesis best = run_boosted_symbolic_search(
+      xs, ys, D, &macro_library_, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng);
+  compute_cv_metrics(best, xs, ys, &macro_library_, &learned_operators_, best.cv_mse,
+                     best.residual_structure_score);
   best.macro_library_size = macro_library_.size();
   best.learned_op_library_size = learned_operators_.size();
 
-  // Check representational inadequacy: unexplained variance ratio remains high
-  if (best.mse > inadequacy_var_ratio * var_y) {
+  // Honest Inadequacy Detection via (a) in-sample residual, (b) K-fold CV generalization gap,
+  // and (c) systematic residual correlation structure against features/interactions.
+  const bool overfit_gap = (N >= 16) && (best.cv_mse > std::max(inadequacy_var_ratio * var_y,
+                                                                 best.mse * 2.2));
+  const bool res_structured =
+      (best.cv_mse > 0.003 * var_y) && (best.residual_structure_score > 0.25);
+  const bool high_mse = (best.mse > inadequacy_var_ratio * var_y) ||
+                        (best.cv_mse > inadequacy_var_ratio * var_y * 1.15);
+
+  if (high_mse || overfit_gap || res_structured) {
     best.inadequacy_detected = true;
 
-    // Extract any useful sub-structures found so far into macro library to elevate abstraction
+    // Extract clean informative sub-structures into macro library before expanding search
     extract_macros_from_hypothesis(best, 12);
 
-    // Pass 2: Expanded-depth & expanded-term search using abstracted macros + deeper compositional trees
+    // Pass 2: Expanded population & clean compositional refinement with macro primitives
     SymbolicHypothesis expanded = run_boosted_symbolic_search(
-        xs, ys, D, &macro_library_, 4, 24, 96, 28, base_max_terms + 2, rng);
+        xs, ys, D, &macro_library_, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng);
+    compute_cv_metrics(expanded, xs, ys, &macro_library_, &learned_operators_, expanded.cv_mse,
+                       expanded.residual_structure_score);
     expanded.inadequacy_detected = true;
     expanded.expanded_search_used = true;
     expanded.macro_library_size = macro_library_.size();
     expanded.learned_op_library_size = learned_operators_.size();
 
-    if (expanded.bic < best.bic || expanded.mse < best.mse * 0.85) {
+    if (expanded.bic < best.bic || expanded.cv_mse < best.cv_mse * 0.88) {
       best = std::move(expanded);
     }
 
-    // Pass 3: If discrete AST primitives still leave high residual error, synthesize a genuinely
+    // Pass 3: If discrete AST primitives still leave high held-out error, synthesize a genuinely
     // new data-learned continuous functional operator L_k(u) from the unexplained residual!
-    if (best.mse > inadequacy_var_ratio * var_y && N >= 10) {
+    if (best.cv_mse > inadequacy_var_ratio * var_y && N >= 10) {
       std::vector<double> residuals(N, 0.0);
       for (std::size_t i = 0; i < N; ++i) {
         residuals[i] = ys[i] - best.eval_mv(xs[i], &macro_library_, &learned_operators_);
       }
-      // Select input coordinate most correlated with residual variance (or linear combination if D>1)
       std::size_t best_dim = 0;
       double best_corr = -1.0;
       for (std::size_t d = 0; d < D; ++d) {
@@ -1312,28 +1537,23 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
         lterm.root = 1;
         lterm.weight = 1.0;
         aug.terms.push_back(std::move(lterm));
-        // Compute honest MSE & BIC penalty for newly synthesized continuous operator
-        double sse = 0.0;
-        for (std::size_t i = 0; i < N; ++i) {
-          const double e = aug.eval_mv(xs[i], &macro_library_, &learned_operators_) - ys[i];
-          sse += e * e;
-        }
-        aug.mse = sse / static_cast<double>(N);
-        const double k_eff = 1.0 + static_cast<double>(aug.terms.size()) +
-                             0.30 * static_cast<double>(aug.total_complexity()) + 4.0;
-        aug.bic = static_cast<double>(N) * std::log(std::max(aug.mse, 1e-12)) +
-                  k_eff * std::log(static_cast<double>(N));
+        fit_joint_hypothesis_mv(aug, xs, ys, &macro_library_, &learned_operators_);
+        aug.inadequacy_detected = true;
         aug.learned_operator_synthesized = true;
         aug.learned_op_library_size = learned_operators_.size();
-        if (aug.mse < best.mse * 0.72) {
+        if (aug.cv_mse < best.cv_mse * 0.78 || aug.mse < best.mse * 0.72) {
           best = std::move(aug);
+        } else if (!learned_operators_.empty()) {
+          // Prune synthesized operator that failed held-out CV improvement check
+          learned_operators_.pop_back();
+          best.learned_op_library_size = learned_operators_.size();
         }
       }
     }
   }
 
-  // Promote validated structures into reusable macro library
-  if (best.mse < inadequacy_var_ratio * var_y) {
+  // Promote validated low-CV-error structures into reusable macro library
+  if (best.cv_mse < inadequacy_var_ratio * var_y) {
     extract_macros_from_hypothesis(best, 12);
     best.macro_library_size = macro_library_.size();
   }

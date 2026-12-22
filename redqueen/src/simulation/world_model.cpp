@@ -7,6 +7,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <queue>
 #include <stdexcept>
 
 namespace redqueen::simulation {
@@ -55,12 +56,25 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
 
   h_ = math::Vector(cfg_.det_dim, 0.0);
   z_ = math::Vector(cfg_.stoch_dim, 0.0);
+
+  obs_min_.assign(cfg_.obs_dim, 0.0);
+  obs_max_.assign(cfg_.obs_dim, 0.0);
+  obs_mean_.assign(cfg_.obs_dim, 0.0);
+  obs_m2_.assign(cfg_.obs_dim, 0.0);
+  prev_delta_.assign(cfg_.obs_dim, 0.0);
+  delta_autocorr_num_.assign(cfg_.obs_dim, 0.0);
+  delta_sq_sum_.assign(cfg_.obs_dim, 0.0);
+  delta_abs_sum_.assign(cfg_.obs_dim, 0.0);
+  zero_step_cnt_.assign(cfg_.obs_dim, 0);
+  large_jump_cnt_.assign(cfg_.obs_dim, 0);
+  prev_obs_graph_ = math::Vector(cfg_.obs_dim, 0.0);
 }
 
 void LatentWorldModel::reset_state() {
   det_core_.reset_state();
   h_.zero();
   z_.zero();
+  has_prev_obs_graph_ = false;
 }
 
 math::Vector LatentWorldModel::current_latent() const {
@@ -132,6 +146,8 @@ void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
   math::Vector mu_post, std_post;
   compute_posterior(h_, initial_obs, mu_post, std_post);
   std::copy(mu_post.span().begin(), mu_post.span().end(), z_.span().begin());
+  prev_obs_graph_ = initial_obs;
+  has_prev_obs_graph_ = true;
 }
 
 void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vector& obs, double dt) {
@@ -154,6 +170,11 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   if (prev_action.size() != cfg_.action_dim || obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::observe_and_learn dimension mismatch");
   }
+  if (has_prev_obs_graph_) {
+    record_transition(prev_obs_graph_, prev_action, obs, reward);
+  }
+  prev_obs_graph_ = obs;
+  has_prev_obs_graph_ = true;
 
   const math::Vector h_prev = h_;
   // 1) Advance deterministic backbone ONCE: h_t = CfC(h_{t-1}, [z_{t-1}, a_{t-1}], dt)
@@ -287,6 +308,12 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
   const std::size_t T = actions.size();
   if (T == 0 || observations.size() != T || rewards.size() != T || initial_obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::learn_trajectory invalid sequence lengths");
+  }
+
+  // Record real empirical transitions into the Episodic Transition Topology Graph
+  for (std::size_t t = 0; t < T; ++t) {
+    const math::Vector& p_obs = (t == 0) ? initial_obs : observations[t - 1];
+    record_transition(p_obs, actions[t], observations[t], rewards[t]);
   }
 
   const std::size_t lat_dim = cfg_.det_dim + cfg_.stoch_dim;
@@ -918,6 +945,507 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
     *out_final_obs = std::move(best_final_obs);
   }
   return best_plan;
+}
+
+double LatentWorldModel::reward_std() const noexcept {
+  if (rew_cnt_ < 2) return 1.0;
+  return std::sqrt(std::max(1e-6, rew_m2_ / static_cast<double>(rew_cnt_ - 1)));
+}
+
+void LatentWorldModel::update_obs_stats(const math::Vector& obs, const math::Vector* prev_obs) {
+  ++obs_stat_cnt_;
+  const double n = static_cast<double>(obs_stat_cnt_);
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    const double v = obs[d];
+    if (!has_obs_stats_) {
+      obs_min_[d] = v;
+      obs_max_[d] = v;
+      obs_mean_[d] = v;
+      obs_m2_[d] = 0.0;
+    } else {
+      obs_min_[d] = std::min(obs_min_[d], v);
+      obs_max_[d] = std::max(obs_max_[d], v);
+      const double diff = v - obs_mean_[d];
+      obs_mean_[d] += diff / n;
+      obs_m2_[d] += diff * (v - obs_mean_[d]);
+    }
+    if (prev_obs && prev_obs->size() == cfg_.obs_dim) {
+      const double delta = v - (*prev_obs)[d];
+      const double ad = std::abs(delta);
+      delta_abs_sum_[d] += ad;
+      delta_sq_sum_[d] += delta * delta;
+      if (trans_cnt_ > 0) {
+        delta_autocorr_num_[d] += delta * prev_delta_[d];
+      }
+      prev_delta_[d] = delta;
+      if (ad < 1e-4) {
+        ++zero_step_cnt_[d];
+      }
+      const double span_d = std::max(0.5, obs_max_[d] - obs_min_[d]);
+      if (ad > 0.35 * span_d) {
+        ++large_jump_cnt_[d];
+      }
+    }
+  }
+  has_obs_stats_ = true;
+}
+
+bool LatentWorldModel::is_mode_dimension(std::size_t dim) const noexcept {
+  if (dim >= cfg_.obs_dim || trans_cnt_ < 20) return false;
+  const double span_d = obs_max_[dim] - obs_min_[dim];
+  if (span_d <= 0.25) return false;
+  const double zero_frac = static_cast<double>(zero_step_cnt_[dim]) / static_cast<double>(trans_cnt_);
+  return (zero_frac > 0.85) && (large_jump_cnt_[dim] >= 1);
+}
+
+bool LatentWorldModel::has_mode_transition_between(const math::Vector& a,
+                                                   const math::Vector& b) const noexcept {
+  if (a.size() != cfg_.obs_dim || b.size() != cfg_.obs_dim) return false;
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    if (!is_mode_dimension(d)) continue;
+    const double span_d = std::max(0.25, obs_max_[d] - obs_min_[d]);
+    if (std::abs(a[d] - b[d]) > 0.35 * span_d) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LatentWorldModel::modes_differ(const math::Vector& a, const math::Vector& b) const noexcept {
+  return has_mode_transition_between(a, b);
+}
+
+double LatentWorldModel::dim_weight(std::size_t d) const noexcept {
+  if (d >= cfg_.obs_dim || trans_cnt_ < 20) return 1.0;
+  if (is_mode_dimension(d)) return 0.0;  // Mode dimensions handled via hard regime separation
+  // Smooth/slow positional dimensions (positive step autocorrelation) dominate spatial topology
+  // over fast-varying derivative dimensions driven directly by control noise.
+  const double ac = delta_autocorr_num_[d] / std::max(1e-9, delta_sq_sum_[d]);
+  if (ac > 0.20) return 1.0;
+  if (ac < 0.05) return 0.12;
+  return 0.12 + (ac - 0.05) * (0.88 / 0.15);
+}
+
+double LatentWorldModel::continuous_dist(const math::Vector& a, const math::Vector& b,
+                                         bool weighted) const noexcept {
+  const std::size_t n = std::min({cfg_.obs_dim, a.size(), b.size()});
+  double sq = 0.0;
+  double wsum = 0.0;
+  for (std::size_t d = 0; d < n; ++d) {
+    if (is_mode_dimension(d)) continue;
+    const double w = weighted ? dim_weight(d) : 1.0;
+    const double diff = a[d] - b[d];
+    sq += w * diff * diff;
+    wsum += w;
+  }
+  if (weighted && wsum > 1e-9) {
+    return std::sqrt(sq / wsum * 2.0);
+  }
+  return std::sqrt(sq);
+}
+
+std::size_t LatentWorldModel::find_or_insert_node(const math::Vector& obs) {
+  double best_dist = std::numeric_limits<double>::infinity();
+  std::size_t best_id = graph_nodes_.size();
+
+  double mean_span = 0.0;
+  std::size_t cont_cnt = 0;
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    if (!is_mode_dimension(d) && dim_weight(d) > 0.5) {
+      mean_span += std::max(0.5, obs_max_[d] - obs_min_[d]);
+      ++cont_cnt;
+    }
+  }
+  mean_span = (cont_cnt > 0) ? (mean_span / static_cast<double>(cont_cnt)) : 2.0;
+  const double merge_radius = std::clamp(0.11 * mean_span, 0.24, 0.38);
+
+  for (std::size_t i = 0; i < graph_nodes_.size(); ++i) {
+    if (modes_differ(obs, graph_nodes_[i].centroid)) continue;
+    const double d = continuous_dist(obs, graph_nodes_[i].centroid, true);
+    if (d < best_dist) {
+      best_dist = d;
+      best_id = i;
+    }
+  }
+
+  if (best_id < graph_nodes_.size() && (best_dist <= merge_radius || graph_nodes_.size() >= kMaxGraphNodes)) {
+    TransitionNode& node = graph_nodes_[best_id];
+    const double alpha = 1.0 / static_cast<double>(std::min<std::size_t>(node.visits + 1, 16));
+    if (best_dist <= merge_radius) {
+      for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+        if (is_mode_dimension(d)) continue;
+        node.centroid[d] += alpha * (obs[d] - node.centroid[d]);
+      }
+    }
+    return best_id;
+  }
+
+  TransitionNode node;
+  node.centroid = obs;
+  node.visits = 0;
+  node.sum_rew = 0.0;
+  node.min_rew = 0.0;
+  graph_nodes_.push_back(std::move(node));
+  graph_adj_.emplace_back();
+  return graph_nodes_.size() - 1;
+}
+
+void LatentWorldModel::record_transition(const math::Vector& prev_obs, const math::Vector& action,
+                                         const math::Vector& next_obs, double reward) {
+  if (prev_obs.size() != cfg_.obs_dim || next_obs.size() != cfg_.obs_dim ||
+      action.size() != cfg_.action_dim) {
+    return;
+  }
+
+  if (!has_obs_stats_) {
+    update_obs_stats(prev_obs, nullptr);
+  }
+  update_obs_stats(next_obs, &prev_obs);
+  ++trans_cnt_;
+
+  // Online reward statistics (Welford)
+  ++rew_cnt_;
+  const double dr = reward - rew_mean_;
+  rew_mean_ += dr / static_cast<double>(rew_cnt_);
+  rew_m2_ += dr * (reward - rew_mean_);
+
+  const bool mode_switch = has_mode_transition_between(prev_obs, next_obs);
+  const double disp = continuous_dist(prev_obs, next_obs, true);
+
+  const std::size_t u = find_or_insert_node(prev_obs);
+  const std::size_t v = find_or_insert_node(next_obs);
+
+  auto& nu = graph_nodes_[u];
+  ++nu.out_steps;
+  nu.sum_disp += disp;
+  if (disp < 0.06 && !mode_switch) {
+    ++nu.stall_cnt;
+  }
+
+  auto& nv = graph_nodes_[v];
+  if (nv.visits == 0) {
+    nv.min_rew = reward;
+  } else {
+    nv.min_rew = std::min(nv.min_rew, reward);
+  }
+  ++nv.visits;
+  nv.sum_rew += reward;
+
+  // Record sharp negative-reward observations as empirical hazard points (mode-aware!)
+  const double r_std = reward_std();
+  const bool is_hazard = (rew_cnt_ >= 20 && reward < rew_mean_ - 1.5 * r_std) || (reward < -2.2);
+  if (is_hazard) {
+    const double pen = std::max(0.5, rew_mean_ - reward);
+    // Midpoint captures the crossing region where penalty was incurred
+    math::Vector haz_pos = next_obs;
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      if (!is_mode_dimension(d)) {
+        haz_pos[d] = 0.5 * (prev_obs[d] + next_obs[d]);
+      } else {
+        haz_pos[d] = prev_obs[d];
+      }
+    }
+    bool merged = false;
+    for (auto& h : hazard_samples_) {
+      if (!modes_differ(h.obs, haz_pos) && continuous_dist(h.obs, haz_pos, true) < 0.16) {
+        h.penalty = std::max(h.penalty, pen);
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) {
+      if (hazard_samples_.size() < kMaxHazardSamples) {
+        hazard_samples_.push_back(HazardSample{std::move(haz_pos), pen});
+      } else {
+        // Replace weakest recorded hazard sample
+        std::size_t min_idx = 0;
+        for (std::size_t i = 1; i < hazard_samples_.size(); ++i) {
+          if (hazard_samples_[i].penalty < hazard_samples_[min_idx].penalty) {
+            min_idx = i;
+          }
+        }
+        if (pen > hazard_samples_[min_idx].penalty) {
+          hazard_samples_[min_idx] = HazardSample{std::move(haz_pos), pen};
+        }
+      }
+    }
+  }
+
+  if (mode_switch) {
+    bool merged_sw = false;
+    for (auto& sc : switch_clusters_) {
+      if (!modes_differ(sc.target_centroid, next_obs) &&
+          continuous_dist(sc.target_centroid, next_obs, true) < 0.90) {
+        ++sc.count;
+        const double a = 1.0 / static_cast<double>(sc.count);
+        for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+          if (!is_mode_dimension(d)) {
+            sc.target_centroid[d] += a * (next_obs[d] - sc.target_centroid[d]);
+          } else {
+            sc.target_centroid[d] = next_obs[d];
+          }
+        }
+        merged_sw = true;
+        break;
+      }
+    }
+    if (!merged_sw && switch_clusters_.size() < 8) {
+      switch_clusters_.push_back(SwitchCluster{next_obs, 1});
+    }
+  }
+
+  // Add or update directed edge u -> v
+  std::size_t found_e = graph_edges_.size();
+  for (std::size_t ei : graph_adj_[u]) {
+    if (graph_edges_[ei].to == v) {
+      found_e = ei;
+      break;
+    }
+  }
+  if (found_e < graph_edges_.size()) {
+    auto& e = graph_edges_[found_e];
+    ++e.count;
+    e.sum_rew += reward;
+    e.min_rew = std::min(e.min_rew, reward);
+    e.sum_disp += disp;
+    e.is_mode_switch = e.is_mode_switch || mode_switch;
+    if (mode_switch) {
+      ++e.switch_count;
+      if (e.switch_target_obs.size() != cfg_.obs_dim) {
+        e.switch_target_obs = next_obs;
+      } else {
+        const double a = 1.0 / static_cast<double>(e.switch_count);
+        for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+          if (!is_mode_dimension(d)) {
+            e.switch_target_obs[d] += a * (next_obs[d] - e.switch_target_obs[d]);
+          } else {
+            e.switch_target_obs[d] = next_obs[d];
+          }
+        }
+      }
+    }
+    if (reward >= e.mean_rew() - 0.5 || mode_switch) {
+      e.last_action = action;
+    }
+  } else {
+    TransitionEdge e;
+    e.from = u;
+    e.to = v;
+    e.count = 1;
+    e.sum_rew = reward;
+    e.min_rew = reward;
+    e.sum_disp = disp;
+    e.is_mode_switch = mode_switch;
+    e.last_action = action;
+    if (mode_switch) {
+      e.switch_count = 1;
+      e.switch_target_obs = next_obs;
+    }
+    const std::size_t ei = graph_edges_.size();
+    graph_edges_.push_back(std::move(e));
+    graph_adj_[u].push_back(ei);
+  }
+}
+
+double LatentWorldModel::estimate_segment_risk(const math::Vector& a, const math::Vector& b,
+                                               std::size_t samples) const noexcept {
+  if (hazard_samples_.empty() || a.size() != cfg_.obs_dim || b.size() != cfg_.obs_dim ||
+      samples == 0) {
+    return 0.0;
+  }
+  math::Vector pt(cfg_.obs_dim, 0.0);
+  double total_risk = 0.0;
+  for (std::size_t s = 0; s < samples; ++s) {
+    const double alpha =
+        (samples == 1) ? 0.5 : (static_cast<double>(s) / static_cast<double>(samples - 1));
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      pt[d] = is_mode_dimension(d) ? a[d] : ((1.0 - alpha) * a[d] + alpha * b[d]);
+    }
+    double max_local = 0.0;
+    for (const auto& h : hazard_samples_) {
+      if (modes_differ(pt, h.obs)) continue;
+      const double d = continuous_dist(pt, h.obs, true);
+      if (d < 0.42) {
+        const double w = std::exp(-(d * d) / (2.0 * 0.16 * 0.16));
+        max_local = std::max(max_local, h.penalty * w);
+      }
+    }
+    total_risk += max_local;
+  }
+  return total_risk;
+}
+
+LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
+    const math::Vector& start_obs, const math::Vector& goal_obs,
+    const std::vector<math::Vector>& avoid_points, double avoid_radius) const {
+  GraphPathResult res;
+  const std::size_t N = graph_nodes_.size();
+  if (N < 2 || start_obs.size() != cfg_.obs_dim || goal_obs.size() != cfg_.obs_dim) {
+    return res;
+  }
+
+  // Detect ambiguous/neutral mode dimensions in goal_obs (e.g., goal[d] midway between min & max)
+  std::vector<bool> goal_dim_ambiguous(cfg_.obs_dim, false);
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    if (!is_mode_dimension(d)) continue;
+    const double span_d = obs_max_[d] - obs_min_[d];
+    const double lo_dist = std::abs(goal_obs[d] - obs_min_[d]);
+    const double hi_dist = std::abs(goal_obs[d] - obs_max_[d]);
+    if (lo_dist > 0.25 * span_d && hi_dist > 0.25 * span_d) {
+      goal_dim_ambiguous[d] = true;
+    }
+  }
+
+  auto goal_dist_fn = [&](const math::Vector& obs) -> double {
+    double sq = 0.0;
+    double wsum = 0.0;
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      if (is_mode_dimension(d)) {
+        if (!goal_dim_ambiguous[d]) {
+          const double span_d = std::max(0.25, obs_max_[d] - obs_min_[d]);
+          if (std::abs(obs[d] - goal_obs[d]) > 0.35 * span_d) {
+            sq += 4.0;
+            wsum += 1.0;
+          }
+        }
+        continue;
+      }
+      const double w = dim_weight(d);
+      const double diff = obs[d] - goal_obs[d];
+      sq += w * diff * diff;
+      wsum += w;
+    }
+    return (wsum > 1e-9) ? std::sqrt(sq / wsum * 2.0) : std::sqrt(sq);
+  };
+
+  // Pick closest graph node matching start_obs mode signature
+  std::size_t start_id = N;
+  double best_sd = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < N; ++i) {
+    if (modes_differ(start_obs, graph_nodes_[i].centroid)) continue;
+    const double d = continuous_dist(start_obs, graph_nodes_[i].centroid, true);
+    if (d < best_sd) {
+      best_sd = d;
+      start_id = i;
+    }
+  }
+  if (start_id == N || best_sd > 1.2) {
+    return res;
+  }
+
+  auto is_avoided = [&](std::size_t nid) -> bool {
+    if (avoid_points.empty()) return false;
+    for (const auto& ap : avoid_points) {
+      if (ap.size() != cfg_.obs_dim) continue;
+      if (!modes_differ(graph_nodes_[nid].centroid, ap) &&
+          continuous_dist(graph_nodes_[nid].centroid, ap, true) < avoid_radius) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const double r_std = reward_std();
+  const double haz_thresh = rew_mean_ - 1.5 * r_std;
+
+  // Dijkstra over directed empirical transition graph
+  const double kInf = std::numeric_limits<double>::infinity();
+  std::vector<double> dist(N, kInf);
+  std::vector<std::size_t> parent(N, N);
+  std::vector<std::size_t> parent_edge(N, graph_edges_.size());
+  using QItem = std::pair<double, std::size_t>;
+  std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
+
+  dist[start_id] = 0.0;
+  pq.push({0.0, start_id});
+
+  while (!pq.empty()) {
+    const auto [d_u, u] = pq.top();
+    pq.pop();
+    if (d_u > dist[u] + 1e-12) continue;
+
+    for (std::size_t ei : graph_adj_[u]) {
+      const auto& e = graph_edges_[ei];
+      const std::size_t v = e.to;
+      if (v == u) continue;
+
+      const double mr = e.mean_rew();
+      const double step_rew_cost = -std::clamp(mr, -25.0, 5.0) * 0.65;
+      const double edge_haz_pen =
+          (e.min_rew < haz_thresh) ? std::min(28.0, (rew_mean_ - e.min_rew) * 1.35) : 0.0;
+      const double node_haz_pen =
+          (graph_nodes_[v].min_rew < haz_thresh)
+              ? std::min(22.0, (rew_mean_ - graph_nodes_[v].min_rew) * 0.90)
+              : 0.0;
+      const double stall_pen = (!e.is_mode_switch && e.mean_disp() < 0.06) ? 4.5 : 0.0;
+      const double avoid_pen = is_avoided(v) ? 30.0 : 0.0;
+      const double cost = std::max(0.25, 1.0 + step_rew_cost) + edge_haz_pen + node_haz_pen +
+                          stall_pen + avoid_pen;
+
+      if (d_u + cost < dist[v]) {
+        dist[v] = d_u + cost;
+        parent[v] = u;
+        parent_edge[v] = ei;
+        pq.push({dist[v], v});
+      }
+    }
+  }
+
+  // Choose best reachable terminal node minimizing path_cost + terminal_goal_distance penalty
+  std::size_t best_goal = N;
+  double best_total = kInf;
+  for (std::size_t i = 0; i < N; ++i) {
+    if (!std::isfinite(dist[i])) continue;
+    const double gd = goal_dist_fn(graph_nodes_[i].centroid);
+    const double total = dist[i] + 10.0 * gd;
+    if (total < best_total) {
+      best_total = total;
+      best_goal = i;
+    }
+  }
+
+  if (best_goal == N || best_goal == start_id) {
+    return res;
+  }
+
+  // Reconstruct ordered path from start_id to best_goal
+  std::vector<std::size_t> node_seq;
+  std::vector<std::size_t> edge_seq;
+  std::size_t cur = best_goal;
+  while (cur != start_id && cur != N) {
+    node_seq.push_back(cur);
+    edge_seq.push_back(parent_edge[cur]);
+    cur = parent[cur];
+  }
+  std::reverse(node_seq.begin(), node_seq.end());
+  std::reverse(edge_seq.begin(), edge_seq.end());
+
+  res.found = true;
+  res.path_cost = dist[best_goal];
+  for (std::size_t k = 0; k < node_seq.size(); ++k) {
+    const auto& e = graph_edges_[edge_seq[k]];
+    const bool sw = e.is_mode_switch;
+    if (sw) res.contains_mode_switch = true;
+    // Use the pooled un-drifted mode-switch trigger-region center when available
+    if (sw && e.switch_target_obs.size() == cfg_.obs_dim) {
+      math::Vector best_sw = e.switch_target_obs;
+      std::size_t best_cnt = 0;
+      for (const auto& sc : switch_clusters_) {
+        if (!modes_differ(sc.target_centroid, e.switch_target_obs) &&
+            continuous_dist(sc.target_centroid, e.switch_target_obs, true) < 0.90 &&
+            sc.count > best_cnt) {
+          best_cnt = sc.count;
+          best_sw = sc.target_centroid;
+        }
+      }
+      res.waypoints.push_back(std::move(best_sw));
+    } else {
+      res.waypoints.push_back(graph_nodes_[node_seq[k]].centroid);
+    }
+    res.first_actions.push_back(e.last_action);
+    res.is_switch_target.push_back(sw);
+  }
+  return res;
 }
 
 }  // namespace redqueen::simulation

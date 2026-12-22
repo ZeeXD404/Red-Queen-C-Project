@@ -175,16 +175,20 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
   }
 
   // Sanger/GHA decorrelation ensures orthogonal feature directions across active units
+  // Mature axes anneal plasticity toward an equilibrium floor so controller inputs stabilize
   math::Vector sanger_proj(cfg_.raw_dim, 0.0);
   for (std::size_t k = 0; k < active_dim_; ++k) {
     double* enc_row = W_enc_.row_ptr(k);
+    const double unit_plast =
+        std::max(0.15, 1.0 / (1.0 + 0.015 * static_cast<double>(unit_age_[k])));
+    const double u_lr = mod_lr * unit_plast;
     for (std::size_t i = 0; i < cfg_.raw_dim; ++i) {
       sanger_proj[i] += z[k] * enc_row[i];
       const double hebb = z[k] * (x_norm[i] - sanger_proj[i]);
       enc_row[i] = std::clamp(
-          enc_row[i] * (1.0 - 1e-4) + mod_lr * (d_z[k] * x_norm[i] + 0.15 * hebb), -4.0, 4.0);
+          enc_row[i] * (1.0 - 1e-4) + u_lr * (d_z[k] * x_norm[i] + 0.15 * hebb), -4.0, 4.0);
     }
-    b_enc_[k] = std::clamp(b_enc_[k] + mod_lr * d_z[k], -3.0, 3.0);
+    b_enc_[k] = std::clamp(b_enc_[k] + u_lr * d_z[k], -3.0, 3.0);
   }
 
   AdaptOutcome outcome;
@@ -529,6 +533,10 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
   e_cont_actor_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.hidden_dim, 0.0);
   e_bcont_actor_ = math::Vector(cfg_.continuous_gain_dim, 0.0);
   e_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
+  W_direct_cont_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.state_feature_dim, 0.0);
+  e_direct_cont_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.state_feature_dim, 0.0);
+  W_trans_pred_ = math::Matrix(cfg_.state_feature_dim,
+                               cfg_.state_feature_dim + cfg_.continuous_gain_dim, 0.0);
 
   // Initialize StrategyLibrary with minimal energy-conserving neutral priors (NO task recipes!)
   {
@@ -574,6 +582,7 @@ void PbwmController::reset_traces() {
   e_cont_actor_.zero();
   e_bcont_actor_.zero();
   e_critic_.zero();
+  e_direct_cont_.zero();
 }
 
 void PbwmController::forward_actor_hidden(const math::Vector& features, math::Vector& out_h,
@@ -598,10 +607,16 @@ void PbwmController::forward_critic_hidden(const math::Vector& features, math::V
   math::apply_activation_deriv(z.span(), out_hp.span(), math::ActivationKind::Tanh);
 }
 
-math::Vector PbwmController::compute_continuous_mean(const math::Vector& h) const {
+math::Vector PbwmController::compute_continuous_mean(const math::Vector& h,
+                                                   const math::Vector& features) const {
   math::Vector raw(cfg_.continuous_gain_dim);
   math::gemv(1.0, W_cont_actor_, h.span(), 0.0, raw.span());
   math::add(raw.span(), b_cont_actor_.span(), raw.span());
+  if (features.size() == cfg_.state_feature_dim) {
+    math::Vector direct(cfg_.continuous_gain_dim, 0.0);
+    math::gemv(1.0, W_direct_cont_, features.span(), 0.0, direct.span());
+    math::add(raw.span(), direct.span(), raw.span());
+  }
   math::Vector mu(cfg_.continuous_gain_dim);
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
     mu[k] = math::sigmoid(raw[k]);
@@ -844,6 +859,10 @@ void PbwmController::on_representation_dim_grown(std::size_t new_dim_idx) {
     e_hid_actor_(j, new_dim_idx) = 0.0;
     e_hid_critic_(j, new_dim_idx) = 0.0;
   }
+  for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+    W_direct_cont_(k, new_dim_idx) = 0.0;
+    e_direct_cont_(k, new_dim_idx) = 0.0;
+  }
 }
 
 ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::Vector& features,
@@ -857,7 +876,7 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   forward_critic_hidden(features, hc, hpc);
   const double v_est = math::dot(w_critic_.span(), hc.span()) + b_critic_;
 
-  const math::Vector mu = compute_continuous_mean(ha);
+  const math::Vector mu = compute_continuous_mean(ha, features);
   ContinuousPolicyDecision dec;
   dec.predicted_value = v_est;
   dec.gains = math::Vector(cfg_.continuous_gain_dim, 0.0);
@@ -958,6 +977,64 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     throw std::invalid_argument("PbwmController::learn_temporal_continuous dimension mismatch");
   }
 
+  // Measure online causal transition predictability: (s_t, g_t) -> s_{t+1}.
+  // If exogenous transitions are unpredictable i.i.d. draws, attenuate bootstrap gamma & traces
+  // to eliminate cross-context TD variance while keeping full temporal credit in causal MDPs.
+  double gamma_eff = cfg_.gamma;
+  double lambda_eff = cfg_.trace_lambda;
+  if (!terminal && cfg_.gamma > 1e-6) {
+    const std::size_t F = cfg_.state_feature_dim;
+    const std::size_t G = cfg_.continuous_gain_dim;
+    const std::size_t in_dim = F + G;
+    double x_norm2 = 1.0;
+    for (std::size_t i = 0; i < F; ++i) x_norm2 += prev_features[i] * prev_features[i];
+    for (std::size_t k = 0; k < G; ++k) x_norm2 += prev_gains[k] * prev_gains[k];
+
+    double step_err = 0.0;
+    double step_jump = 0.0;
+    for (std::size_t j = 0; j < F; ++j) {
+      double pred = 0.0;
+      const double* row = W_trans_pred_.row_ptr(j);
+      for (std::size_t i = 0; i < F; ++i) pred += row[i] * prev_features[i];
+      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * prev_gains[k];
+      const double e = next_features[j] - pred;
+      const double d = next_features[j] - prev_features[j];
+      step_err += e * e;
+      step_jump += d * d;
+    }
+    step_err /= static_cast<double>(F);
+    step_jump /= static_cast<double>(F);
+    trans_err_ema_ = 0.85 * trans_err_ema_ + 0.15 * step_err;
+    trans_var_ema_ = 0.85 * trans_var_ema_ + 0.15 * step_jump;
+
+    const double lms_lr = 0.35 / x_norm2;
+    for (std::size_t j = 0; j < F; ++j) {
+      double pred = 0.0;
+      double* row = W_trans_pred_.row_ptr(j);
+      for (std::size_t i = 0; i < F; ++i) pred += row[i] * prev_features[i];
+      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * prev_gains[k];
+      const double e = next_features[j] - pred;
+      for (std::size_t i = 0; i < F; ++i) {
+        row[i] = std::clamp(row[i] * (1.0 - 1e-4) + lms_lr * e * prev_features[i], -3.0, 3.0);
+      }
+      for (std::size_t k = 0; k < G; ++k) {
+        row[F + k] = std::clamp(row[F + k] * (1.0 - 1e-4) + lms_lr * e * prev_gains[k], -3.0, 3.0);
+      }
+    }
+    ++transition_count_;
+    if (transition_count_ >= 8) {
+      const double pred_r2 =
+          (trans_var_ema_ < 0.008 || trans_err_ema_ < 0.012)
+              ? 1.0
+              : std::clamp(1.0 - trans_err_ema_ / std::max(1e-5, trans_var_ema_), 0.0, 1.0);
+      causal_continuity_ema_ = 0.82 * causal_continuity_ema_ + 0.18 * pred_r2;
+      const double scale = 0.05 + 0.95 * std::pow(causal_continuity_ema_, 1.4);
+      gamma_eff = cfg_.gamma * scale;
+      lambda_eff = cfg_.trace_lambda * scale;
+    }
+    (void)in_dim;
+  }
+
   // True Temporal Bellman Transition: s_t (prev_features) -> s_{t+1} (next_features)
   math::Vector ha, hpa, hc, hpc, hc_next, hpc_next;
   forward_actor_hidden(prev_features, ha, hpa);
@@ -967,14 +1044,14 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   }
 
   if (rolling_utility_ema_ == 0.0 && b_critic_ == 0.0 && strategies_.size() <= 2) {
-    b_critic_ = reward / std::max(0.2, 1.0 - cfg_.gamma);
+    b_critic_ = reward / std::max(0.25, 1.0 - gamma_eff);
   }
   const double v_curr = math::dot(w_critic_.span(), hc.span()) + b_critic_;
   const double v_next = terminal ? 0.0 : (math::dot(w_critic_.span(), hc_next.span()) + b_critic_);
-  const double delta = std::clamp(reward + cfg_.gamma * v_next - v_curr, -5.0, 5.0);
+  const double delta = std::clamp(reward + gamma_eff * v_next - v_curr, -5.0, 5.0);
   last_td_error_ = delta;
 
-  const double gl = cfg_.gamma * cfg_.trace_lambda;
+  const double gl = gamma_eff * lambda_eff;
 
   const double fan_in_scale =
       1.0 / std::sqrt(std::max(1.0, static_cast<double>(cfg_.state_feature_dim) / 6.0));
@@ -999,8 +1076,8 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   }
   b_critic_ = std::clamp(b_critic_ + cfg_.lr_critic * delta, -8.0, 8.0);
 
-  // 2) Update Continuous Actor (policy gradient w.r.t. logit mu_raw: scaled (g - mu) * delta)
-  const math::Vector mu = compute_continuous_mean(ha);
+  // 2) Update Continuous Actor (hidden pathway + direct feature calibration skip pathway)
+  const math::Vector mu = compute_continuous_mean(ha, prev_features);
   math::Vector score_vec(cfg_.continuous_gain_dim, 0.0);
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
     score_vec[k] = std::clamp((prev_gains[k] - mu[k]) * 3.0, -2.0, 2.0);
@@ -1010,6 +1087,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   math::gemv_t(1.0, W_cont_actor_, score_vec.span(), 0.0, d_hid_actor.span());
   math::hadamard(d_hid_actor.span(), hpa.span(), d_hid_actor.span());
 
+  const double direct_lr = cfg_.lr_actor * 1.4;
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
     double* e_row = e_cont_actor_.row_ptr(k);
     double* w_row = W_cont_actor_.row_ptr(k);
@@ -1017,9 +1095,15 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
       e_row[j] = gl * e_row[j] + score_vec[k] * ha[j];
       w_row[j] = std::clamp(w_row[j] * (1.0 - 2e-4) + cfg_.lr_actor * delta * e_row[j], -5.0, 5.0);
     }
+    double* ed_row = e_direct_cont_.row_ptr(k);
+    double* wd_row = W_direct_cont_.row_ptr(k);
+    for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+      ed_row[i] = gl * ed_row[i] + score_vec[k] * prev_features[i];
+      wd_row[i] = std::clamp(wd_row[i] * (1.0 - 3e-4) + direct_lr * delta * ed_row[i], -5.0, 5.0);
+    }
     e_bcont_actor_[k] = gl * e_bcont_actor_[k] + score_vec[k];
     b_cont_actor_[k] = std::clamp(
-        b_cont_actor_[k] * (1.0 - 2e-4) + (0.25 * cfg_.lr_actor) * delta * e_bcont_actor_[k],
+        b_cont_actor_[k] * (1.0 - 2e-4) + (0.45 * cfg_.lr_actor) * delta * e_bcont_actor_[k],
         -4.5, 4.5);
   }
 

@@ -13,6 +13,7 @@
 #include "redqueen/reasoning/vsa_reasoning.hpp"
 #include "redqueen/simulation/world_model.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -378,6 +379,13 @@ class RedQueenAgent {
   bool has_obs_bounds_ = false;
   math::Vector active_subgoal_;
   bool has_active_subgoal_ = false;
+  bool active_subgoal_is_switch_ = false;
+  math::Vector prev_subgoal_obs_;
+  bool has_prev_subgoal_obs_ = false;
+  std::vector<math::Vector> planned_waypoints_;
+  std::vector<bool> planned_waypoint_is_switch_;
+  std::size_t waypoint_cursor_ = 0;
+  std::vector<math::Vector> stalled_subgoals_;
   double prev_goal_dist_ = 0.0;
   bool has_prev_goal_dist_ = false;
   std::size_t goal_stagnation_steps_ = 0;
@@ -387,10 +395,14 @@ class RedQueenAgent {
   std::size_t subgoal_active_steps_ = 0;
   std::size_t subgoal_replans_ = 0;
 
-  // Self-Generated Learning Objectives (learning-progress derivative instead of fixed % 25 timer!)
+  // Self-Generated Learning Objectives (competitive learning-progress portfolio)
   double err_fast_ema_ = 0.25;
   double err_slow_ema_ = 0.25;
   double lp_ema_ = 0.0;
+  std::array<double, 7> obj_lp_ema_{};
+  double mem_fam_acc_ema_ = 0.75;
+  double mem_nov_acc_ema_ = 0.25;
+  double neural_acc_ema_ = 0.55;
   std::size_t steps_since_plastic_reorg_ = 0;
   std::size_t steps_since_topo_change_ = 0;
   LearningObjective last_objective_;
@@ -399,6 +411,13 @@ class RedQueenAgent {
   // Autonomous Procedural Macro Skill Library
   std::vector<ProceduralSkill> procedural_skills_;
   std::size_t next_skill_id_ = 0;
+
+  // Autonomous Runtime Sensory/Interaction Channel Expansion
+  std::vector<std::pair<std::size_t, std::size_t>> discovered_raw_pairs_;
+  std::vector<math::Vector> recent_obs_buf_;
+  std::vector<double> recent_err_buf_;
+  std::size_t steps_since_raw_expand_ = 0;
+  std::size_t max_auto_raw_expansions_ = 4;
 };
 
 }  // namespace redqueen::engine

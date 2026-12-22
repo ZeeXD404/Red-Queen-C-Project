@@ -6,6 +6,7 @@
 #include "redqueen/neural/eprop_rnn.hpp"
 #include "redqueen/neural/predictive_coding.hpp"
 #include "redqueen/reasoning/math_processor.hpp"
+#include "redqueen/simulation/world_model.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -288,6 +289,209 @@ void test_open_ended_operators_and_topology() {
             << ", learned_op_err=" << sample_err << ")\n";
 }
 
+void test_causal_vs_iid_td_separation() {
+  control::ControllerConfig cfg;
+  cfg.state_feature_dim = 4;
+  cfg.hidden_dim = 16;
+  cfg.continuous_gain_dim = control::kNumCognitiveGains;
+  cfg.gamma = 0.90;
+  cfg.trace_lambda = 0.75;
+  cfg.lr_actor = 0.16;
+  cfg.lr_critic = 0.16;
+  cfg.seed = 24680;
+
+  control::PbwmController ctrl_causal(cfg);
+  control::PbwmController ctrl_iid(cfg);
+
+  math::Vector s0(4, 0.0), s1(4, 0.0), s2(4, 0.0);
+  s0[0] = 1.0;
+  s1[1] = 1.0;
+  s2[2] = 1.0;
+  const math::Vector states[3] = {s0, s1, s2};
+
+  // Causal chain: high gain[0] pays immediate -0.10 to reach s1 (+1.0 delayed reward).
+  for (int ep = 0; ep < 160; ++ep) {
+    ctrl_causal.reset_traces();
+    const double eps = (ep < 100) ? 0.30 : 0.05;
+    const auto d0 = ctrl_causal.select_continuous_strategy(s0, eps, static_cast<std::uint64_t>(ep * 2));
+    const bool take_high = (d0.gains[0] > 0.50);
+    const math::Vector& s_next = take_high ? s1 : s2;
+    ctrl_causal.learn_temporal_continuous(s0, d0.gains, d0.matched_strategy_id,
+                                          take_high ? -0.10 : 0.04, s_next, false, true,
+                                          static_cast<std::uint64_t>(ep * 2), nullptr);
+    const auto d1 =
+        ctrl_causal.select_continuous_strategy(s_next, eps, static_cast<std::uint64_t>(ep * 2 + 1));
+    ctrl_causal.learn_temporal_continuous(s_next, d1.gains, d1.matched_strategy_id,
+                                          take_high ? 1.0 : 0.0, s_next, true, true,
+                                          static_cast<std::uint64_t>(ep * 2 + 1), nullptr);
+  }
+
+  // Scrambled i.i.d. transitions: future state is unpredictable from (s, g); only immediate reward is real.
+  math::DeterministicRng rng(13579);
+  for (int t = 0; t < 240; ++t) {
+    ctrl_iid.reset_traces();
+    const auto& s_cur = states[static_cast<std::size_t>(rng.next_u64() % 3)];
+    const auto& s_nxt = states[static_cast<std::size_t>(rng.next_u64() % 3)];
+    const auto d = ctrl_iid.select_continuous_strategy(s_cur, (t < 150) ? 0.30 : 0.05,
+                                                       static_cast<std::uint64_t>(t));
+    const double r = (d.gains[0] < 0.50) ? (0.35 + rng.normal(0.0, 0.05))
+                                         : (-0.25 + rng.normal(0.0, 0.05));
+    ctrl_iid.learn_temporal_continuous(s_cur, d.gains, d.matched_strategy_id, r, s_nxt, false, true,
+                                       static_cast<std::uint64_t>(t), nullptr);
+  }
+
+  double causal_g0 = 0.0, iid_g0 = 0.0;
+  for (int k = 0; k < 20; ++k) {
+    causal_g0 += ctrl_causal.select_continuous_strategy(s0, 0.0, 9999).gains[0];
+    iid_g0 += ctrl_iid.select_continuous_strategy(s0, 0.0, 9999).gains[0];
+  }
+  causal_g0 /= 20.0;
+  iid_g0 /= 20.0;
+  assert(causal_g0 > 0.55);
+  assert(iid_g0 < 0.45);
+  std::cout << "[PASS] Causal vs i.i.d. TD separation (causal_g0=" << causal_g0
+            << ", iid_g0=" << iid_g0 << ")\n";
+}
+
+void test_cv_inadequacy_and_index_immutability() {
+  reasoning::MathProcessor mp;
+  math::DeterministicRng rng(8881);
+
+  std::vector<math::Vector> xs0;
+  std::vector<double> ys0;
+  for (int i = 0; i < 48; ++i) {
+    math::Vector x(2, 0.0);
+    x[0] = rng.uniform(-1.5, 1.5);
+    x[1] = rng.uniform(-1.5, 1.5);
+    xs0.push_back(x);
+    ys0.push_back(1.2 * std::sin(x[0] * x[1]) + 0.4 * std::cos(x[1]));
+  }
+  const auto hyp0 = mp.discover_multivariate_law(xs0, ys0, 1001, 2, 0.05);
+  assert(std::isfinite(hyp0.cv_mse) && hyp0.cv_mse >= 0.0);
+  assert(std::isfinite(hyp0.residual_structure_score) && hyp0.residual_structure_score >= 0.0);
+  assert(hyp0.inadequacy_detected || !hyp0.terms.empty());
+
+  const std::string macro0_before = mp.macro_library().empty() ? "" : mp.macro_library()[0].to_string();
+  math::Vector probe(2, 0.0);
+  probe[0] = 0.7;
+  probe[1] = -0.9;
+  const double eval_before = hyp0.eval_mv(probe, &mp.macro_library(), &mp.learned_operators());
+
+  // Repeatedly push new laws past macro/operator library capacities to verify indices never shift.
+  for (int round = 0; round < 16; ++round) {
+    std::vector<math::Vector> xr;
+    std::vector<double> yr;
+    const double f = 0.8 + 0.17 * static_cast<double>(round);
+    for (int i = 0; i < 36; ++i) {
+      math::Vector x(2, 0.0);
+      x[0] = rng.uniform(-1.4, 1.4);
+      x[1] = rng.uniform(-1.4, 1.4);
+      xr.push_back(x);
+      yr.push_back(std::sin(f * x[0]) + 0.6 * std::tanh(x[0] * x[1] * 1.5 - 0.3 * round));
+    }
+    const auto hr = mp.discover_multivariate_law(xr, yr, 2000 + static_cast<std::uint64_t>(round), 3, 0.05);
+    assert(std::isfinite(hr.cv_mse));
+  }
+
+  const std::string macro0_after = mp.macro_library().empty() ? "" : mp.macro_library()[0].to_string();
+  const double eval_after = hyp0.eval_mv(probe, &mp.macro_library(), &mp.learned_operators());
+  assert(macro0_before == macro0_after);
+  assert(std::abs(eval_before - eval_after) < 1e-12);
+  std::cout << "[PASS] CV inadequacy & macro/op index immutability (cv_mse=" << hyp0.cv_mse
+            << ", macros=" << mp.macro_library().size()
+            << ", ops=" << mp.learned_operators().size() << ")\n";
+}
+
+void test_episodic_graph_mode_switch_and_detour() {
+  simulation::WorldModelConfig cfg;
+  cfg.obs_dim = 3;  // [x, y, binary_mode] — generic discontinuous transition benchmark
+  cfg.action_dim = 2;
+  cfg.seed = 5150;
+  simulation::LatentWorldModel wm(cfg);
+
+  auto mk = [](double x, double y, double m) {
+    math::Vector v(3, 0.0);
+    v[0] = x;
+    v[1] = y;
+    v[2] = m;
+    return v;
+  };
+  math::Vector a(2, 0.0);
+  // Safe detour route in mode 0 through (-1.0, 0.8) -> mode flip at (-1.0, 1.2) -> goal (1.5, 1.0, mode=1)
+  std::vector<math::Vector> path0 = {
+      mk(0.0, 0.0, 0.0),   mk(-0.3, 0.3, 0.0),  mk(-0.6, 0.6, 0.0),
+      mk(-0.9, 0.9, 0.0),  mk(-1.0, 1.2, 0.0),  mk(-1.0, 1.2, 1.0),
+      mk(-0.5, 1.1, 1.0),  mk(0.0, 1.0, 1.0),   mk(0.5, 1.0, 1.0),
+      mk(1.0, 1.0, 1.0),   mk(1.5, 1.0, 1.0),
+  };
+  for (int rep = 0; rep < 3; ++rep) {
+    for (std::size_t i = 0; i + 1 < path0.size(); ++i) {
+      wm.record_transition(path0[i], a, path0[i + 1], -0.1);
+    }
+    // Add direct high-penalty barrier region between start (0,0) and (1.0, 0.5) in mode 0
+    for (int k = 0; k < 4; ++k) {
+      wm.record_transition(mk(0.2 + 0.1 * k, 0.2, 0.0), a, mk(0.5 + 0.1 * k, 0.4, 0.0), -12.0);
+    }
+    // Add stationary steps so dimension 2 exhibits >85% zero-step fraction + rare jump
+    for (int s = 0; s < 12; ++s) {
+      wm.record_transition(mk(0.0, 0.0, 0.0), a, mk(0.0 + 0.02 * s, 0.0, 0.0), -0.1);
+    }
+  }
+
+  assert(!wm.is_mode_dimension(0));
+  assert(!wm.is_mode_dimension(1));
+  assert(wm.is_mode_dimension(2));
+  assert(wm.has_mode_transition_between(mk(0.0, 0.0, 0.0), mk(1.5, 1.0, 1.0)));
+
+  const double risk_blocked = wm.estimate_segment_risk(mk(0.0, 0.0, 0.0), mk(1.0, 0.5, 0.0), 9);
+  const double risk_clear = wm.estimate_segment_risk(mk(-1.0, 1.2, 1.0), mk(1.5, 1.0, 1.0), 9);
+  assert(risk_blocked > risk_clear);
+
+  const auto gp = wm.plan_graph_waypoints(mk(0.0, 0.0, 0.0), mk(1.5, 1.0, 1.0));
+  assert(gp.found);
+  assert(gp.contains_mode_switch);
+  assert(!gp.waypoints.empty());
+
+  std::cout << "[PASS] Episodic graph planner (nodes=" << wm.graph_node_count()
+            << ", edges=" << wm.graph_edge_count()
+            << ", risk_blocked=" << risk_blocked << " > clear=" << risk_clear
+            << ", wps=" << gp.waypoints.size() << ")\n";
+}
+
+void test_autonomous_runtime_channel_expansion() {
+  engine::RedQueenConfig rc;
+  rc.obs_dim = 4;
+  rc.target_dim = 1;
+  rc.meta_init_rep_dim = 3;
+  rc.meta_max_rep_dim = 6;
+  rc.seed = 6061;
+  engine::RedQueenAgent ag(rc);
+  const std::size_t base_raw = ag.representation().raw_dim();
+  assert(base_raw == 10 + 2 * 4 + 1);
+
+  math::DeterministicRng rng(6061);
+  // Drive discontinuous quadrant-XOR signal so symbolic/neural error stays > 0.08,
+  // latent capacity saturates, and autonomous residual-correlation channel discovery
+  // invokes expand_input_channel() on pair (0, 1).
+  for (int t = 0; t < 260; ++t) {
+    engine::DeliberationInput di;
+    di.observation = math::Vector(4, 0.0);
+    for (std::size_t d = 0; d < 4; ++d) di.observation[d] = rng.uniform(-2.0, 2.0);
+    const double y = (di.observation[0] * di.observation[1] >= 0.0) ? 2.5 : -2.5;
+    di.target = math::Vector(1, y);
+    di.allow_adaptive_rep = true;
+    di.enable_plasticity = true;
+    di.compute_cost_weight = 0.05;
+    ag.deliberate_step(di);
+  }
+  assert(ag.representation().raw_dim() > base_raw);
+  assert(ag.representation().input_expansion_events() >= 1);
+  std::cout << "[PASS] Autonomous runtime channel expansion (raw_dim=" << base_raw << "->"
+            << ag.representation().raw_dim()
+            << ", expansions=" << ag.representation().input_expansion_events()
+            << ", active_rep=" << ag.representation().active_dim() << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -296,6 +500,10 @@ int main() {
   test_multivariate_hypothesis_and_macros();
   test_structural_plasticity_and_memory_eviction();
   test_open_ended_operators_and_topology();
+  test_causal_vs_iid_td_separation();
+  test_cv_inadequacy_and_index_immutability();
+  test_episodic_graph_mode_switch_and_detour();
+  test_autonomous_runtime_channel_expansion();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
   std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes

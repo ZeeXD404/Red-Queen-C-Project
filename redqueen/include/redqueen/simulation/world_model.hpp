@@ -81,6 +81,73 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   double estimate_prior_uncertainty() const;
   double epistemic_novelty(const math::Vector& obs) const;
 
+  // Domain-agnostic Episodic Transition Topology Graph (complements smooth linear RSSM decoding
+  // on discontinuous dynamics, rare mode switches, and high-penalty regions without domain priors).
+  struct TransitionNode {
+    math::Vector centroid;
+    std::size_t visits = 0;
+    double sum_rew = 0.0;
+    double min_rew = 0.0;
+    double sum_disp = 0.0;
+    std::size_t out_steps = 0;
+    std::size_t stall_cnt = 0;
+    double mean_rew() const noexcept {
+      return (visits > 0) ? (sum_rew / static_cast<double>(visits)) : 0.0;
+    }
+  };
+
+  struct TransitionEdge {
+    std::size_t from = 0;
+    std::size_t to = 0;
+    std::size_t count = 0;
+    std::size_t switch_count = 0;
+    double sum_rew = 0.0;
+    double min_rew = 0.0;
+    double sum_disp = 0.0;
+    bool is_mode_switch = false;
+    math::Vector last_action;
+    math::Vector switch_target_obs;
+    double mean_rew() const noexcept {
+      return (count > 0) ? (sum_rew / static_cast<double>(count)) : 0.0;
+    }
+    double mean_disp() const noexcept {
+      return (count > 0) ? (sum_disp / static_cast<double>(count)) : 0.0;
+    }
+  };
+
+  struct HazardSample {
+    math::Vector obs;
+    double penalty = 0.0;
+  };
+
+  struct SwitchCluster {
+    math::Vector target_centroid;
+    std::size_t count = 0;
+  };
+
+  struct GraphPathResult {
+    bool found = false;
+    std::vector<math::Vector> waypoints;
+    std::vector<math::Vector> first_actions;
+    std::vector<bool> is_switch_target;
+    double path_cost = 0.0;
+    bool contains_mode_switch = false;
+  };
+
+  void record_transition(const math::Vector& prev_obs, const math::Vector& action,
+                         const math::Vector& next_obs, double reward);
+  bool is_mode_dimension(std::size_t dim) const noexcept;
+  bool has_mode_transition_between(const math::Vector& a, const math::Vector& b) const noexcept;
+  double estimate_segment_risk(const math::Vector& a, const math::Vector& b,
+                               std::size_t samples = 9) const noexcept;
+  GraphPathResult plan_graph_waypoints(const math::Vector& start_obs, const math::Vector& goal_obs,
+                                       const std::vector<math::Vector>& avoid_points = {},
+                                       double avoid_radius = 0.42) const;
+  std::size_t graph_node_count() const noexcept { return graph_nodes_.size(); }
+  std::size_t graph_edge_count() const noexcept { return graph_edges_.size(); }
+  double reward_mean() const noexcept { return rew_mean_; }
+  double reward_std() const noexcept;
+
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
   std::size_t latent_dim() const noexcept { return cfg_.det_dim + cfg_.stoch_dim; }
@@ -91,6 +158,12 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                          math::Vector& std) const;
   void decode_obs_and_reward(const math::Vector& h, const math::Vector& z, math::Vector& out_obs,
                              double& out_reward) const;
+  void update_obs_stats(const math::Vector& obs, const math::Vector* prev_obs);
+  std::size_t find_or_insert_node(const math::Vector& obs);
+  double dim_weight(std::size_t d) const noexcept;
+  bool modes_differ(const math::Vector& a, const math::Vector& b) const noexcept;
+  double continuous_dist(const math::Vector& a, const math::Vector& b,
+                         bool weighted = false) const noexcept;
 
   WorldModelConfig cfg_;
   math::DeterministicRng rng_;
@@ -126,6 +199,34 @@ class LatentWorldModel final : public arch::ISimulationEngine {
 
   math::Vector h_;
   math::Vector z_;
+
+  // Online Episodic Transition Topology Graph state (bounded fixed capacity)
+  static constexpr std::size_t kMaxGraphNodes = 260;
+  static constexpr std::size_t kMaxHazardSamples = 200;
+  std::vector<double> obs_min_;
+  std::vector<double> obs_max_;
+  std::vector<double> obs_mean_;
+  std::vector<double> obs_m2_;
+  std::vector<double> prev_delta_;
+  std::vector<double> delta_autocorr_num_;
+  std::vector<double> delta_sq_sum_;
+  std::vector<double> delta_abs_sum_;
+  std::vector<std::size_t> zero_step_cnt_;
+  std::vector<std::size_t> large_jump_cnt_;
+  bool has_obs_stats_ = false;
+  std::size_t obs_stat_cnt_ = 0;
+  std::size_t trans_cnt_ = 0;
+  double rew_mean_ = 0.0;
+  double rew_m2_ = 0.0;
+  std::size_t rew_cnt_ = 0;
+
+  math::Vector prev_obs_graph_;
+  bool has_prev_obs_graph_ = false;
+  std::vector<TransitionNode> graph_nodes_;
+  std::vector<TransitionEdge> graph_edges_;
+  std::vector<std::vector<std::size_t>> graph_adj_;
+  std::vector<HazardSample> hazard_samples_;
+  std::vector<SwitchCluster> switch_clusters_;
 };
 
 }  // namespace redqueen::simulation

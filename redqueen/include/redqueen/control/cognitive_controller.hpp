@@ -269,7 +269,7 @@ class PbwmController final : public arch::ICognitiveController {
   void forward_critic_hidden(const math::Vector& features, math::Vector& out_h, math::Vector& out_hp) const;
   math::Vector extract_cognitive_features(const arch::CognitiveState& state,
                                           const arch::EvaluationReport& eval) const;
-  math::Vector compute_continuous_mean(const math::Vector& h) const;
+  math::Vector compute_continuous_mean(const math::Vector& h, const math::Vector& features) const;
 
   ControllerConfig cfg_;
   math::DeterministicRng rng_;
@@ -297,6 +297,15 @@ class PbwmController final : public arch::ICognitiveController {
   math::Matrix e_cont_actor_;
   math::Vector e_bcont_actor_;
   math::Vector e_critic_;
+
+  // Direct context-to-gain residual skip weights & online causal transition predictor
+  math::Matrix W_direct_cont_;  // continuous_gain_dim x state_feature_dim
+  math::Matrix e_direct_cont_;
+  math::Matrix W_trans_pred_;   // state_feature_dim x (state_feature_dim + continuous_gain_dim)
+  double trans_var_ema_ = 0.25;
+  double trans_err_ema_ = 0.05;
+  double causal_continuity_ema_ = 0.85;
+  std::uint64_t transition_count_ = 0;
 
   // Emergent Strategy Archive (no predefined task recipes!)
   std::vector<LearnedStrategy> strategies_;

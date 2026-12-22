@@ -97,6 +97,8 @@ class MathProcessor final : public arch::IMathProcessor {
     double bias = 0.0;
     std::vector<SymbolicTerm> terms;
     double mse = 0.0;
+    double cv_mse = 0.0;
+    double residual_structure_score = 0.0;
     double bic = 0.0;
     bool inadequacy_detected = false;
     bool expanded_search_used = false;
