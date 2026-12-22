@@ -31,6 +31,8 @@ class ContinuousTimeModel final : public arch::INeuralCore {
   explicit ContinuousTimeModel(const ContinuousCellConfig& cfg);
 
   void step(const math::Vector& input, double dt, math::Vector& out_state) override;
+  void step_from_state(const math::Vector& input, double dt, const math::Vector& h_in,
+                       math::Vector& h_out) const;
   void reset_state() override;
   std::size_t state_dim() const noexcept override { return cfg_.hidden_dim; }
 

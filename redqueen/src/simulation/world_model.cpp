@@ -601,15 +601,14 @@ arch::SimulationHypothesis LatentWorldModel::rollout(
   }
   arch::SimulationHypothesis hyp;
 
-  // Save & restore det_core_ state indirectly by using a lightweight copy of h, z via local CfC copy
-  neural::ContinuousTimeModel sim_core = det_core_;
-  math::Vector h_sim(cfg_.det_dim), z_sim(cfg_.stoch_dim);
+  math::Vector h_sim(cfg_.det_dim), h_next(cfg_.det_dim), z_sim(cfg_.stoch_dim);
   for (std::size_t i = 0; i < cfg_.det_dim; ++i) h_sim[i] = initial_state[i];
   for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) z_sim[i] = initial_state[cfg_.det_dim + i];
 
   double total_rew = 0.0;
   double total_var = 0.0;
   math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
+  math::Vector mu_p, std_p, obs_hat;
 
   for (const auto& act : candidate_actions) {
     if (act.size() != cfg_.action_dim) {
@@ -618,15 +617,14 @@ arch::SimulationHypothesis LatentWorldModel::rollout(
     for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
     for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = act[i];
 
-    sim_core.step(cfc_in, 0.1, h_sim);
-    math::Vector mu_p, std_p;
+    det_core_.step_from_state(cfc_in, 0.1, h_sim, h_next);
+    std::copy(h_next.span().begin(), h_next.span().end(), h_sim.span().begin());
     compute_prior(h_sim, mu_p, std_p);
     for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
       z_sim[i] = mu_p[i];
       total_var += std_p[i] * std_p[i];
     }
 
-    math::Vector obs_hat;
     double r_hat = 0.0;
     decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
     total_rew += r_hat;
@@ -662,21 +660,24 @@ std::vector<math::Vector> LatentWorldModel::plan_cem(std::size_t horizon,
     double score = 0.0;
   };
   std::vector<Candidate> pop(num_candidates);
+  for (auto& cand : pop) {
+    cand.actions.assign(horizon, math::Vector(D, 0.0));
+  }
 
   double best_overall = -std::numeric_limits<double>::infinity();
   std::vector<math::Vector> best_plan = mean_plan;
 
+  math::Vector h_sim(cfg_.det_dim), h_next(cfg_.det_dim), z_sim(cfg_.stoch_dim);
+  math::Vector cfc_in(cfg_.stoch_dim + D);
+  math::Vector mu_p, std_p, obs_hat;
+
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
-      pop[c].actions.resize(horizon);
-      neural::ContinuousTimeModel sim_core = det_core_;
-      math::Vector h_sim = h_;
-      math::Vector z_sim = z_;
-      math::Vector cfc_in(cfg_.stoch_dim + D);
+      std::copy(h_.span().begin(), h_.span().end(), h_sim.span().begin());
+      std::copy(z_.span().begin(), z_.span().end(), z_sim.span().begin());
       double score = 0.0;
 
       for (std::size_t t = 0; t < horizon; ++t) {
-        pop[c].actions[t] = math::Vector(D);
         for (std::size_t d = 0; d < D; ++d) {
           const double a = rng_.normal(mean_plan[t][d], std_plan[t][d]);
           pop[c].actions[t][d] = std::clamp(a, action_min, action_max);
@@ -684,12 +685,11 @@ std::vector<math::Vector> LatentWorldModel::plan_cem(std::size_t horizon,
         for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
         for (std::size_t i = 0; i < D; ++i) cfc_in[cfg_.stoch_dim + i] = pop[c].actions[t][i];
 
-        sim_core.step(cfc_in, dt, h_sim);
-        math::Vector mu_p, std_p;
+        det_core_.step_from_state(cfc_in, dt, h_sim, h_next);
+        std::copy(h_next.span().begin(), h_next.span().end(), h_sim.span().begin());
         compute_prior(h_sim, mu_p, std_p);
         std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
 
-        math::Vector obs_hat;
         double r_hat = 0.0;
         decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
         score += r_hat;
@@ -760,14 +760,15 @@ double LatentWorldModel::epistemic_novelty(const math::Vector& obs) const {
 
 math::Vector LatentWorldModel::imagine_observation(
     const std::vector<math::Vector>& candidate_actions, double dt, double* out_total_reward) const {
-  neural::ContinuousTimeModel sim_core = det_core_;
   math::Vector h_sim = h_;
+  math::Vector h_next(cfg_.det_dim, 0.0);
   math::Vector z_sim = z_;
   math::Vector obs_hat(cfg_.obs_dim, 0.0);
   double dummy_rew = 0.0;
   decode_obs_and_reward(h_sim, z_sim, obs_hat, dummy_rew);
 
   math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
+  math::Vector mu_p, std_p;
   double total_rew = 0.0;
   for (const auto& act : candidate_actions) {
     if (act.size() != cfg_.action_dim) {
@@ -775,8 +776,8 @@ math::Vector LatentWorldModel::imagine_observation(
     }
     for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
     for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = act[i];
-    sim_core.step(cfc_in, dt, h_sim);
-    math::Vector mu_p, std_p;
+    det_core_.step_from_state(cfc_in, dt, h_sim, h_next);
+    std::copy(h_next.span().begin(), h_next.span().end(), h_sim.span().begin());
     compute_prior(h_sim, mu_p, std_p);
     std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
     double r_hat = 0.0;
@@ -837,23 +838,26 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
     double score = 0.0;
   };
   std::vector<Candidate> pop(num_candidates);
+  for (auto& cand : pop) {
+    cand.actions.assign(horizon, math::Vector(D, 0.0));
+    cand.final_obs = math::Vector(cfg_.obs_dim, 0.0);
+  }
 
   double best_overall = -std::numeric_limits<double>::infinity();
   std::vector<math::Vector> best_plan = mean_plan;
   math::Vector best_final_obs(cfg_.obs_dim, 0.0);
 
+  math::Vector h_sim(cfg_.det_dim), h_next(cfg_.det_dim), z_sim(cfg_.stoch_dim);
+  math::Vector cfc_in(cfg_.stoch_dim + D);
+  math::Vector mu_p, std_p, obs_hat(cfg_.obs_dim, 0.0);
+
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
-      pop[c].actions.resize(horizon);
-      neural::ContinuousTimeModel sim_core = det_core_;
-      math::Vector h_sim = h_;
-      math::Vector z_sim = z_;
-      math::Vector cfc_in(cfg_.stoch_dim + D);
-      math::Vector obs_hat(cfg_.obs_dim, 0.0);
+      std::copy(h_.span().begin(), h_.span().end(), h_sim.span().begin());
+      std::copy(z_.span().begin(), z_.span().end(), z_sim.span().begin());
       double score = 0.0;
 
       for (std::size_t t = 0; t < horizon; ++t) {
-        pop[c].actions[t] = math::Vector(D);
         for (std::size_t d = 0; d < D; ++d) {
           const double a = rng_.normal(mean_plan[t][d], std_plan[t][d]);
           pop[c].actions[t][d] = std::clamp(a, action_min, action_max);
@@ -861,8 +865,8 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
         for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_sim[i];
         for (std::size_t i = 0; i < D; ++i) cfc_in[cfg_.stoch_dim + i] = pop[c].actions[t][i];
 
-        sim_core.step(cfc_in, dt, h_sim);
-        math::Vector mu_p, std_p;
+        det_core_.step_from_state(cfc_in, dt, h_sim, h_next);
+        std::copy(h_next.span().begin(), h_next.span().end(), h_sim.span().begin());
         compute_prior(h_sim, mu_p, std_p);
         std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
 
@@ -875,12 +879,12 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
         }
         score += r_hat - goal_weight * dist_sq;
       }
-      pop[c].final_obs = obs_hat;
+      std::copy(obs_hat.span().begin(), obs_hat.span().end(), pop[c].final_obs.span().begin());
       pop[c].score = score;
       if (score > best_overall) {
         best_overall = score;
         best_plan = pop[c].actions;
-        best_final_obs = obs_hat;
+        std::copy(obs_hat.span().begin(), obs_hat.span().end(), best_final_obs.span().begin());
       }
     }
 

@@ -147,20 +147,18 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
   }
   math::gemv(1.0, W_out_, y_filt_.span(), 0.0, out_pred.span());
   math::add(out_pred.span(), b_out_.span(), out_pred.span());
+  if (&out_pred != &pred_buf_) {
+    pred_buf_ = out_pred;
+  }
 }
 
-double EpropRecurrentNetwork::step_and_learn(const math::Vector& input, const math::Vector& target,
-                                             bool apply_update, double lr_rec, double lr_out) {
+double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, double lr_rec,
+                                               double lr_out) {
   if (target.size() != cfg_.output_dim) {
-    throw std::invalid_argument("EpropRecurrentNetwork::step_and_learn: target dimension mismatch");
+    throw std::invalid_argument("EpropRecurrentNetwork::learn_after_step: target dimension mismatch");
   }
-  step(input, pred_buf_);
   math::sub(pred_buf_.span(), target.span(), err_buf_.span());
   const double loss = 0.5 * math::dot(err_buf_.span(), err_buf_.span());
-
-  if (!apply_update) {
-    return loss;
-  }
 
   // Broadcast learning signal L_j^t = sum_m W_out_{mj} * (y_hat_m^t - y_m^t)
   math::clip_norm(err_buf_.span(), 5.0);
@@ -191,6 +189,19 @@ double EpropRecurrentNetwork::step_and_learn(const math::Vector& input, const ma
   math::axpy(-lr_out, err_buf_.span(), b_out_.span());
 
   return loss;
+}
+
+double EpropRecurrentNetwork::step_and_learn(const math::Vector& input, const math::Vector& target,
+                                             bool apply_update, double lr_rec, double lr_out) {
+  if (target.size() != cfg_.output_dim) {
+    throw std::invalid_argument("EpropRecurrentNetwork::step_and_learn: target dimension mismatch");
+  }
+  step(input, pred_buf_);
+  if (!apply_update) {
+    math::sub(pred_buf_.span(), target.span(), err_buf_.span());
+    return 0.5 * math::dot(err_buf_.span(), err_buf_.span());
+  }
+  return learn_after_step(target, lr_rec, lr_out);
 }
 
 }  // namespace redqueen::neural

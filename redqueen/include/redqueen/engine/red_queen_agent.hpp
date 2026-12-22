@@ -47,7 +47,7 @@ enum class CognitiveStrategy : std::uint8_t {
 enum class HypothesisKind : std::uint8_t {
   NeuralPredictive = 0,
   PolynomialLaw = 1,
-  HarmonicLaw = 2
+  SymbolicExpression = 2
 };
 
 struct ConceptPrototype {
@@ -62,16 +62,14 @@ struct ConceptPrototype {
 struct ActiveHypothesis {
   HypothesisKind kind = HypothesisKind::NeuralPredictive;
   reasoning::PolynomialHypothesis poly;
-  double harmonic_offset = 0.0;
-  double harmonic_cos = 0.0;
-  double harmonic_sin = 0.0;
-  double harmonic_omega = 1.0;
+  reasoning::MathProcessor::SymbolicHypothesis symbolic;
   double bic = 0.0;
   double rolling_mse = 0.0;
   std::size_t falsification_streak = 0;
   std::size_t revisions_count = 0;
 
   double eval_scalar(double x) const noexcept;
+  std::string formula_summary() const;
 };
 
 struct SubgoalPlanResult {
@@ -84,7 +82,7 @@ struct SubgoalPlanResult {
 
 struct DeliberationInput {
   math::Vector observation;
-  math::Vector target;       // Optional: leave empty if unsupervised / action-only
+  math::Vector target;       // Optional: empty triggers causal self-supervised next-obs learning when obs_dim==target_dim
   math::Vector prev_action;  // Optional: previous action for world-model tracking
   math::Vector goal_obs;     // Optional: desired future observation for simulation planning
   double scalar_probe = 0.0;
@@ -92,6 +90,7 @@ struct DeliberationInput {
   double dt = 0.1;
   double base_lr = 0.04;
   bool enable_plasticity = true;
+  bool use_spiking_pathway = true;  // Ablation switch: integrates e-prop spiking output into predictions & decisions
   bool allow_concept_minting = true;
   double concept_resonance_threshold = 0.78;
   double meta_exploration = 0.08;
@@ -122,10 +121,13 @@ struct DeliberationResult {
   double concept_similarity = 0.0;
   double dam_familiarity = 0.0;
   double epistemic_uncertainty = 0.0;
+  double spiking_weight = 0.0;
+  double spiking_firing_rate = 0.0;
   bool hypothesis_falsified = false;
   bool hypothesis_revised = false;
   HypothesisKind active_hypothesis_kind = HypothesisKind::NeuralPredictive;
   std::size_t hypothesis_degree = 0;
+  std::string hypothesis_formula;
   double scalar_prediction = 0.0;
   double scalar_error = 0.0;
   double metacognitive_utility = 0.0;
@@ -135,11 +137,12 @@ struct DeliberationResult {
   bool used_world_model_sim = false;
   bool used_math_discovery = false;
   bool used_vsa_binding = false;
+  bool used_self_supervision = false;
 };
 
 // Integrated Non-Transformer Artificial Cognitive Architecture combining all 10 verified subsystems:
 // Predictive Coding + CfC Continuous Dynamics + Causal e-prop ALIF + Gated Working Memory +
-// Polynomial DAM / CLS Consolidation + VSA/HDC Reasoning + Symbolic Math + CfC-RSSM Imagination +
+// Polynomial DAM / CLS Consolidation + VSA/HDC Reasoning + Symbolic AST Math + CfC-RSSM Imagination +
 // Basal-Ganglia PBWM Control + Surprise-Modulated Self-Evaluation.
 class RedQueenAgent {
  public:
@@ -153,8 +156,9 @@ class RedQueenAgent {
                                       double base_lr,
                                       bool enable_plasticity = true);
 
-  // Unified 10-subsystem closed cognitive loop combining emergent concepts, hypothesis testing/revision,
-  // metacognitive strategy routing (PBWM Q-TD), DAM fast recall, World-Model imagination, and plasticity.
+  // Unified 10-subsystem closed cognitive loop combining emergent concepts, open-ended hypothesis revision,
+  // metacognitive strategy routing (PBWM Q-TD), spiking-PC precision fusion, DAM fast recall,
+  // World-Model imagination, and targetless self-supervised learning.
   DeliberationResult deliberate_step(const DeliberationInput& input);
 
   // Consolidates hippocampal DAM episodes into neocortical predictive network via interleaved replay.
@@ -186,7 +190,7 @@ class RedQueenAgent {
                                          double act_max,
                                          double dt);
 
-  // Goal-directed subgoal decomposition & planning combining WorkingMemory + LatentWorldModel.
+  // Goal-directed subgoal evaluation with explicit waypoints (kept for compatibility).
   SubgoalPlanResult plan_with_subgoals(const math::Vector& current_obs,
                                        const math::Vector& final_goal,
                                        std::size_t horizon_per_stage,
@@ -194,6 +198,17 @@ class RedQueenAgent {
                                        double action_max,
                                        double dt,
                                        const std::vector<math::Vector>& candidate_waypoints);
+
+  // Autonomous Subgoal Discovery & Planning (NO programmer-supplied waypoints!):
+  // Evolves continuous bottleneck subgoals inside LatentWorldModel + emergent concepts via hierarchical CEM.
+  SubgoalPlanResult plan_autonomous_subgoals(const math::Vector& current_obs,
+                                             const math::Vector& final_goal,
+                                             std::size_t horizon_per_stage,
+                                             double action_min,
+                                             double action_max,
+                                             double dt,
+                                             const math::Vector& subgoal_min,
+                                             const math::Vector& subgoal_max);
 
   void reset_temporal_state();
   void reset_hypothesis_state();
@@ -245,6 +260,13 @@ class RedQueenAgent {
   bool has_prev_concept_ = false;
   std::size_t prev_concept_id_ = 0;
   math::Matrix vsa_proj_;  // Seeded random projection (vsa_dim x obs_dim) for continuous grounding
+
+  // Spiking/PC precision tracking + causal previous observation for targetless self-supervision
+  double pc_err_ema_ = 0.25;
+  double eprop_err_ema_ = 0.25;
+  math::Vector prev_obs_;
+  math::Vector prev_spike_pred_;
+  bool has_prev_obs_ = false;
 
   ActiveHypothesis active_hyp_;
   std::vector<double> hyp_xs_;

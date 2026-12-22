@@ -3,6 +3,7 @@
 #include "redqueen/arch/cognitive_contracts.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -40,6 +41,57 @@ class MathProcessor final : public arch::IMathProcessor {
                                                const std::vector<double>& ys,
                                                std::size_t max_degree = 3,
                                                double ridge_lambda = 1e-8) const;
+
+  // Open-ended symbolic expression tree synthesis (genetic AST composition + constant tuning +
+  // additive residual boosting ranked strictly by BIC without predefined equation templates).
+  struct SymNode {
+    enum class Op : std::uint8_t {
+      VarX = 0,
+      Const,
+      Add,
+      Sub,
+      Mul,
+      Div,
+      Sin,
+      Cos,
+      Exp,
+      Tanh,
+      Square,
+      SqrtAbs,
+      Log1pSq
+    };
+    Op op = Op::VarX;
+    double value = 1.0;
+    int left = -1;
+    int right = -1;
+  };
+
+  struct SymbolicTerm {
+    std::vector<SymNode> nodes;
+    int root = -1;
+    double weight = 1.0;
+
+    double eval(double x) const noexcept;
+    std::size_t complexity() const noexcept { return nodes.size(); }
+    std::size_t const_count() const noexcept;
+    std::string to_string() const;
+  };
+
+  struct SymbolicHypothesis {
+    double bias = 0.0;
+    std::vector<SymbolicTerm> terms;
+    double mse = 0.0;
+    double bic = 0.0;
+
+    double eval(double x) const noexcept;
+    std::size_t total_complexity() const noexcept;
+    std::string to_string() const;
+  };
+
+  SymbolicHypothesis discover_symbolic_law(const std::vector<double>& xs,
+                                           const std::vector<double>& ys,
+                                           std::uint64_t seed = 202612ULL,
+                                           std::size_t max_terms = 3) const;
 };
 
 }  // namespace redqueen::reasoning

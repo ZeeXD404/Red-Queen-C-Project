@@ -74,19 +74,23 @@ Seluruh 10 subsistem disatukan dalam siklus berpikir otonom `RedQueenAgent::deli
 
 | Pilar Kognitif | Hasil Utama (Unseen) | Baseline | Ablasi | Waktu (ms) | Status |
 |---|---|---|---|---|---|
-| 1. **Concept Formation** | Purity `1.000` (`4` konsep, `5` VSA, MSE `0.007336`) | Random `0.250` | No-minting `0` | `110.42` | PASS |
-| 2. **Autonomous Reasoning** | Auto post-shift MSE `0.000515` (`2` falsifikasi, `3` revisi BIC) | Neural only `0.053377` | No-revision `0.426287` | `205.16` | PASS |
-| 3. **Goal-Directed Cognition** | Subgoal ret `-24.3124` (`0` hits, `sub_y=-1.05`, `dist=0.5142`) | Greedy PD `-33.2837` (`4` hits) | No-subgoal `-44.9163` | `3149.68` | PASS |
-| 4. **Cross-Domain Generalization** | VSA transfer `1.000`; ODE transfer `0.006490` (`55.80x`) | ODE scratch `0.362136` | VSA invariance `1.000` | `16.27` | PASS |
-| 5. **Metacognition** | PBWM Meta utility `0.7427` (`96.1%` cepat di familiar, `11.9%` di novel) | Random `0.4347` | Selalu cepat `0.5445` / berat `0.4016` | `939.05` | PASS |
+| 1. **Concept Formation** | Purity `1.000` (`4` konsep, `5` VSA, MSE `0.007842`) | Random `0.250` | No-minting `0` | `55.33` | PASS |
+| 2. **Autonomous Reasoning** | Open-ended AST `0.000453` (`falsif=2`, `rev=3`, `rev_frac=11.56%`, `force_strategy=false`) | Neural only `0.037129` | Poly(0..3)-only `0.020758` | `130.21` | PASS |
+| 3. **Goal-Directed Cognition** | Autonomous CEM subgoal `-36.1307` (tanpa kandidat; `sub=(-0.124,-0.908)`, `dist=0.2691`) | Greedy PD `-41.4324` (`hits=4`) | No-subgoal `-42.9733` | `3284.06` | PASS |
+| 4. **Cross-Domain Generalization** | VSA transfer `1.000`; ODE transfer `0.006490` (`55.80x`) | ODE scratch `0.362136` | VSA invariance `1.000` | `14.56` | PASS |
+| 5. **Metacognition** | PBWM Meta utility `0.6416` (`cost_weight=0.45`, `96.1%` cepat di familiar, `35.7%` di novel) | Random `0.3590` | Fast `0.5445` / Heavy `0.2563` | `661.60` | PASS |
+| 6. **Spiking-Decision Fusion** | Integrasi kausal `e-prop` ALIF `100.0%` (`w_spike=0.9796`, MSE `0.02097`) | No-spike abl `47.92%` | `abl_mse=1.0646` | `208.21` | PASS |
+| 7. **Targetless Self-Supervision** | Prediksi next-obs `0.007131` (100% target kosong, `413` langkah, `35` konsep) | Frozen `0.848371` | Tak terawasi `35` konsep | `99.92` | PASS |
+| 8. **Unforeseen Problem Solving** | Lingkungan *Latch+Wall* tak terprogram `rq_ret=-18.79` (`latch=1`, `dist=0.5899`, `sub=(-0.94,-1.15)`) | Greedy `-351.31` (`latch=0`) | No-subgoal `-41.34` | `6271.66` | PASS |
 
-Reproduksibilitas & Sanitizer: `ExactBitIdentical=true`, `MultiSeed=true`, `PeakTracked=1179.75 KB`, `VmRSS=8284 KB`, `tracked_live_bytes=0`, serta lolos pemeriksaan `-fsanitize=address,undefined` pada `test_stage1..6`, `test_stage8`, dan `stage11_cognitive_audit`.
+Reproduksibilitas & Sanitizer: `ExactBitIdentical=true`, `MultiSeed=true`, `PeakTracked=1705.69 KB`, `VmRSS=8184 KB`, `tracked_live_bytes=0`, serta lolos penuh `-fsanitize=address,undefined` (dengan *LeakSanitizer* aktif) pada `stage11_cognitive_audit` (**`147.92s`**, < 2.5 menit) dan `test_stage1..6` + `test_stage8` + `red_queen_lab` (**`42.89s`**).
 
 ---
 
 ## Cakupan & Batasan Ilmiah Saat Ini
 
 - **Belum Ada Pemahaman Bahasa Manusia Terbuka**: Siklus kognitif beroperasi pada observasi numerik, skalar *probe*, dan simbol VSA internal — bukan *Natural Language Processing* manusia bebas.
+- **Ruang Sintesis Simbolik & Dimensi**: Pencarian AST berjalan atas primitif aljabar dasar dan *scalar probe* 1D, sedangkan eksplorasi dunia tak terprogram memerlukan paparan awal ke area kritis dalam ruang berdimensi rendah hingga menengah.
 - **Pelatihan World Model**: `LatentWorldModel::learn_trajectory` memakai BPTT analitis + Adam untuk dinamika RSSM/CfC (bukan Transformer, namun tidak sepenuhnya lokal secara biologis seperti *Predictive Coding* dan *e-prop*).
 - **Peran Auditor Log**: `verify_lab_logs.py` memverifikasi integritas numerik, struktur laporan, kebebasan kebocoran memori, dan determinisme eksekusi — bukan pengganti peninjauan epistemologis oleh peneliti.
 

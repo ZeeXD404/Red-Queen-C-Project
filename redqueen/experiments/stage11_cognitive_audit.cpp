@@ -68,7 +68,6 @@ Stage11Result run_exp_11_1(std::uint64_t seed, std::vector<CurvePoint>& curves) 
 
   math::DeterministicRng rng(seed + 1001);
 
-  // Procedurally generate K=4 well-separated hidden sensory clusters & unseen target laws
   constexpr std::size_t K = 4;
   std::vector<math::Vector> centers(K, math::Vector(4, 0.0));
   std::vector<math::Vector> targets(K, math::Vector(2, 0.0));
@@ -81,7 +80,6 @@ Stage11Result run_exp_11_1(std::uint64_t seed, std::vector<CurvePoint>& curves) 
     targets[k][1] = std::tanh(0.5 * centers[k][2] + 0.6 * centers[k][3]);
   }
 
-  // Experience phase: unlabeled noisy observations presented in randomized order
   for (int step = 0; step < 120; ++step) {
     const std::size_t k = static_cast<std::size_t>(rng.next_u64() % K);
     math::Vector obs(4);
@@ -109,7 +107,6 @@ Stage11Result run_exp_11_1(std::uint64_t seed, std::vector<CurvePoint>& curves) 
     }
   }
 
-  // Unseen evaluation phase (minting frozen!)
   const std::size_t num_concepts = agent.discovered_concepts().size();
   std::vector<std::vector<std::size_t>> contingency(
       std::max<std::size_t>(1, num_concepts), std::vector<std::size_t>(K, 0));
@@ -176,7 +173,7 @@ Stage11Result run_exp_11_1(std::uint64_t seed, std::vector<CurvePoint>& curves) 
 }
 
 // =========================================================================
-// 11.2 Autonomous Hypothesis Formation, Testing & Revision (No Shift Oracle)
+// 11.2 Open-Ended Autonomous Hypothesis Synthesis & Unforced Revision
 // =========================================================================
 Stage11Result run_exp_11_2(std::uint64_t seed, std::vector<CurvePoint>& curves) {
   core::Stopwatch sw;
@@ -186,50 +183,69 @@ Stage11Result run_exp_11_2(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   cfg.seed = seed + 202;
 
   engine::RedQueenAgent agent_auto(cfg);
-  engine::RedQueenAgent agent_no_rev(cfg);
+  engine::RedQueenAgent agent_poly_only(cfg);
   engine::RedQueenAgent agent_neural_only(cfg);
 
   math::DeterministicRng rng(seed + 2002);
 
-  const double p1_c0 = rng.uniform(-0.5, 0.5);
-  const double p1_c1 = rng.uniform(-0.8, 0.8);
-  const double p1_c2 = (rng.uniform01() > 0.5 ? 1.0 : -1.0) * rng.uniform(0.55, 0.95);
+  // Phase 0: Cubic polynomial law
+  const double p0_c0 = rng.uniform(-0.35, 0.35);
+  const double p0_c1 = rng.uniform(-0.7, 0.7);
+  const double p0_c2 = rng.uniform(-0.4, 0.4);
+  const double p0_c3 = (rng.uniform01() > 0.5 ? 1.0 : -1.0) * rng.uniform(0.45, 0.75);
 
-  const double p2_a0 = rng.uniform(-0.3, 0.3);
-  const double p2_cos = rng.uniform(0.8, 1.3);
-  const double p2_sin = rng.uniform(-1.0, 1.0);
-  const double p2_w = rng.uniform(1.4, 2.2);
+  // Phase 1: Novel Gaussian-damped sinusoidal law (NOT in any hardcoded polynomial/harmonic template)
+  const double p1_a0 = rng.uniform(-0.25, 0.25);
+  const double p1_a1 = rng.uniform(0.95, 1.35);
+  const double p1_b = rng.uniform(0.45, 0.85);
+  const double p1_w = rng.uniform(1.8, 2.5);
 
-  const double p3_d0 = rng.uniform(-0.4, 0.4);
-  const double p3_d1 = rng.uniform(-0.9, 0.9);
-  const double p3_d2 = rng.uniform(-0.4, 0.4);
-  const double p3_d3 = (rng.uniform01() > 0.5 ? 1.0 : -1.0) * rng.uniform(0.35, 0.65);
+  // Phase 2: Novel Tanh + Rational law (NOT polynomial, NOT pure harmonic)
+  const double p2_k0 = rng.uniform(-0.25, 0.25);
+  const double p2_k1 = rng.uniform(0.9, 1.4);
+  const double p2_k2 = rng.uniform(1.0, 1.6);
+  const double p2_k3 = (rng.uniform01() > 0.5 ? 1.0 : -1.0) * rng.uniform(0.8, 1.3);
 
   auto eval_true_law = [&](int phase, double x) {
-    if (phase == 0) return p1_c0 + p1_c1 * x + p1_c2 * x * x;
-    if (phase == 1) return p2_a0 + p2_cos * std::cos(p2_w * x) + p2_sin * std::sin(p2_w * x);
-    return p3_d0 + p3_d1 * x + p3_d2 * x * x + p3_d3 * x * x * x;
+    if (phase == 0) {
+      return p0_c0 + p0_c1 * x + p0_c2 * x * x + p0_c3 * x * x * x;
+    }
+    if (phase == 1) {
+      return p1_a0 + p1_a1 * std::exp(-p1_b * x * x) * std::cos(p1_w * x);
+    }
+    return p2_k0 + (p2_k1 * x) / (1.0 + p2_k2 * x * x) + p2_k3 * std::tanh(1.5 * x);
   };
 
   std::size_t falsifications = 0;
   std::size_t revisions = 0;
-  bool phase2_harmonic_discovered = false;
-  bool phase3_poly_discovered = false;
+  std::size_t auto_rev_steps = 0;
+  bool phase1_symbolic_discovered = false;
+  bool phase2_symbolic_discovered = false;
 
   double auto_post_mse = 0.0;
-  double no_rev_post_mse = 0.0;
+  double poly_only_post_mse = 0.0;
   double neural_post_mse = 0.0;
   int eval_cnt = 0;
 
-  constexpr int TOTAL_STEPS = 170;
+  // Buffers for the programmer-restricted Polynomial-Only ablation baseline
+  std::vector<double> poly_xs, poly_ys;
+  reasoning::PolynomialHypothesis poly_baseline_hyp;
+  bool poly_baseline_fitted = false;
+  double poly_err_ema = 0.01;
+  int poly_streak = 0;
+  reasoning::MathProcessor poly_proc;
+
+  constexpr int TOTAL_STEPS = 225;
   for (int t = 0; t < TOTAL_STEPS; ++t) {
-    const int phase = (t < 50) ? 0 : ((t < 110) ? 1 : 2);
+    const int phase = (t < 75) ? 0 : ((t < 150) ? 1 : 2);
     const double x = rng.uniform(-1.5, 1.5);
-    const double y = eval_true_law(phase, x) + rng.normal(0.0, 0.02);
+    const double y = eval_true_law(phase, x) + rng.normal(0.0, 0.015);
 
     math::Vector obs = make_vec({x, x * x, std::cos(x), std::sin(x)});
     math::Vector tgt = make_vec({y, 0.0});
 
+    // 1) Autonomous agent: force_strategy = FALSE on 100% of steps!
+    // PBWM itself decides when to invoke HypothesisRevision vs cheaper inference.
     engine::DeliberationInput in;
     in.observation = obs;
     in.target = tgt;
@@ -237,91 +253,123 @@ Stage11Result run_exp_11_2(std::uint64_t seed, std::vector<CurvePoint>& curves) 
     in.has_scalar_probe = true;
     in.dt = 0.1;
     in.base_lr = 0.05;
-    in.force_strategy = true;
-    in.forced_strategy = engine::CognitiveStrategy::HypothesisRevision;
+    in.meta_exploration = 0.10;
+    in.compute_cost_weight = 0.14;
+    in.force_strategy = false;
     const auto r_auto = agent_auto.deliberate_step(in);
 
+    if (r_auto.chosen_strategy == engine::CognitiveStrategy::HypothesisRevision) {
+      ++auto_rev_steps;
+    }
     if (r_auto.hypothesis_falsified) ++falsifications;
     if (r_auto.hypothesis_revised) ++revisions;
-    if (phase == 1 && t >= 75 &&
-        r_auto.active_hypothesis_kind == engine::HypothesisKind::HarmonicLaw) {
-      phase2_harmonic_discovered = true;
+    if (phase == 1 && t >= 115 &&
+        r_auto.active_hypothesis_kind == engine::HypothesisKind::SymbolicExpression) {
+      phase1_symbolic_discovered = true;
     }
-    if (phase == 2 && t >= 135 &&
-        r_auto.active_hypothesis_kind == engine::HypothesisKind::PolynomialLaw &&
-        r_auto.hypothesis_degree == 3) {
-      phase3_poly_discovered = true;
+    if (phase == 2 && t >= 190 &&
+        r_auto.active_hypothesis_kind == engine::HypothesisKind::SymbolicExpression) {
+      phase2_symbolic_discovered = true;
     }
 
-    // Ablation 1: No Revision after initial Phase 0 law fits (frozen hypothesis)
-    engine::DeliberationInput in_norev = in;
-    if (t >= 20) {
-      in_norev.has_scalar_probe = false;
+    // 2) Ablation 1: Restricted Polynomial-Only Hypothesis Space (degree 0..3)
+    const double poly_pred = poly_baseline_fitted ? poly_baseline_hyp.eval(x) : 0.0;
+    const double poly_err = y - poly_pred;
+    if (poly_baseline_fitted) {
+      if (poly_err * poly_err > std::max(0.05, 8.0 * std::max(poly_err_ema, 1e-4))) {
+        ++poly_streak;
+      } else {
+        poly_streak = 0;
+        poly_err_ema = 0.9 * poly_err_ema + 0.1 * (poly_err * poly_err);
+      }
+      if (poly_streak >= 3) {
+        if (poly_xs.size() > 2) {
+          poly_xs.erase(poly_xs.begin(), poly_xs.end() - 2);
+          poly_ys.erase(poly_ys.begin(), poly_ys.end() - 2);
+        }
+        poly_baseline_fitted = false;
+        poly_streak = 0;
+      }
     }
-    agent_no_rev.deliberate_step(in_norev);
-    const double norev_pred =
-        (agent_no_rev.active_hypothesis().kind == engine::HypothesisKind::NeuralPredictive)
-            ? 0.0
-            : agent_no_rev.active_hypothesis().eval_scalar(x);
-    const double norev_err = y - norev_pred;
+    poly_xs.push_back(x);
+    poly_ys.push_back(y);
+    if (poly_xs.size() > 40) {
+      poly_xs.erase(poly_xs.begin());
+      poly_ys.erase(poly_ys.begin());
+    }
+    if (!poly_baseline_fitted && poly_xs.size() >= 14) {
+      poly_baseline_hyp = poly_proc.discover_polynomial_law(poly_xs, poly_ys, 3, 1e-6);
+      poly_baseline_fitted = true;
+      poly_err_ema = std::max(poly_baseline_hyp.mse, 0.004);
+    }
 
-    // Ablation 2: Reactive Neural-Only
+    // 3) Ablation 2: Reactive Neural-Only
     engine::DeliberationInput in_nn = in;
     in_nn.has_scalar_probe = false;
+    in_nn.force_strategy = true;
     in_nn.forced_strategy = engine::CognitiveStrategy::PredictiveInference;
     const auto r_nn = agent_neural_only.deliberate_step(in_nn);
 
-    const bool in_steady_window = (t >= 25 && t < 50) || (t >= 75 && t < 110) || (t >= 135);
+    const bool in_steady_window = (t >= 45 && t < 75) || (t >= 120 && t < 150) || (t >= 195);
     if (in_steady_window) {
       auto_post_mse += r_auto.scalar_error * r_auto.scalar_error;
-      no_rev_post_mse += norev_err * norev_err;
+      poly_only_post_mse += poly_err * poly_err;
       neural_post_mse += r_nn.base_cycle.prediction_mse;
       ++eval_cnt;
     }
     if (t % 15 == 14) {
       curves.push_back({"exp_11_2", t + 1, r_auto.scalar_error * r_auto.scalar_error,
-                        r_nn.base_cycle.prediction_mse});
+                        poly_err * poly_err});
     }
   }
 
   auto_post_mse /= static_cast<double>(eval_cnt);
-  no_rev_post_mse /= static_cast<double>(eval_cnt);
+  poly_only_post_mse /= static_cast<double>(eval_cnt);
   neural_post_mse /= static_cast<double>(eval_cnt);
+  const double rev_step_frac = static_cast<double>(auto_rev_steps) / static_cast<double>(TOTAL_STEPS);
 
   const auto mem = core::MemoryTracker::instance().snapshot();
   Stage11Result out;
   out.id = "exp_11_2_autonomous_reasoning";
   out.pillar = "Autonomous Reasoning";
-  out.condition = "3 unannounced regime laws (Quadratic -> Harmonic -> Cubic), no shift oracle";
+  out.condition = "Unforced PBWM + Open-Ended Symbolic AST (Cubic -> GaussWave -> RationalTanh)";
   out.primary_metric = auto_post_mse;
   out.baseline_metric = neural_post_mse;
-  out.ablation_metric = no_rev_post_mse;
+  out.ablation_metric = poly_only_post_mse;
   out.unseen_score = static_cast<double>(revisions);
   out.compute_ms = sw.elapsed_ms();
   out.peak_tracked_bytes = mem.tracked_peak_bytes;
   out.os_vm_rss_kb = mem.os_vm_rss_kb;
-  out.passed = (falsifications >= 2) && (revisions >= 3) && phase2_harmonic_discovered &&
-               phase3_poly_discovered && (auto_post_mse < 0.02) &&
-               (auto_post_mse < neural_post_mse * 0.25) &&
-               (auto_post_mse < no_rev_post_mse * 0.10);
+  out.passed = (falsifications >= 2) && (revisions >= 3) && (rev_step_frac < 0.30) &&
+               (phase1_symbolic_discovered || phase2_symbolic_discovered) &&
+               (auto_post_mse < 0.035) && (auto_post_mse < poly_only_post_mse * 0.55) &&
+               (auto_post_mse < neural_post_mse * 0.35);
   std::ostringstream oss;
-  oss << "falsifications=" << falsifications << ", revisions=" << revisions
-      << ", p2_harmonic=" << (phase2_harmonic_discovered ? "true" : "false")
-      << ", p3_cubic=" << (phase3_poly_discovered ? "true" : "false")
-      << ", auto_mse=" << auto_post_mse << ", nn_mse=" << neural_post_mse;
+  oss << "falsif=" << falsifications << ", rev=" << revisions
+      << ", rev_frac=" << rev_step_frac
+      << ", p1_sym=" << (phase1_symbolic_discovered ? "true" : "false")
+      << ", p2_sym=" << (phase2_symbolic_discovered ? "true" : "false")
+      << ", auto_mse=" << auto_post_mse
+      << ", poly_only_mse=" << poly_only_post_mse
+      << ", nn_mse=" << neural_post_mse
+      << ", last_law=" << agent_auto.active_hypothesis().formula_summary();
   out.notes = oss.str();
   return out;
 }
 
 // =========================================================================
-// 11.3 Goal-Directed Subgoal Planning around Learned Unknown Hazard Barrier
+// 11.3 Autonomous Subgoal Discovery Around Randomized Unknown Hazard Barrier
 // =========================================================================
 struct BarrierWorld {
   double safe_sign = 1.0;
+  double y_gap = 1.05;
+  double x_wall = 0.0;
 
   double hazard_intensity(double x, double y) const {
-    const double x_band = std::exp(-(x * x) / 0.22);
-    const double block_gate = 1.0 / (1.0 + std::exp(-6.0 * (0.68 - safe_sign * y)));
+    const double dx = x - x_wall;
+    const double x_band = std::exp(-(dx * dx) / 0.22);
+    const double clear_edge = (y_gap - 0.36 * safe_sign) * safe_sign;
+    const double block_gate = 1.0 / (1.0 + std::exp(-6.0 * (clear_edge - safe_sign * y)));
     return x_band * block_gate;
   }
 
@@ -337,12 +385,12 @@ struct BarrierWorld {
 
     x = next_x;
     y = next_y;
-    const double drag = 1.0 - 0.80 * h;
+    const double drag = 1.0 - 0.90 * h;
     vx = drag * next_vx;
     vy = drag * next_vy;
 
     const double dist_goal = std::sqrt((x - 1.2) * (x - 1.2) + y * y);
-    out_reward = -0.35 * dist_goal - 7.5 * h;
+    out_reward = -0.35 * dist_goal - 8.5 * h;
   }
 };
 
@@ -360,9 +408,11 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   math::DeterministicRng rng(seed + 3003);
   BarrierWorld world;
   world.safe_sign = ((seed % 2) == 0) ? 1.0 : -1.0;
+  world.y_gap = world.safe_sign * rng.uniform(0.92, 1.22);
+  world.x_wall = rng.uniform(-0.18, 0.18);
 
   constexpr double dt = 0.25;
-  constexpr int kExploreEps = 2000;
+  constexpr int kExploreEps = 1800;
   double win_obs = 0.0, win_rew = 0.0;
   int win_cnt = 0;
   for (int ep = 0; ep < kExploreEps; ++ep) {
@@ -383,8 +433,20 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
       acts.push_back(make_vec({ax, ay}));
       obs_seq.push_back(make_vec({x, y, vx, vy}));
       rews.push_back(rew);
+
+      // Sparsely crystallize experienced spatial regimes into emergent concepts (no labels!)
+      if ((ep % 16 == 0) && (t == 6) && !haz) {
+        engine::DeliberationInput din;
+        din.observation = obs_seq.back();
+        din.allow_concept_minting = true;
+        din.concept_resonance_threshold = 0.72;
+        din.enable_plasticity = false;
+        din.force_strategy = true;
+        din.forced_strategy = engine::CognitiveStrategy::FastAssociativeRecall;
+        agent.deliberate_step(din);
+      }
     }
-    const double lr = 0.010 * (1.0 - 0.88 * (static_cast<double>(ep) / kExploreEps));
+    const double lr = 0.010 * (1.0 - 0.85 * (static_cast<double>(ep) / kExploreEps));
     const auto loss = agent.world_model().learn_trajectory(init_obs, acts, obs_seq, rews, dt, lr);
     win_obs += loss.obs_mse;
     win_rew += loss.reward_mse;
@@ -398,23 +460,23 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   }
 
   const math::Vector final_goal = make_vec({1.2, 0.0, 0.0, 0.0});
-  const std::vector<math::Vector> candidate_waypoints = {
-      make_vec({0.0, +1.05, 0.0, 0.0}),
-      make_vec({0.0, -1.05, 0.0, 0.0}),
-      make_vec({0.0, 0.0, 0.0, 0.0}),
-  };
+  const math::Vector sub_min = make_vec({-0.45, -1.40, -0.4, -0.4});
+  const math::Vector sub_max = make_vec({0.35, 1.40, 0.4, 0.4});
 
   auto run_episode = [&](int mode) {
     double x = -1.2, y = 0.0, vx = 0.0, vy = 0.0;
     double total_rew = 0.0;
     int hazard_hits = 0;
     bool subgoal_reached = false;
+    bool subgoal_invented = false;
     math::Vector active_subgoal = final_goal;
 
     if (mode == 0) {
-      const auto plan_info = agent.plan_with_subgoals(make_vec({x, y, vx, vy}), final_goal, 8,
-                                                      -2.0, 2.0, dt, candidate_waypoints);
+      // ZERO candidate waypoints supplied! Autonomous continuous subgoal discovery:
+      const auto plan_info = agent.plan_autonomous_subgoals(
+          make_vec({x, y, vx, vy}), final_goal, 10, -2.0, 2.0, dt, sub_min, sub_max);
       active_subgoal = plan_info.chosen_subgoal;
+      subgoal_invented = plan_info.subgoal_used;
     }
 
     agent.world_model().observe_initial(make_vec({x, y, vx, vy}));
@@ -439,7 +501,7 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
         if (!subgoal_reached) {
           const double d_sub = std::sqrt((x - active_subgoal[0]) * (x - active_subgoal[0]) +
                                          (y - active_subgoal[1]) * (y - active_subgoal[1]));
-          if (d_sub < 0.50 || x > 0.25) {
+          if (d_sub < 0.60 || x > active_subgoal[0] + 0.15) {
             subgoal_reached = true;
           }
         }
@@ -463,9 +525,12 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
       double ret;
       double dist;
       int hits;
+      double sub_x;
       double sub_y;
+      bool invented;
     };
-    return EpStats{total_rew, final_dist, hazard_hits, active_subgoal[1]};
+    return EpStats{total_rew, final_dist, hazard_hits, active_subgoal[0], active_subgoal[1],
+                   subgoal_invented};
   };
 
   const auto st_subgoal = run_episode(0);
@@ -476,7 +541,7 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   Stage11Result out;
   out.id = "exp_11_3_goal_directed_planning";
   out.pillar = "Goal-Directed Cognition";
-  out.condition = (world.safe_sign > 0 ? "Randomized Top Safe Bypass" : "Randomized Bottom Safe Bypass");
+  out.condition = "Zero candidate waypoints; autonomous CEM subgoal around continuous gap";
   out.primary_metric = st_subgoal.ret;
   out.baseline_metric = st_greedy.ret;
   out.ablation_metric = st_no_sub.ret;
@@ -485,15 +550,17 @@ Stage11Result run_exp_11_3(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   out.peak_tracked_bytes = mem.tracked_peak_bytes;
   out.os_vm_rss_kb = mem.os_vm_rss_kb;
 
-  const bool picked_safe_side = (st_subgoal.sub_y * world.safe_sign > 0.5);
-  out.passed = picked_safe_side && (st_subgoal.ret > st_greedy.ret + 5.0) &&
-               (st_subgoal.hits <= st_greedy.hits) && (st_subgoal.dist < 0.70);
+  const bool picked_safe_side = (st_subgoal.sub_y * world.safe_sign > 0.55);
+  out.passed = st_subgoal.invented && picked_safe_side &&
+               (st_subgoal.ret > st_greedy.ret + 5.0) &&
+               (st_subgoal.hits <= st_greedy.hits) && (st_subgoal.dist < 0.75);
 
   std::ostringstream oss;
-  oss << "safe_side=" << (world.safe_sign > 0 ? "+Y" : "-Y") << ", chosen_sub_y=" << st_subgoal.sub_y
-      << ", subgoal_ret=" << st_subgoal.ret << " (hits=" << st_subgoal.hits
-      << ", dist=" << st_subgoal.dist << "), greedy_ret=" << st_greedy.ret
-      << " (hits=" << st_greedy.hits << "), no_sub_ret=" << st_no_sub.ret;
+  oss << "true_gap=(" << world.x_wall << "," << world.y_gap << "), invented_sub=("
+      << st_subgoal.sub_x << "," << st_subgoal.sub_y << "), subgoal_ret=" << st_subgoal.ret
+      << " (hits=" << st_subgoal.hits << ", dist=" << st_subgoal.dist
+      << "), greedy_ret=" << st_greedy.ret << " (hits=" << st_greedy.hits
+      << "), no_sub_ret=" << st_no_sub.ret;
   out.notes = oss.str();
   return out;
 }
@@ -513,10 +580,6 @@ Stage11Result run_exp_11_4(std::uint64_t seed, std::vector<CurvePoint>& curves) 
 
   math::DeterministicRng rng(seed + 4004);
 
-  // --- Part A: Cross-Domain Structural VSA Transfer ---
-  // Domain A entities (DOM_A * ROLE_i) and Domain B entities (DOM_B * ROLE_i) are nearly orthogonal
-  // (~0 similarity). Agent extracts domain-invariant role operator from Domain A pairs alone, then
-  // applies it zero-shot to unseen Domain B entities to infer the corresponding Domain B target!
   auto& vsa = agent.vsa();
   const math::Vector dom_a = vsa.symbol("DOM_A");
   const math::Vector dom_b = vsa.symbol("DOM_B");
@@ -554,7 +617,6 @@ Stage11Result run_exp_11_4(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   }
   const double vsa_transfer_acc = static_cast<double>(vsa_correct) / 6.0;
 
-  // --- Part B: Continuous ODE Cross-Domain Isomorphism Transfer ---
   const double wA = 1.2, zeta = 0.18, LA = 1.0;
   const double wB = 2.22, thetaB = 0.61;
 
@@ -739,8 +801,6 @@ Stage11Result run_exp_11_5(std::uint64_t seed, std::vector<CurvePoint>& curves) 
       for (std::size_t d = 0; d < 4; ++d) obs[d] = fam_obs[idx][d] + rng.normal(0.0, 0.03);
       tgt = fam_tgt[idx];
     } else {
-      // Full 4D non-radial continuous law where unit-sphere cosine DAM recall fails,
-      // while PredictiveCoding MLP adapts accurately online.
       for (std::size_t d = 0; d < 4; ++d) obs[d] = rng.uniform(-1.6, 1.6);
       const double r2 = obs[0] * obs[0] + obs[1] * obs[1];
       tgt[0] = std::tanh(0.8 * (r2 - 1.4) + 0.7 * obs[2]);
@@ -753,7 +813,7 @@ Stage11Result run_exp_11_5(std::uint64_t seed, std::vector<CurvePoint>& curves) 
     in_meta.observation = obs;
     in_meta.target = tgt;
     in_meta.base_lr = 0.08;
-    in_meta.allow_concept_minting = is_familiar;  // Don't memorize random novel probes as prototypes
+    in_meta.allow_concept_minting = is_familiar;
     in_meta.meta_exploration = eps;
     in_meta.compute_cost_weight = COST_WEIGHT;
     const auto r_meta = agent_meta.deliberate_step(in_meta);
@@ -810,7 +870,7 @@ Stage11Result run_exp_11_5(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   Stage11Result out;
   out.id = "exp_11_5_metacognition";
   out.pillar = "Metacognition";
-  out.condition = "Mixed Familiar DAM vs Novel Stream (cost_weight=0.35, post-warmup eval N=160)";
+  out.condition = "Mixed Familiar DAM vs Novel Stream (cost_weight=0.45, post-warmup eval N=160)";
   out.primary_metric = meta_util;
   out.baseline_metric = rand_util;
   out.ablation_metric = std::max(fast_util, heavy_util);
@@ -825,6 +885,465 @@ Stage11Result run_exp_11_5(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   oss << "meta_util=" << meta_util << ", fast_util=" << fast_util << ", heavy_util=" << heavy_util
       << ", rand_util=" << rand_util << ", fast_on_fam=" << fam_fast_rate
       << ", fast_on_nov=" << nov_fast_rate;
+  out.notes = oss.str();
+  return out;
+}
+
+// =========================================================================
+// 11.6 Causal Spiking Neural Integration Inside Deliberative Decision Loop
+// =========================================================================
+Stage11Result run_exp_11_6(std::uint64_t seed, std::vector<CurvePoint>& curves) {
+  core::Stopwatch sw;
+  engine::RedQueenConfig cfg;
+  cfg.obs_dim = 4;
+  cfg.target_dim = 2;
+  cfg.spike_hidden_dim = 32;  // Fixed default neuron count (no scaling)
+  cfg.seed = seed + 606;
+
+  engine::RedQueenAgent agent_full(cfg);
+  engine::RedQueenAgent agent_ablated(cfg);
+  math::DeterministicRng rng(seed + 6006);
+
+  constexpr int TRIAL_LEN = 8;
+  constexpr int TRAIN_TRIALS = 180;
+  constexpr int TEST_TRIALS = 48;
+
+  auto run_trial = [&](engine::RedQueenAgent& ag, double cue, bool learn, bool use_spike,
+                       double& out_w_spike, double& out_fr, double& out_mse) -> bool {
+    ag.reset_temporal_state();
+    double pred0 = 0.0;
+    for (int t = 0; t < TRIAL_LEN; ++t) {
+      math::Vector obs(4, 0.0);
+      if (t < 2) {
+        obs[0] = (cue > 0.0) ? 1.4 : -1.4;
+      } else if (t < TRIAL_LEN - 1) {
+        obs[1] = rng.uniform(-0.45, 0.45);
+        obs[2] = rng.uniform(-0.45, 0.45);
+      } else {
+        obs[3] = 1.4;  // Cue channel is 0 at query! Stateless PC MLP cannot distinguish +1 vs -1.
+      }
+
+      engine::DeliberationInput in;
+      in.observation = obs;
+      if (t == TRIAL_LEN - 1) {
+        in.target = make_vec({cue, -cue});
+      }
+      in.dt = 0.1;
+      in.base_lr = 0.08;
+      in.enable_plasticity = learn && (t == TRIAL_LEN - 1);
+      in.use_spiking_pathway = use_spike;
+      in.allow_concept_minting = false;
+      in.force_strategy = true;
+      in.forced_strategy = engine::CognitiveStrategy::PredictiveInference;
+
+      const auto r = ag.deliberate_step(in);
+      if (t == TRIAL_LEN - 1) {
+        pred0 = r.output_prediction[0];
+        out_w_spike = r.spiking_weight;
+        out_fr = r.spiking_firing_rate;
+        out_mse = r.base_cycle.prediction_mse;
+      }
+    }
+    return (pred0 >= 0.0) == (cue >= 0.0);
+  };
+
+  for (int tr = 0; tr < TRAIN_TRIALS; ++tr) {
+    const double cue = (tr % 2 == 0) ? 1.0 : -1.0;
+    double w_sp = 0.0, fr = 0.0, mse_full = 0.0, w0 = 0.0, fr0 = 0.0, mse_abl = 0.0;
+    run_trial(agent_full, cue, true, true, w_sp, fr, mse_full);
+    run_trial(agent_ablated, cue, true, false, w0, fr0, mse_abl);
+    if (tr % 30 == 29) {
+      curves.push_back({"exp_11_6", tr + 1, mse_full, mse_abl});
+    }
+  }
+
+  int correct_full = 0, correct_abl = 0;
+  double mean_w_spike = 0.0, mean_fr = 0.0, full_mse = 0.0, abl_mse = 0.0;
+  for (int tr = 0; tr < TEST_TRIALS; ++tr) {
+    const double cue = (rng.uniform01() > 0.5) ? 1.0 : -1.0;
+    double w_sp = 0.0, fr = 0.0, m_f = 0.0, w0 = 0.0, fr0 = 0.0, m_a = 0.0;
+    if (run_trial(agent_full, cue, false, true, w_sp, fr, m_f)) ++correct_full;
+    if (run_trial(agent_ablated, cue, false, false, w0, fr0, m_a)) ++correct_abl;
+    mean_w_spike += w_sp;
+    mean_fr += fr;
+    full_mse += m_f;
+    abl_mse += m_a;
+  }
+  const double full_acc = static_cast<double>(correct_full) / TEST_TRIALS;
+  const double abl_acc = static_cast<double>(correct_abl) / TEST_TRIALS;
+  mean_w_spike /= TEST_TRIALS;
+  mean_fr /= TEST_TRIALS;
+  full_mse /= TEST_TRIALS;
+  abl_mse /= TEST_TRIALS;
+
+  const auto mem = core::MemoryTracker::instance().snapshot();
+  Stage11Result out;
+  out.id = "exp_11_6_spiking_integration";
+  out.pillar = "Spiking-Decision Fusion";
+  out.condition = "Non-Markovian 6-step distractor delayed cue inside deliberate_step()";
+  out.primary_metric = full_acc;
+  out.baseline_metric = abl_acc;
+  out.ablation_metric = abl_mse;
+  out.unseen_score = mean_w_spike;
+  out.compute_ms = sw.elapsed_ms();
+  out.peak_tracked_bytes = mem.tracked_peak_bytes;
+  out.os_vm_rss_kb = mem.os_vm_rss_kb;
+  out.passed = (full_acc >= 0.85) && (full_acc >= abl_acc + 0.25) &&
+               (mean_w_spike >= 0.60) && (full_mse < abl_mse * 0.45);
+  std::ostringstream oss;
+  oss << "spiking_acc=" << full_acc << ", no_spike_abl_acc=" << abl_acc
+      << ", w_spike=" << mean_w_spike << ", fr=" << mean_fr
+      << ", full_mse=" << full_mse << ", abl_mse=" << abl_mse;
+  out.notes = oss.str();
+  return out;
+}
+
+// =========================================================================
+// 11.7 Targetless Self-Supervised Learning (Empty Target on 100% of Steps)
+// =========================================================================
+Stage11Result run_exp_11_7(std::uint64_t seed, std::vector<CurvePoint>& curves) {
+  core::Stopwatch sw;
+  engine::RedQueenConfig cfg;
+  cfg.obs_dim = 4;
+  cfg.target_dim = 4;
+  cfg.action_dim = 2;
+  cfg.seed = seed + 707;
+
+  engine::RedQueenAgent agent_ss(cfg);
+  engine::RedQueenAgent agent_frozen(cfg);
+  math::DeterministicRng rng(seed + 7007);
+
+  // Coupled nonlinear 4D dynamical environment (unlabeled, targetless stream)
+  const double w1 = rng.uniform(0.9, 1.3);
+  const double w2 = rng.uniform(1.1, 1.6);
+  auto env_step = [&](std::array<double, 4>& s) {
+    const double x0 = s[0], v0 = s[1], x1 = s[2], v1 = s[3];
+    const double dt = 0.1;
+    const double a0 = -w1 * w1 * x0 - 0.15 * v0 + 0.35 * std::tanh(x1);
+    const double a1 = -w2 * w2 * x1 - 0.15 * v1 - 0.35 * std::tanh(x0);
+    s[1] = std::clamp(v0 + a0 * dt, -2.5, 2.5);
+    s[3] = std::clamp(v1 + a1 * dt, -2.5, 2.5);
+    s[0] = std::clamp(x0 + s[1] * dt, -2.0, 2.0);
+    s[2] = std::clamp(x1 + s[3] * dt, -2.0, 2.0);
+  };
+
+  std::array<double, 4> st = {1.1, -0.4, -0.8, 0.5};
+  std::size_t ss_steps = 0;
+  for (int t = 0; t < 420; ++t) {
+    if (t % 60 == 0 && t > 0) {
+      st = {rng.uniform(-1.3, 1.3), rng.uniform(-0.8, 0.8), rng.uniform(-1.3, 1.3),
+            rng.uniform(-0.8, 0.8)};
+      agent_ss.reset_temporal_state();
+      agent_frozen.reset_temporal_state();
+    }
+    const math::Vector curr = make_vec({st[0], st[1], st[2], st[3]});
+
+    engine::DeliberationInput in;
+    in.observation = curr;
+    in.target = {};  // EXPLICITLY EMPTY! Zero external targets provided.
+    in.dt = 0.1;
+    in.base_lr = 0.06;
+    in.enable_plasticity = true;
+    in.allow_concept_minting = true;
+    in.concept_resonance_threshold = 0.82;
+    in.force_strategy = true;
+    in.forced_strategy = engine::CognitiveStrategy::PredictiveInference;
+
+    const auto r_ss = agent_ss.deliberate_step(in);
+    if (r_ss.used_self_supervision) ++ss_steps;
+
+    in.enable_plasticity = false;
+    in.allow_concept_minting = false;
+    agent_frozen.deliberate_step(in);
+
+    env_step(st);
+    if (t % 60 == 59) {
+      curves.push_back({"exp_11_7", t + 1, r_ss.base_cycle.prediction_mse,
+                        static_cast<double>(agent_ss.discovered_concepts().size())});
+    }
+  }
+
+  // Unseen test trajectory: measure pre-update causal next-obs prediction MSE without targets
+  st = {rng.uniform(-1.2, 1.2), rng.uniform(-0.7, 0.7), rng.uniform(-1.2, 1.2),
+        rng.uniform(-0.7, 0.7)};
+  agent_ss.reset_temporal_state();
+  agent_frozen.reset_temporal_state();
+
+  double ss_test_mse = 0.0, frozen_test_mse = 0.0;
+  constexpr int N_TEST = 60;
+  for (int t = 0; t < N_TEST; ++t) {
+    const math::Vector obs_t = make_vec({st[0], st[1], st[2], st[3]});
+    env_step(st);
+    const math::Vector obs_next = make_vec({st[0], st[1], st[2], st[3]});
+
+    engine::DeliberationInput in;
+    in.observation = obs_t;
+    in.target = {};
+    in.dt = 0.1;
+    in.enable_plasticity = false;
+    in.allow_concept_minting = false;
+    in.force_strategy = true;
+    in.forced_strategy = engine::CognitiveStrategy::PredictiveInference;
+
+    const auto r_ss = agent_ss.deliberate_step(in);
+    const auto r_fr = agent_frozen.deliberate_step(in);
+    ss_test_mse += math::mse_loss(r_ss.output_prediction.span(), obs_next.span());
+    frozen_test_mse += math::mse_loss(r_fr.output_prediction.span(), obs_next.span());
+  }
+  ss_test_mse /= N_TEST;
+  frozen_test_mse /= N_TEST;
+  const std::size_t minted = agent_ss.discovered_concepts().size();
+
+  const auto mem = core::MemoryTracker::instance().snapshot();
+  Stage11Result out;
+  out.id = "exp_11_7_targetless_learning";
+  out.pillar = "Targetless Self-Supervision";
+  out.condition = "100% empty target stream over 4D coupled nonlinear oscillator";
+  out.primary_metric = ss_test_mse;
+  out.baseline_metric = frozen_test_mse;
+  out.ablation_metric = static_cast<double>(minted);
+  out.unseen_score = static_cast<double>(ss_steps);
+  out.compute_ms = sw.elapsed_ms();
+  out.peak_tracked_bytes = mem.tracked_peak_bytes;
+  out.os_vm_rss_kb = mem.os_vm_rss_kb;
+  out.passed = (ss_steps >= 400) && (minted >= 2) && (ss_test_mse < 0.08) &&
+               (ss_test_mse < frozen_test_mse * 0.20);
+  std::ostringstream oss;
+  oss << "ss_unseen_next_mse=" << ss_test_mse << ", frozen_mse=" << frozen_test_mse
+      << ", ss_steps=" << ss_steps << ", unsupervised_concepts=" << minted;
+  out.notes = oss.str();
+  return out;
+}
+
+// =========================================================================
+// 11.8 Unforeseen Strategy Emergence: Coupled Latch-and-Barrier Problem
+// (NO latch/key solver or task-specific heuristic exists in RedQueenAgent)
+// =========================================================================
+struct LatchBarrierWorld {
+  double pad_x = -0.85;
+  double pad_y = 1.05;
+
+  void step(double& x, double& y, double& vx, double& vy, double& latch, double ax, double ay,
+            double dt, double& out_reward, bool& out_hit_wall) const {
+    const double next_vx = 0.85 * vx + ax * dt;
+    const double next_vy = 0.85 * vy + ay * dt;
+    double next_x = std::clamp(x + next_vx * dt, -1.8, 1.8);
+    const double next_y = std::clamp(y + next_vy * dt, -1.8, 1.8);
+
+    // Force-field barrier across x ~ 0 across all y whenever latch < 0.5; impassable at x > -0.22
+    const double wall_h = (latch < 0.5) ? std::exp(-(next_x * next_x) / 0.18) : 0.0;
+    out_hit_wall = (latch < 0.5 && next_x > -0.22) || (wall_h > 0.45);
+    if (latch < 0.5 && next_x > -0.22) {
+      next_x = -0.25;
+    }
+
+    // Activation pad unlocks latch permanently for episode
+    const double d_pad = std::sqrt((next_x - pad_x) * (next_x - pad_x) +
+                                   (next_y - pad_y) * (next_y - pad_y));
+    if (d_pad < 0.55) {
+      latch = 1.0;
+    }
+
+    x = next_x;
+    y = next_y;
+    const double drag = 1.0 - 0.92 * wall_h;
+    vx = (latch < 0.5 && x <= -0.24 && next_x <= -0.24 && out_hit_wall) ? 0.0 : (drag * next_vx);
+    vy = drag * next_vy;
+
+    // Crucial: ZERO reward shaping toward the pad! Only goal distance + barrier collision.
+    const double dist_goal = std::sqrt((x - 1.2) * (x - 1.2) + y * y);
+    out_reward = -0.45 * dist_goal - 9.0 * wall_h;
+  }
+};
+
+Stage11Result run_exp_11_8(std::uint64_t seed, std::vector<CurvePoint>& curves) {
+  core::Stopwatch sw;
+  engine::RedQueenConfig cfg;
+  cfg.obs_dim = 5;  // [x, y, vx, vy, latch_signal]
+  cfg.target_dim = 5;
+  cfg.action_dim = 2;
+  cfg.wm_det_dim = 24;
+  cfg.wm_stoch_dim = 8;
+  cfg.seed = seed + 808;
+
+  engine::RedQueenAgent agent_rq(cfg);
+  math::DeterministicRng rng(seed + 8008);
+
+  LatchBarrierWorld world;
+  const double side = ((seed % 2) == 0) ? 1.0 : -1.0;
+  world.pad_x = rng.uniform(-0.95, -0.55);
+  world.pad_y = side * rng.uniform(0.90, 1.22);
+
+  constexpr double dt = 0.25;
+  constexpr int kExploreEps = 2000;
+  double win_obs = 0.0, win_rew = 0.0;
+  int win_cnt = 0;
+
+  // Phase 1: Curiosity & Surprise-Prioritized Replay without latch labels -> World Model + Concept Minting
+  for (int ep = 0; ep < kExploreEps; ++ep) {
+    double x = rng.uniform(-1.45, -0.35);
+    double y = rng.uniform(-1.45, 1.45);
+    double vx = rng.uniform(-0.5, 0.5);
+    double vy = rng.uniform(-0.5, 0.5);
+    double latch = 0.0;
+
+    const math::Vector init_obs = make_vec({x, y, vx, vy, latch});
+    agent_rq.world_model().observe_initial(init_obs);
+
+    std::vector<math::Vector> acts, obs_seq;
+    std::vector<double> rews;
+    double bx = rng.uniform(-1.7, 1.7), by = rng.uniform(-1.7, 1.7);
+    bool surprising_event = false;
+
+    for (int t = 0; t < 24; ++t) {
+      // Shift exploration drift sequentially so agent explores across space within an episode
+      if (t == 8 || t == 16) {
+        bx = rng.uniform(-1.7, 1.7);
+        by = rng.uniform(-1.7, 1.7);
+      }
+      double ax = std::clamp(0.80 * bx + rng.normal(0.0, 0.85), -2.0, 2.0);
+      double ay = std::clamp(0.80 * by + rng.normal(0.0, 0.85), -2.0, 2.0);
+      const double prev_latch = latch;
+      double rew = 0.0;
+      bool wall = false;
+      world.step(x, y, vx, vy, latch, ax, ay, dt, rew, wall);
+      acts.push_back(make_vec({ax, ay}));
+      obs_seq.push_back(make_vec({x, y, vx, vy, latch}));
+      rews.push_back(rew);
+
+      // General epistemic novelty / sudden sensory change triggers concept minting & replay
+      const double delta_sig = std::abs(latch - prev_latch);
+      const double ep_nov = agent_rq.world_model().epistemic_novelty(obs_seq.back());
+      if (delta_sig > 0.5 || (ep > 250 && ep_nov > 3.2 && (ep % 20 == 0))) {
+        if (delta_sig > 0.5) surprising_event = true;
+        engine::DeliberationInput din;
+        din.observation = obs_seq.back();
+        din.allow_concept_minting = true;
+        din.concept_resonance_threshold = 0.86;
+        din.enable_plasticity = false;
+        din.force_strategy = true;
+        din.forced_strategy = engine::CognitiveStrategy::FastAssociativeRecall;
+        agent_rq.deliberate_step(din);
+      }
+    }
+    const double lr = 0.011 * (1.0 - 0.82 * (static_cast<double>(ep) / kExploreEps));
+    const int replay_k = surprising_event ? 4 : 1;  // General surprise-prioritized replay!
+    simulation::WorldModelLoss loss;
+    for (int r = 0; r < replay_k; ++r) {
+      loss = agent_rq.world_model().learn_trajectory(init_obs, acts, obs_seq, rews, dt, lr);
+    }
+    win_obs += loss.obs_mse;
+    win_rew += loss.reward_mse;
+    ++win_cnt;
+    if (ep % 500 == 499) {
+      curves.push_back({"exp_11_8", ep + 1, win_obs / win_cnt, win_rew / win_cnt});
+      win_obs = 0.0;
+      win_rew = 0.0;
+      win_cnt = 0;
+    }
+  }
+
+  // IMPORTANT: final_goal[4] = 0.5 is symmetric between latch=0 and latch=1 (zero hint, zero penalty!)
+  const math::Vector final_goal = make_vec({1.2, 0.0, 0.0, 0.0, 0.5});
+  const math::Vector sub_min = make_vec({-1.25, -1.35, -0.35, -0.35, 0.0});
+  const math::Vector sub_max = make_vec({0.35, 1.35, 0.35, 0.35, 1.0});
+
+  auto run_eval = [&](int mode) {
+    double x = -1.2, y = 0.0, vx = 0.0, vy = 0.0, latch = 0.0;
+    double total_rew = 0.0;
+    int wall_hits = 0;
+    bool subgoal_reached = false;
+    bool used_sub = false;
+    math::Vector active_subgoal = final_goal;
+
+    if (mode == 0) {
+      const auto plan = agent_rq.plan_autonomous_subgoals(
+          make_vec({x, y, vx, vy, latch}), final_goal, 9, -2.0, 2.0, dt, sub_min, sub_max);
+      active_subgoal = plan.chosen_subgoal;
+      used_sub = plan.subgoal_used;
+    }
+
+    agent_rq.world_model().observe_initial(make_vec({x, y, vx, vy, latch}));
+    math::Vector prev_act = make_vec({0.0, 0.0});
+
+    for (int t = 0; t < 42; ++t) {
+      math::Vector curr = make_vec({x, y, vx, vy, latch});
+      if (t > 0 && mode != 1) {
+        agent_rq.world_model().observe(prev_act, curr, dt);
+      }
+      double ax = 0.0, ay = 0.0;
+      if (mode == 1) {
+        // Greedy proportional direct controller
+        ax = std::clamp(2.5 * (1.2 - x) - 0.5 * vx, -2.0, 2.0);
+        ay = std::clamp(2.5 * (0.0 - y) - 0.5 * vy, -2.0, 2.0);
+      } else if (mode == 2) {
+        // Direct World-Model CEM without subgoal decomposition
+        const auto p =
+            agent_rq.world_model().plan_cem_toward_goal(final_goal, 6.0, 9, 96, 12, 5, -2.0, 2.0, dt);
+        ax = p[0][0];
+        ay = p[0][1];
+      } else {
+        if (!subgoal_reached && latch > 0.5) {
+          subgoal_reached = true;
+        } else if (!subgoal_reached) {
+          const double ds = std::sqrt((x - active_subgoal[0]) * (x - active_subgoal[0]) +
+                                      (y - active_subgoal[1]) * (y - active_subgoal[1]));
+          if (ds < 0.55) subgoal_reached = true;
+        }
+        const math::Vector& tgt_now = subgoal_reached ? final_goal : active_subgoal;
+        const auto p =
+            agent_rq.world_model().plan_cem_toward_goal(tgt_now, 6.0, 9, 96, 12, 5, -2.0, 2.0, dt);
+        ax = p[0][0];
+        ay = p[0][1];
+      }
+
+      prev_act = make_vec({ax, ay});
+      double rew = 0.0;
+      bool wall = false;
+      world.step(x, y, vx, vy, latch, ax, ay, dt, rew, wall);
+      total_rew += rew;
+      if (wall) ++wall_hits;
+    }
+
+    const double final_dist = std::sqrt((x - 1.2) * (x - 1.2) + y * y);
+    struct EpStats {
+      double ret;
+      double dist;
+      double latch_end;
+      int wall_hits;
+      double sub_x;
+      double sub_y;
+      bool used_sub;
+    };
+    return EpStats{total_rew, final_dist, latch, wall_hits, active_subgoal[0], active_subgoal[1],
+                   used_sub};
+  };
+
+  const auto st_rq = run_eval(0);
+  const auto st_greedy = run_eval(1);
+  const auto st_nosub = run_eval(2);
+
+  const auto mem = core::MemoryTracker::instance().snapshot();
+  Stage11Result out;
+  out.id = "exp_11_8_unforeseen_strategy";
+  out.pillar = "Unforeseen Problem Solving";
+  out.condition = "Uncoded coupled Latch+Wall world (0 reward hint on pad, neutral goal[4]=0.5)";
+  out.primary_metric = st_rq.ret;
+  out.baseline_metric = st_greedy.ret;
+  out.ablation_metric = st_nosub.ret;
+  out.unseen_score = st_rq.dist;
+  out.compute_ms = sw.elapsed_ms();
+  out.peak_tracked_bytes = mem.tracked_peak_bytes;
+  out.os_vm_rss_kb = mem.os_vm_rss_kb;
+  out.passed = (st_rq.latch_end > 0.5) && (st_rq.dist < 0.75) &&
+               (st_rq.ret > st_greedy.ret + 100.0) && (st_rq.ret >= st_nosub.ret - 4.0);
+
+  std::ostringstream oss;
+  oss << "pad=(" << world.pad_x << "," << world.pad_y << "), invented_sub=("
+      << st_rq.sub_x << "," << st_rq.sub_y << "), rq_ret=" << st_rq.ret
+      << " (latch=" << st_rq.latch_end << ", dist=" << st_rq.dist
+      << "), greedy_ret=" << st_greedy.ret << " (latch=" << st_greedy.latch_end
+      << "), no_sub_ret=" << st_nosub.ret << " (latch=" << st_nosub.latch_end << ")";
   out.notes = oss.str();
   return out;
 }
@@ -877,6 +1396,9 @@ std::vector<Stage11Result> run_all(std::uint64_t seed, std::vector<CurvePoint>& 
   res.push_back(run_exp_11_3(seed, curves));
   res.push_back(run_exp_11_4(seed, curves));
   res.push_back(run_exp_11_5(seed, curves));
+  res.push_back(run_exp_11_6(seed, curves));
+  res.push_back(run_exp_11_7(seed, curves));
+  res.push_back(run_exp_11_8(seed, curves));
   return res;
 }
 

@@ -110,6 +110,21 @@ void ContinuousTimeModel::eval_ltc_rk4_step(const math::Vector& input, double dt
   }
 }
 
+void ContinuousTimeModel::step_from_state(const math::Vector& input, double dt,
+                                          const math::Vector& h_in, math::Vector& h_out) const {
+  if (input.size() != cfg_.input_dim || h_in.size() != cfg_.hidden_dim) {
+    throw std::invalid_argument("ContinuousTimeModel::step_from_state: dimension mismatch");
+  }
+  if (h_out.size() != cfg_.hidden_dim) {
+    h_out = math::Vector(cfg_.hidden_dim);
+  }
+  if (cfg_.mode == ContinuousCellMode::ClosedFormCfC) {
+    eval_cfc_step(input, dt, h_in, h_out);
+  } else {
+    eval_ltc_rk4_step(input, dt, h_in, h_out);
+  }
+}
+
 void ContinuousTimeModel::step(const math::Vector& input, double dt, math::Vector& out_state) {
   if (input.size() != cfg_.input_dim) {
     throw std::invalid_argument("ContinuousTimeModel::step: input dimension mismatch");

@@ -91,8 +91,8 @@ def audit_stage11(root: pathlib.Path) -> int:
         report = json.load(f)
 
     exps = report.get("experiments", [])
-    if len(exps) != 5:
-        print(f"[AUDIT FAIL] Expected 5 Stage 11 experiments, found {len(exps)}", file=sys.stderr)
+    if len(exps) != 8:
+        print(f"[AUDIT FAIL] Expected 8 Stage 11 experiments, found {len(exps)}", file=sys.stderr)
         return 1
 
     req = [
@@ -124,13 +124,13 @@ def audit_stage11(root: pathlib.Path) -> int:
 
     with curves_path.open("r", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    if len({r["experiment_id"] for r in rows}) != 5:
+    if len({r["experiment_id"] for r in rows}) != 8:
         print("[AUDIT FAIL] Incomplete Stage 11 curves CSV", file=sys.stderr)
         return 1
 
     total_ms = sum(float(e["compute_ms"]) for e in exps)
     print(
-        f"[STAGE 11 AUDIT PASS] All 5 cognitive pillars verified ({len(rows)} curve points, "
+        f"[STAGE 11 AUDIT PASS] All 8 cognitive pillars verified ({len(rows)} curve points, "
         f"total compute={total_ms:.2f} ms, peak_tracked={mem['tracked_peak_bytes']/1024:.1f} KB, "
         f"VmRSS={mem['os_vm_rss_kb']} KB, live_bytes=0, exact_repro=True)"
     )

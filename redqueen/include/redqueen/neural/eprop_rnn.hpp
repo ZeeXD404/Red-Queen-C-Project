@@ -40,6 +40,9 @@ class EpropRecurrentNetwork {
   double step_and_learn(const math::Vector& input, const math::Vector& target, bool apply_update,
                         double lr_rec, double lr_out);
 
+  // Applies three-factor local plasticity using the state & eligibility traces from the most recent step().
+  double learn_after_step(const math::Vector& target, double lr_rec, double lr_out);
+
   double last_firing_rate() const noexcept { return last_firing_rate_; }
   const EpropConfig& config() const noexcept { return cfg_; }
 
