@@ -1,4 +1,5 @@
 #include "redqueen/control/cognitive_controller.hpp"
+#include "redqueen/core/fingerprint.hpp"
 #include "redqueen/core/memory_arena.hpp"
 #include "redqueen/core/profiler.hpp"
 #include "redqueen/engine/red_queen_agent.hpp"
@@ -449,8 +450,10 @@ ExperimentResult run_exp_c(std::vector<LabCurveRow>& curves) {
 
     double m_mac = 0.0, m_nomac = 0.0, m_p1d = 0.0;
     for (std::size_t i = 0; i < xs2_ood.size(); ++i) {
-      const double pm = hyp2_macro.eval_mv(xs2_ood[i], &mp_macro.macro_library());
-      const double pnm = hyp2_nomacro.eval_mv(xs2_ood[i], &mp_nomacro.macro_library());
+      const double pm =
+          hyp2_macro.eval_mv(xs2_ood[i], &mp_macro.macro_library(), &mp_macro.learned_operators());
+      const double pnm = hyp2_nomacro.eval_mv(xs2_ood[i], &mp_nomacro.macro_library(),
+                                              &mp_nomacro.learned_operators());
       const double pp = hyp2_poly1d.eval(xs2_ood[i][0]);
       m_mac += (pm - ys2_ood[i]) * (pm - ys2_ood[i]);
       m_nomac += (pnm - ys2_ood[i]) * (pnm - ys2_ood[i]);
@@ -1348,10 +1351,16 @@ int main(int argc, char** argv) {
   }
 
   const auto mem = core::MemoryTracker::instance().snapshot();
+  const auto fp = core::ExperimentFingerprint::capture(
+      "reengineering_lab",
+      full_mode ? "mode=full (exp_a..exp_g 20-seed sweep)" : "mode=quick (exp_a..exp_g 6-seed)",
+      "exp_a..exp_f + exp_g(seeds 9001+si*17)",
+      {9001ULL, 9018ULL, 9035ULL, 9052ULL});
   {
     std::ofstream js("logs/reengineering_report.json");
     js << std::setprecision(8);
     js << "{\n";
+    js << fp.to_json("  ") << ",\n";
     js << "  \"exact_reproducibility\": " << (exact_repro ? "true" : "false") << ",\n";
     js << "  \"passed_experiments\": " << passed_exps << ",\n";
     js << "  \"total_experiments\": " << results.size() << ",\n";
@@ -1385,6 +1394,8 @@ int main(int argc, char** argv) {
     js << "}\n";
   }
 
+  std::cout << "[FINGERPRINT] source=" << fp.source_hash << ", bin=" << fp.binary_hash
+            << ", fp_contract=" << fp.fp_contract << ", flags=" << fp.compiler_flags << "\n";
   std::cout << "[REENGINEERING LAB SUMMARY] Passed=" << passed_exps << "/" << results.size()
             << ", ExactBitIdentical=" << (exact_repro ? "true" : "false")
             << ", TotalComputeMs=" << total_ms << ", PeakTrackedKB=" << (peak_b / 1024.0)

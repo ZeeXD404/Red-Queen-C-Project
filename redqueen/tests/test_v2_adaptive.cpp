@@ -492,6 +492,155 @@ void test_autonomous_runtime_channel_expansion() {
             << ", active_rep=" << ag.representation().active_dim() << ")\n";
 }
 
+void test_point_risk_and_reward_calibration() {
+  simulation::WorldModelConfig cfg;
+  cfg.obs_dim = 4;  // [x, y, vx, vy]
+  cfg.action_dim = 2;
+  cfg.seed = 7711;
+  simulation::LatentWorldModel wm(cfg);
+
+  auto mk = [](double x, double y, double vx, double vy) {
+    math::Vector v(4, 0.0);
+    v[0] = x; v[1] = y; v[2] = vx; v[3] = vy;
+    return v;
+  };
+  math::Vector a(2, 0.0);
+  // Record normal transitions and localized hazard transitions
+  for (int i = 0; i < 12; ++i) {
+    const double t = 0.1 * i;
+    wm.record_transition(mk(-1.0 + t, -1.0, 0.2, 0.0), a, mk(-0.9 + t, -1.0, 0.2, 0.0), -0.5);
+  }
+  wm.record_transition(mk(0.0, 0.0, 0.0, 0.0), a, mk(0.0, 0.0, 0.0, 0.0), -10.0);
+  assert(wm.has_hazard_samples());
+  const double r_haz = wm.estimate_point_risk(mk(0.0, 0.0, 0.0, 0.0));
+  const double r_far = wm.estimate_point_risk(mk(-2.0, -2.0, 0.0, 0.0));
+  assert(r_haz > r_far);
+  assert(std::isfinite(wm.reward_model_mse()));
+  std::cout << "[PASS] Point risk & reward calibration (r_haz=" << r_haz << " > r_far=" << r_far
+            << ", ema_rew_mse=" << wm.reward_model_mse() << ")\n";
+}
+
+void test_multifamily_radial_operator_and_lifecycle() {
+  reasoning::MathProcessor mp;
+  math::DeterministicRng rng(9001);
+  std::vector<math::Vector> xs, xs_ood;
+  std::vector<double> ys, ys_ood;
+  for (int i = 0; i < 72; ++i) {
+    math::Vector x(3, 0.0);
+    x[0] = rng.uniform(-1.5, 1.5);
+    x[1] = rng.uniform(-1.5, 1.5);
+    x[2] = rng.uniform(-1.5, 1.5);
+    xs.push_back(x);
+    ys.push_back(0.6 * x[0] + 1.8 * std::exp(-2.5 * (x[2] - 0.4) * (x[2] - 0.4)));
+  }
+  for (int i = 0; i < 40; ++i) {
+    math::Vector x(3, 0.0);
+    x[0] = rng.uniform(-1.8, 1.8);
+    x[1] = rng.uniform(-1.8, 1.8);
+    x[2] = rng.uniform(-1.8, 1.8);
+    xs_ood.push_back(x);
+    ys_ood.push_back(0.6 * x[0] + 1.8 * std::exp(-2.5 * (x[2] - 0.4) * (x[2] - 0.4)));
+  }
+  const auto hyp = mp.discover_multivariate_law(xs, ys, 9001, 3, 0.05);
+  double ood_mse = 0.0;
+  for (std::size_t i = 0; i < xs_ood.size(); ++i) {
+    const double p = hyp.eval_mv(xs_ood[i], &mp.macro_library(), &mp.learned_operators());
+    ood_mse += (p - ys_ood[i]) * (p - ys_ood[i]);
+  }
+  ood_mse /= static_cast<double>(xs_ood.size());
+  assert(ood_mse < 0.25);
+  assert(!mp.discovery_records().empty());
+  bool has_provenance = false;
+  for (const auto& rec : mp.discovery_records()) {
+    if (rec.accepted && !rec.construction_history.empty() && rec.complexity_cost > 0) {
+      has_provenance = true;
+      break;
+    }
+  }
+  assert(has_provenance);
+  std::cout << "[PASS] Multi-family radial operator & lifecycle (ood_mse=" << ood_mse
+            << ", lops=" << mp.learned_operators().size()
+            << ", recs=" << mp.discovery_records().size() << ")\n";
+}
+
+void test_dynamic_control_channel_and_hub_expansion() {
+  control::ControllerConfig ccfg;
+  ccfg.state_feature_dim = 6;
+  ccfg.hidden_dim = 12;
+  ccfg.continuous_gain_dim = control::kNumCognitiveGains;
+  ccfg.seed = 31415;
+  control::PbwmController ctrl(ccfg);
+  assert(ctrl.channel_dim() == 6);
+
+  const int c6 = ctrl.expand_control_channel("DYN_CH_6", "stagnation_test", -0.2, 0.5);
+  const int c7 = ctrl.expand_control_channel("DYN_CH_7", "residual_test", -0.1, 0.45);
+  assert(c6 == 6 && c7 == 7);
+  assert(ctrl.channel_dim() == 8);
+  assert(ctrl.expanded_channel_count() == 2);
+
+  math::Vector s0(6, 0.2), s1(6, -0.1);
+  const auto dec = ctrl.select_continuous_strategy(s0, 0.1, 1);
+  assert(dec.gains.size() == 8);
+  for (double g : dec.gains.span()) assert(g >= 0.0 && g <= 1.0 && std::isfinite(g));
+
+  // Verify padding safety if an older 6-element gain vector arrives after expansion
+  math::Vector old_g(6, 0.5);
+  const double td = ctrl.learn_temporal_continuous(s0, old_g, dec.matched_strategy_id, 0.3, s1, false,
+                                                   true, 2, nullptr);
+  assert(std::isfinite(td));
+  ctrl.record_channel_utility(7, -0.2, 0.6);
+  assert(ctrl.prune_control_channel(7));
+  assert(ctrl.channel_dim() == 7);
+  assert(ctrl.channel_prunes() == 1);
+
+  control::DynamicTopologyConfig tcfg;
+  tcfg.num_hubs = 6;
+  tcfg.seed = 31416;
+  control::DynamicCognitiveGraph graph(tcfg);
+  assert(graph.expand_hub("channel_6_coupled"));
+  assert(graph.hub_count() == 7);
+  const auto mod = graph.forward(math::Vector(7, 0.3));
+  assert(mod.size() == 7);
+  for (double v : mod.span()) assert(std::isfinite(v));
+  assert(graph.prune_last_expanded_hub());
+  assert(graph.hub_count() == 6);
+
+  std::cout << "[PASS] Dynamic control channel & hub expansion (channels=6->8->7, hubs=6->7->6)\n";
+}
+
+void test_composable_dynamic_objectives() {
+  engine::RedQueenConfig rc;
+  rc.obs_dim = 4;
+  rc.target_dim = 1;
+  rc.seed = 27182;
+  engine::RedQueenAgent ag(rc);
+  math::DeterministicRng rng(27182);
+  for (int t = 0; t < 80; ++t) {
+    engine::DeliberationInput di;
+    di.observation = math::Vector(4, 0.0);
+    for (std::size_t d = 0; d < 4; ++d) di.observation[d] = rng.uniform(-1.5, 1.5);
+    const double y = (t < 40) ? std::sin(di.observation[0])
+                              : (1.5 * std::cos(di.observation[1] * di.observation[2]));
+    di.target = math::Vector(1, y);
+    di.enable_plasticity = true;
+    di.allow_dynamic_objectives = true;
+    di.allow_dynamic_channels = true;
+    di.compute_cost_weight = 0.05;
+    ag.deliberate_step(di);
+  }
+  assert(!ag.dynamic_objectives().empty());
+  std::size_t impacted = 0;
+  for (const auto& o : ag.dynamic_objectives()) {
+    const double wsum = o.w_residual + o.w_info_gain + o.w_causal_unc + o.w_stagnation +
+                        o.w_rep_failure + o.w_contradiction;
+    if (wsum > 0.0 && o.action_impact_count > 0) ++impacted;
+  }
+  assert(impacted >= 1);
+  std::cout << "[PASS] Composable dynamic objectives (objs=" << ag.dynamic_objectives().size()
+            << ", impacted=" << impacted
+            << ", channels=" << ag.controller().channel_dim() << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -504,6 +653,10 @@ int main() {
   test_cv_inadequacy_and_index_immutability();
   test_episodic_graph_mode_switch_and_detour();
   test_autonomous_runtime_channel_expansion();
+  test_point_risk_and_reward_calibration();
+  test_multifamily_radial_operator_and_lifecycle();
+  test_dynamic_control_channel_and_hub_expansion();
+  test_composable_dynamic_objectives();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
   std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes

@@ -308,7 +308,7 @@ void AdaptiveRepresentation::expand_input_channel(std::size_t add_channels) {
 // DynamicCognitiveGraph Implementation
 // =========================================================================
 DynamicCognitiveGraph::DynamicCognitiveGraph(const DynamicTopologyConfig& cfg)
-    : cfg_(cfg), rng_(cfg.seed) {
+    : cfg_(cfg), initial_num_hubs_(cfg.num_hubs), rng_(cfg.seed) {
   hub_out_adj_.assign(cfg_.num_hubs * cfg_.num_hubs, 0.0);
   for (std::size_t i = 0; i < cfg_.num_hubs; ++i) {
     hub_out_adj_[i * cfg_.num_hubs + i] = 0.15;
@@ -497,10 +497,72 @@ double DynamicCognitiveGraph::topology_density() const noexcept {
                                 static_cast<double>(max_edges);
 }
 
+bool DynamicCognitiveGraph::expand_hub(const std::string& /*reason*/) {
+  if (cfg_.num_hubs >= cfg_.max_hubs) {
+    return false;
+  }
+  const std::size_t old_h = cfg_.num_hubs;
+  const std::size_t new_h = old_h + 1;
+  std::vector<double> new_adj(new_h * new_h, 0.0);
+  for (std::size_t j = 0; j < old_h; ++j) {
+    for (std::size_t i = 0; i < old_h; ++i) {
+      new_adj[j * new_h + i] = hub_out_adj_[j * old_h + i];
+    }
+    new_adj[j * new_h + old_h] = rng_.normal(0.0, 0.05);
+  }
+  for (std::size_t i = 0; i < old_h; ++i) {
+    new_adj[old_h * new_h + i] = rng_.normal(0.0, 0.05);
+  }
+  new_adj[old_h * new_h + old_h] = 0.15;
+  hub_out_adj_ = std::move(new_adj);
+
+  const double scale = 0.15 / std::sqrt(static_cast<double>(new_h));
+  for (auto& op : operators_) {
+    // Insert new hub input right after existing hub inputs (before operator recurrent inputs)
+    if (op.in_weights.size() >= old_h) {
+      op.in_weights.insert(op.in_weights.begin() + static_cast<std::ptrdiff_t>(old_h),
+                           rng_.normal(0.0, scale));
+    } else {
+      op.in_weights.resize(new_h, rng_.normal(0.0, scale));
+    }
+    op.out_weights.push_back(rng_.normal(0.0, scale));
+  }
+  cfg_.num_hubs = new_h;
+  ++hub_expansions_;
+  return true;
+}
+
+bool DynamicCognitiveGraph::prune_last_expanded_hub() {
+  if (cfg_.num_hubs <= initial_num_hubs_) {
+    return false;
+  }
+  const std::size_t old_h = cfg_.num_hubs;
+  const std::size_t new_h = old_h - 1;
+  std::vector<double> new_adj(new_h * new_h, 0.0);
+  for (std::size_t j = 0; j < new_h; ++j) {
+    for (std::size_t i = 0; i < new_h; ++i) {
+      new_adj[j * new_h + i] = hub_out_adj_[j * old_h + i];
+    }
+  }
+  hub_out_adj_ = std::move(new_adj);
+  for (auto& op : operators_) {
+    if (op.in_weights.size() >= old_h) {
+      op.in_weights.erase(op.in_weights.begin() + static_cast<std::ptrdiff_t>(new_h));
+    }
+    if (op.out_weights.size() > new_h) {
+      op.out_weights.pop_back();
+    }
+  }
+  cfg_.num_hubs = new_h;
+  ++hub_prunes_;
+  return true;
+}
+
 // =========================================================================
 // PbwmController Implementation (Priorities 1 & 4)
 // =========================================================================
-PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cfg.seed) {
+PbwmController::PbwmController(const ControllerConfig& cfg)
+    : cfg_(cfg), rng_(cfg.seed), initial_gain_dim_(cfg.continuous_gain_dim) {
   W_hid_actor_ = math::Matrix::xavier_normal(cfg_.hidden_dim, cfg_.state_feature_dim, rng_);
   b_hid_actor_ = math::Vector(cfg_.hidden_dim, 0.0);
   W_hid_critic_ = math::Matrix::xavier_normal(cfg_.hidden_dim, cfg_.state_feature_dim, rng_);
@@ -512,6 +574,11 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
     math::DeterministicRng cont_rng(cfg_.seed ^ 0x9e3779b97f4a7c15ULL);
     W_cont_actor_ =
         math::Matrix::xavier_normal(cfg_.continuous_gain_dim, cfg_.hidden_dim, cont_rng);
+    for (std::size_t r = 0; r < W_cont_actor_.rows(); ++r) {
+      for (std::size_t c = 0; c < W_cont_actor_.cols(); ++c) {
+        W_cont_actor_(r, c) *= 0.30;
+      }
+    }
   }
   // Energy-conserving metabolic resting bias (proportional to intrinsic channel cost, zero task hints!)
   b_cont_actor_ = math::Vector(cfg_.continuous_gain_dim, -0.25);
@@ -523,6 +590,7 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
     b_cont_actor_[4] = -0.55;  // consolidation replay
     b_cont_actor_[5] = -0.60;  // exploration drive
   }
+  b_rest_cont_ = b_cont_actor_;
   w_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
 
   e_hid_actor_ = math::Matrix(cfg_.hidden_dim, cfg_.state_feature_dim, 0.0);
@@ -535,6 +603,9 @@ PbwmController::PbwmController(const ControllerConfig& cfg) : cfg_(cfg), rng_(cf
   e_critic_ = math::Vector(cfg_.hidden_dim, 0.0);
   W_direct_cont_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.state_feature_dim, 0.0);
   e_direct_cont_ = math::Matrix(cfg_.continuous_gain_dim, cfg_.state_feature_dim, 0.0);
+  w_direct_critic_ = math::Vector(cfg_.state_feature_dim, 0.0);
+  e_direct_critic_ = math::Vector(cfg_.state_feature_dim, 0.0);
+  last_noise_z_ = math::Vector(cfg_.continuous_gain_dim, 0.0);
   W_trans_pred_ = math::Matrix(cfg_.state_feature_dim,
                                cfg_.state_feature_dim + cfg_.continuous_gain_dim, 0.0);
 
@@ -583,6 +654,7 @@ void PbwmController::reset_traces() {
   e_bcont_actor_.zero();
   e_critic_.zero();
   e_direct_cont_.zero();
+  e_direct_critic_.zero();
 }
 
 void PbwmController::forward_actor_hidden(const math::Vector& features, math::Vector& out_h,
@@ -607,8 +679,8 @@ void PbwmController::forward_critic_hidden(const math::Vector& features, math::V
   math::apply_activation_deriv(z.span(), out_hp.span(), math::ActivationKind::Tanh);
 }
 
-math::Vector PbwmController::compute_continuous_mean(const math::Vector& h,
-                                                   const math::Vector& features) const {
+math::Vector PbwmController::compute_continuous_raw(const math::Vector& h,
+                                                  const math::Vector& features) const {
   math::Vector raw(cfg_.continuous_gain_dim);
   math::gemv(1.0, W_cont_actor_, h.span(), 0.0, raw.span());
   math::add(raw.span(), b_cont_actor_.span(), raw.span());
@@ -617,6 +689,12 @@ math::Vector PbwmController::compute_continuous_mean(const math::Vector& h,
     math::gemv(1.0, W_direct_cont_, features.span(), 0.0, direct.span());
     math::add(raw.span(), direct.span(), raw.span());
   }
+  return raw;
+}
+
+math::Vector PbwmController::compute_continuous_mean(const math::Vector& h,
+                                                   const math::Vector& features) const {
+  const math::Vector raw = compute_continuous_raw(h, features);
   math::Vector mu(cfg_.continuous_gain_dim);
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
     mu[k] = math::sigmoid(raw[k]);
@@ -863,6 +941,8 @@ void PbwmController::on_representation_dim_grown(std::size_t new_dim_idx) {
     W_direct_cont_(k, new_dim_idx) = 0.0;
     e_direct_cont_(k, new_dim_idx) = 0.0;
   }
+  w_direct_critic_[new_dim_idx] = 0.0;
+  e_direct_critic_[new_dim_idx] = 0.0;
 }
 
 ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::Vector& features,
@@ -874,9 +954,13 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   math::Vector ha, hpa, hc, hpc;
   forward_actor_hidden(features, ha, hpa);
   forward_critic_hidden(features, hc, hpc);
-  const double v_est = math::dot(w_critic_.span(), hc.span()) + b_critic_;
+  const double v_est =
+      math::dot(w_critic_.span(), hc.span()) + math::dot(w_direct_critic_.span(), features.span()) +
+      b_critic_;
 
   const math::Vector mu = compute_continuous_mean(ha, features);
+  last_exploration_std_ = std::max(0.01, exploration_std);
+
   ContinuousPolicyDecision dec;
   dec.predicted_value = v_est;
   dec.gains = math::Vector(cfg_.continuous_gain_dim, 0.0);
@@ -905,30 +989,55 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
     }
   }
 
+  auto clipped_normal_mean = [](double m, double s) -> double {
+    if (s <= 1e-6) return std::clamp(m, 0.0, 1.0);
+    const double inv_sqrt2 = 0.7071067811865475;
+    const double inv_sqrt2pi = 0.3989422804014327;
+    const double a = -m / s;
+    const double b = (1.0 - m) / s;
+    const double phi_a = inv_sqrt2pi * std::exp(-0.5 * a * a);
+    const double phi_b = inv_sqrt2pi * std::exp(-0.5 * b * b);
+    const double Phi_a = 0.5 * std::erfc(-a * inv_sqrt2);
+    const double Phi_b = 0.5 * std::erfc(-b * inv_sqrt2);
+    return m * (Phi_b - Phi_a) + s * (phi_a - phi_b) + (1.0 - Phi_b);
+  };
+
+  if (last_noise_z_.size() != cfg_.continuous_gain_dim) {
+    last_noise_z_ = math::Vector(cfg_.continuous_gain_dim, 0.0);
+  }
   const double u_mode = rng_.uniform01();
-  const double recomb_prob = std::min(0.22, 1.5 * exploration_std);
+  const double recomb_prob = std::min(0.10, 0.45 * exploration_std);
   if (u_mode < recomb_prob && strategies_.size() >= 2 && exploration_std > 1e-4) {
-    // Recombine continuous actor mean with a strategy prototype
     const std::size_t b_idx = static_cast<std::size_t>(rng_.next_u64() % strategies_.size());
-    const double blend = rng_.uniform(0.25, 0.75);
+    const double blend = rng_.uniform(0.30, 0.75);
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
       const double base = blend * mu[k] + (1.0 - blend) * strategies_[b_idx].gains[k];
-      dec.gains[k] = std::clamp(base + rng_.normal(0.0, exploration_std), 0.0, 1.0);
+      const double sampled = std::clamp(base + rng_.normal(0.0, exploration_std), 0.0, 1.0);
+      dec.gains[k] = sampled;
+      last_noise_z_[k] = sampled - clipped_normal_mean(base, exploration_std);
     }
     dec.was_exploratory = true;
     dec.matched_strategy_id = strategies_[b_idx].id;
   } else {
-    // Episodic-cortical blend: gentle pull from high-utility context-matched strategy alongside Actor mean
-    const bool good_proto = !strategies_.empty() && strategies_[best_idx].utility_ema > 0.0;
-    const double proto_w = good_proto ? (0.12 * best_affinity) : 0.0;
+    const bool good_proto = !strategies_.empty() &&
+                            strategies_[best_idx].td_advantage_ema > 0.01 &&
+                            strategies_[best_idx].usage_count >= 5 &&
+                            best_affinity > 0.45;
+    const double proto_w = good_proto ? (0.10 * best_affinity) : 0.0;
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
       const double p_val = strategies_.empty() ? mu[k] : strategies_[best_idx].gains[k];
+      const double base = (1.0 - proto_w) * mu[k] + proto_w * p_val;
       const double noise = (exploration_std > 1e-6) ? rng_.normal(0.0, exploration_std) : 0.0;
-      dec.gains[k] = std::clamp((1.0 - proto_w) * mu[k] + proto_w * p_val + noise, 0.0, 1.0);
+      const double sampled = std::clamp(base + noise, 0.0, 1.0);
+      dec.gains[k] = sampled;
+      last_noise_z_[k] = (exploration_std > 1e-6)
+                             ? (sampled - clipped_normal_mean(base, exploration_std))
+                             : 0.0;
     }
     dec.was_exploratory = (exploration_std > 0.04);
     dec.matched_strategy_id = strategies_.empty() ? 0 : strategies_[best_idx].id;
   }
+  has_last_noise_z_ = true;
 
   if (!strategies_.empty()) {
     // Attribute to closest matching prototype in joint gain + dimension-normalized context space
@@ -969,13 +1078,24 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
                                                  bool terminal,
                                                  bool allow_crystallize,
                                                  std::uint64_t step,
-                                                 bool* out_crystallized) {
+                                                 bool* out_crystallized,
+                                                 const math::Vector* channel_grad) {
   if (out_crystallized) *out_crystallized = false;
   if (prev_features.size() != cfg_.state_feature_dim ||
       next_features.size() != cfg_.state_feature_dim ||
-      prev_gains.size() != cfg_.continuous_gain_dim) {
+      prev_gains.size() > cfg_.continuous_gain_dim) {
     throw std::invalid_argument("PbwmController::learn_temporal_continuous dimension mismatch");
   }
+  // If a control channel was dynamically expanded between select & learn, pad prior gains cleanly
+  math::Vector prev_gains_padded = prev_gains;
+  if (prev_gains_padded.size() < cfg_.continuous_gain_dim) {
+    prev_gains_padded = math::Vector(cfg_.continuous_gain_dim, 0.0);
+    for (std::size_t k = 0; k < prev_gains.size(); ++k) prev_gains_padded[k] = prev_gains[k];
+    for (std::size_t k = prev_gains.size(); k < cfg_.continuous_gain_dim; ++k) {
+      prev_gains_padded[k] = math::sigmoid(k < b_rest_cont_.size() ? b_rest_cont_[k] : -0.30);
+    }
+  }
+  const math::Vector& eff_prev_gains = prev_gains_padded;
 
   // Measure online causal transition predictability: (s_t, g_t) -> s_{t+1}.
   // If exogenous transitions are unpredictable i.i.d. draws, attenuate bootstrap gamma & traces
@@ -988,7 +1108,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     const std::size_t in_dim = F + G;
     double x_norm2 = 1.0;
     for (std::size_t i = 0; i < F; ++i) x_norm2 += prev_features[i] * prev_features[i];
-    for (std::size_t k = 0; k < G; ++k) x_norm2 += prev_gains[k] * prev_gains[k];
+    for (std::size_t k = 0; k < G; ++k) x_norm2 += eff_prev_gains[k] * eff_prev_gains[k];
 
     double step_err = 0.0;
     double step_jump = 0.0;
@@ -996,7 +1116,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
       double pred = 0.0;
       const double* row = W_trans_pred_.row_ptr(j);
       for (std::size_t i = 0; i < F; ++i) pred += row[i] * prev_features[i];
-      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * prev_gains[k];
+      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * eff_prev_gains[k];
       const double e = next_features[j] - pred;
       const double d = next_features[j] - prev_features[j];
       step_err += e * e;
@@ -1012,22 +1132,22 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
       double pred = 0.0;
       double* row = W_trans_pred_.row_ptr(j);
       for (std::size_t i = 0; i < F; ++i) pred += row[i] * prev_features[i];
-      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * prev_gains[k];
+      for (std::size_t k = 0; k < G; ++k) pred += row[F + k] * eff_prev_gains[k];
       const double e = next_features[j] - pred;
       for (std::size_t i = 0; i < F; ++i) {
         row[i] = std::clamp(row[i] * (1.0 - 1e-4) + lms_lr * e * prev_features[i], -3.0, 3.0);
       }
       for (std::size_t k = 0; k < G; ++k) {
-        row[F + k] = std::clamp(row[F + k] * (1.0 - 1e-4) + lms_lr * e * prev_gains[k], -3.0, 3.0);
+        row[F + k] = std::clamp(row[F + k] * (1.0 - 1e-4) + lms_lr * e * eff_prev_gains[k], -3.0, 3.0);
       }
     }
     ++transition_count_;
-    if (transition_count_ >= 8) {
+    if (transition_count_ >= 3) {
       const double pred_r2 =
           (trans_var_ema_ < 0.008 || trans_err_ema_ < 0.012)
               ? 1.0
               : std::clamp(1.0 - trans_err_ema_ / std::max(1e-5, trans_var_ema_), 0.0, 1.0);
-      causal_continuity_ema_ = 0.82 * causal_continuity_ema_ + 0.18 * pred_r2;
+      causal_continuity_ema_ = 0.78 * causal_continuity_ema_ + 0.22 * pred_r2;
       const double scale = 0.05 + 0.95 * std::pow(causal_continuity_ema_, 1.4);
       gamma_eff = cfg_.gamma * scale;
       lambda_eff = cfg_.trace_lambda * scale;
@@ -1043,11 +1163,16 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     forward_critic_hidden(next_features, hc_next, hpc_next);
   }
 
-  if (rolling_utility_ema_ == 0.0 && b_critic_ == 0.0 && strategies_.size() <= 2) {
-    b_critic_ = reward / std::max(0.25, 1.0 - gamma_eff);
+  if (transition_count_ <= 1 && rolling_utility_ema_ == 0.0 && b_critic_ == 0.0) {
+    b_critic_ = reward;
+    rolling_utility_ema_ = reward;
   }
-  const double v_curr = math::dot(w_critic_.span(), hc.span()) + b_critic_;
-  const double v_next = terminal ? 0.0 : (math::dot(w_critic_.span(), hc_next.span()) + b_critic_);
+  const double v_curr = math::dot(w_critic_.span(), hc.span()) +
+                        math::dot(w_direct_critic_.span(), prev_features.span()) + b_critic_;
+  const double v_next =
+      terminal ? 0.0
+               : (math::dot(w_critic_.span(), hc_next.span()) +
+                  math::dot(w_direct_critic_.span(), next_features.span()) + b_critic_);
   const double delta = std::clamp(reward + gamma_eff * v_next - v_curr, -5.0, 5.0);
   last_td_error_ = delta;
 
@@ -1058,7 +1183,14 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   const double hid_lr_c = cfg_.lr_critic * fan_in_scale;
   const double hid_lr_a = cfg_.lr_actor * fan_in_scale;
 
-  // 1) Update Critic with TD(lambda) eligibility traces
+  double feat_norm2 = 1.0;
+  for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+    feat_norm2 += prev_features[i] * prev_features[i];
+  }
+  const double feat_norm_scale = 1.0 / (1.0 + 0.12 * feat_norm2);
+
+  // 1) Update Critic with faster two-timescale TD(lambda) eligibility traces (hidden + direct linear skip)
+  const double critic_nlms = 5.0 / std::max(2.0, feat_norm2);
   math::Vector d_hid_critic(cfg_.hidden_dim, 0.0);
   math::hadamard(w_critic_.span(), hpc.span(), d_hid_critic.span());
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
@@ -1074,48 +1206,75 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
       wc_row[i] = std::clamp(wc_row[i] + hid_lr_c * delta * ec_row[i], -6.0, 6.0);
     }
   }
-  b_critic_ = std::clamp(b_critic_ + cfg_.lr_critic * delta, -8.0, 8.0);
+  for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
+    e_direct_critic_[i] = gl * e_direct_critic_[i] + prev_features[i];
+    w_direct_critic_[i] = std::clamp(
+        w_direct_critic_[i] * (1.0 - 2e-4) + cfg_.lr_critic * critic_nlms * delta * e_direct_critic_[i],
+        -6.0, 6.0);
+  }
+  b_critic_ = std::clamp(b_critic_ + 0.35 * cfg_.lr_critic * delta, -8.0, 8.0);
 
   // 2) Update Continuous Actor (hidden pathway + direct feature calibration skip pathway)
   const math::Vector mu = compute_continuous_mean(ha, prev_features);
+  const double step_sigma = std::clamp(last_exploration_std_, 0.02, 0.45);
+  act_dev_ema_ = 0.50 * act_dev_ema_ + 0.50 * step_sigma;
+  const double inv_dev = std::clamp(0.32 / (act_dev_ema_ + 0.015), 0.7, 9.5);
+
   math::Vector score_vec(cfg_.continuous_gain_dim, 0.0);
+  math::Vector path_vec(cfg_.continuous_gain_dim, 0.0);
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
-    score_vec[k] = std::clamp((prev_gains[k] - mu[k]) * 3.0, -2.0, 2.0);
+    const double jac = mu[k] * (1.0 - mu[k]) + 0.08;
+    const double centered_diff =
+        (has_last_noise_z_ && k < last_noise_z_.size()) ? last_noise_z_[k] : (eff_prev_gains[k] - mu[k]);
+    score_vec[k] = std::clamp(centered_diff * inv_dev * (4.0 * jac), -2.4, 2.4);
+    if (channel_grad && k < channel_grad->size()) {
+      path_vec[k] = std::clamp((*channel_grad)[k] * (2.5 * jac), -1.8, 1.8);
+    }
+  }
+  has_last_noise_z_ = false;
+
+  math::Vector total_act_drive(cfg_.continuous_gain_dim, 0.0);
+  for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
+    total_act_drive[k] = delta * score_vec[k] + path_vec[k];
   }
 
   math::Vector d_hid_actor(cfg_.hidden_dim, 0.0);
-  math::gemv_t(1.0, W_cont_actor_, score_vec.span(), 0.0, d_hid_actor.span());
+  math::gemv_t(1.0, W_cont_actor_, total_act_drive.span(), 0.0, d_hid_actor.span());
   math::hadamard(d_hid_actor.span(), hpa.span(), d_hid_actor.span());
 
-  const double direct_lr = cfg_.lr_actor * 1.4;
+  const double direct_lr = cfg_.lr_actor * 2.8 * feat_norm_scale;
   for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
     double* e_row = e_cont_actor_.row_ptr(k);
     double* w_row = W_cont_actor_.row_ptr(k);
     for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
       e_row[j] = gl * e_row[j] + score_vec[k] * ha[j];
-      w_row[j] = std::clamp(w_row[j] * (1.0 - 2e-4) + cfg_.lr_actor * delta * e_row[j], -5.0, 5.0);
+      const double grad_w = delta * e_row[j] + path_vec[k] * ha[j];
+      w_row[j] = std::clamp(w_row[j] * (1.0 - 4e-4) + 0.50 * cfg_.lr_actor * grad_w, -5.0, 5.0);
     }
     double* ed_row = e_direct_cont_.row_ptr(k);
     double* wd_row = W_direct_cont_.row_ptr(k);
     for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
       ed_row[i] = gl * ed_row[i] + score_vec[k] * prev_features[i];
-      wd_row[i] = std::clamp(wd_row[i] * (1.0 - 3e-4) + direct_lr * delta * ed_row[i], -5.0, 5.0);
+      const double grad_d = delta * ed_row[i] + path_vec[k] * prev_features[i];
+      wd_row[i] = std::clamp(wd_row[i] * (1.0 - 4e-4) + direct_lr * grad_d, -6.0, 6.0);
     }
     e_bcont_actor_[k] = gl * e_bcont_actor_[k] + score_vec[k];
+    const double grad_b = delta * e_bcont_actor_[k] + path_vec[k];
+    const double b_rest = (k < b_rest_cont_.size()) ? b_rest_cont_[k] : -0.25;
     b_cont_actor_[k] = std::clamp(
-        b_cont_actor_[k] * (1.0 - 2e-4) + (0.45 * cfg_.lr_actor) * delta * e_bcont_actor_[k],
+        b_rest + (b_cont_actor_[k] - b_rest) * (1.0 - 8e-4) + (0.14 * cfg_.lr_actor) * grad_b,
         -4.5, 4.5);
   }
 
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
     e_bhid_actor_[j] = gl * e_bhid_actor_[j] + d_hid_actor[j];
     b_hid_actor_[j] =
-        std::clamp(b_hid_actor_[j] * (1.0 - 2e-4) + hid_lr_a * delta * e_bhid_actor_[j], -5.0, 5.0);
+        std::clamp(b_hid_actor_[j] * (1.0 - 2e-4) + hid_lr_a * e_bhid_actor_[j], -5.0, 5.0);
     double* ea_row = e_hid_actor_.row_ptr(j);
     double* wa_row = W_hid_actor_.row_ptr(j);
     for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
       ea_row[i] = gl * ea_row[i] + d_hid_actor[j] * prev_features[i];
-      wa_row[i] = std::clamp(wa_row[i] * (1.0 - 2e-4) + hid_lr_a * delta * ea_row[i], -5.0, 5.0);
+      wa_row[i] = std::clamp(wa_row[i] * (1.0 - 2e-4) + hid_lr_a * ea_row[i], -5.0, 5.0);
     }
   }
 
@@ -1125,7 +1284,8 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   for (auto& st : strategies_) {
     double dist_sq = 0.0;
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
-      const double d = prev_gains[k] - st.gains[k];
+      const double sg = (k < st.gains.size()) ? st.gains[k] : 0.0;
+      const double d = eff_prev_gains[k] - sg;
       dist_sq += d * d;
     }
     const double dist = std::sqrt(dist_sq);
@@ -1137,8 +1297,8 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
       // Gently drift winning prototype toward beneficial gain refinements
       if (delta > 0.0 || reward > st.utility_ema) {
         const double drift = 0.12;
-        for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
-          st.gains[k] = std::clamp(st.gains[k] + drift * (prev_gains[k] - st.gains[k]), 0.0, 1.0);
+        for (std::size_t k = 0; k < cfg_.continuous_gain_dim && k < st.gains.size(); ++k) {
+          st.gains[k] = std::clamp(st.gains[k] + drift * (eff_prev_gains[k] - st.gains[k]), 0.0, 1.0);
         }
         for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
           st.context_centroid[i] += 0.12 * (prev_features[i] - st.context_centroid[i]);
@@ -1147,7 +1307,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     }
   }
 
-  if (allow_crystallize && min_dist > 0.30 &&
+  if (allow_crystallize && step >= 12 && min_dist > 0.30 &&
       (delta > 0.03 || reward > rolling_utility_ema_ + 0.02)) {
     if (strategies_.size() >= cfg_.max_strategies) {
       // Prune weakest non-recent strategy before adding a novel effective one
@@ -1167,7 +1327,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
     LearnedStrategy ns;
     ns.id = next_strat_id_++;
     ns.name = "STRAT_" + std::to_string(ns.id);
-    ns.gains = prev_gains;
+    ns.gains = eff_prev_gains;
     ns.context_centroid = prev_features;
     ns.utility_ema = reward;
     ns.td_advantage_ema = delta;
@@ -1179,6 +1339,155 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   }
 
   return delta;
+}
+
+int PbwmController::expand_control_channel(const std::string& label,
+                                           const std::string& origin_reason,
+                                           double rest_bias,
+                                           double baseline_score) {
+  if (cfg_.continuous_gain_dim >= cfg_.max_continuous_gain_dim) {
+    return -1;
+  }
+  const std::size_t old_g = cfg_.continuous_gain_dim;
+  const std::size_t new_g = old_g + 1;
+  const std::size_t H = cfg_.hidden_dim;
+  const std::size_t F = cfg_.state_feature_dim;
+
+  auto grow_rows = [](const math::Matrix& m, std::size_t new_rows) {
+    math::Matrix out(new_rows, m.cols(), 0.0);
+    for (std::size_t r = 0; r < m.rows(); ++r) {
+      for (std::size_t c = 0; c < m.cols(); ++c) out(r, c) = m(r, c);
+    }
+    return out;
+  };
+  auto grow_vec = [](const math::Vector& v, double init_val) {
+    math::Vector out(v.size() + 1, init_val);
+    for (std::size_t i = 0; i < v.size(); ++i) out[i] = v[i];
+    return out;
+  };
+
+  W_cont_actor_ = grow_rows(W_cont_actor_, new_g);
+  const double w_scale = 0.20 / std::sqrt(static_cast<double>(std::max<std::size_t>(1, H)));
+  for (std::size_t j = 0; j < H; ++j) W_cont_actor_(old_g, j) = rng_.normal(0.0, w_scale);
+  e_cont_actor_ = grow_rows(e_cont_actor_, new_g);
+
+  b_cont_actor_ = grow_vec(b_cont_actor_, rest_bias);
+  e_bcont_actor_ = grow_vec(e_bcont_actor_, 0.0);
+  b_rest_cont_ = grow_vec(b_rest_cont_, rest_bias);
+
+  W_direct_cont_ = grow_rows(W_direct_cont_, new_g);
+  e_direct_cont_ = grow_rows(e_direct_cont_, new_g);
+  last_noise_z_ = grow_vec(last_noise_z_, 0.0);
+
+  // Grow transition predictor column for new gain input
+  math::Matrix new_tp(F, F + new_g, 0.0);
+  for (std::size_t j = 0; j < F; ++j) {
+    for (std::size_t i = 0; i < F + old_g; ++i) {
+      new_tp(j, i) = W_trans_pred_(j, i);
+    }
+  }
+  W_trans_pred_ = std::move(new_tp);
+
+  const double init_gain = math::sigmoid(rest_bias);
+  for (auto& st : strategies_) {
+    math::Vector ng(new_g, init_gain);
+    for (std::size_t k = 0; k < std::min(old_g, st.gains.size()); ++k) ng[k] = st.gains[k];
+    st.gains = std::move(ng);
+  }
+
+  cfg_.continuous_gain_dim = new_g;
+  ++channel_expansions_;
+
+  ControlChannelRecord rec;
+  rec.id = old_g;
+  rec.label = label;
+  rec.origin_reason = origin_reason;
+  rec.baseline_score = baseline_score;
+  rec.validated_score = baseline_score;
+  rec.utility_ema = 0.0;
+  rec.accepted = true;
+  rec.retained = true;
+  rec.pruned = false;
+  channel_records_.push_back(std::move(rec));
+  return static_cast<int>(old_g);
+}
+
+bool PbwmController::prune_control_channel(std::size_t channel_idx) {
+  if (cfg_.continuous_gain_dim <= initial_gain_dim_ || channel_idx < initial_gain_dim_ ||
+      channel_idx >= cfg_.continuous_gain_dim) {
+    return false;
+  }
+  const std::size_t old_g = cfg_.continuous_gain_dim;
+  const std::size_t new_g = old_g - 1;
+  const std::size_t F = cfg_.state_feature_dim;
+
+  auto drop_row = [channel_idx](const math::Matrix& m) {
+    math::Matrix out(m.rows() - 1, m.cols(), 0.0);
+    std::size_t dst = 0;
+    for (std::size_t r = 0; r < m.rows(); ++r) {
+      if (r == channel_idx) continue;
+      for (std::size_t c = 0; c < m.cols(); ++c) out(dst, c) = m(r, c);
+      ++dst;
+    }
+    return out;
+  };
+  auto drop_elem = [channel_idx](const math::Vector& v) {
+    math::Vector out(v.size() - 1, 0.0);
+    std::size_t dst = 0;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      if (i == channel_idx) continue;
+      out[dst++] = v[i];
+    }
+    return out;
+  };
+
+  W_cont_actor_ = drop_row(W_cont_actor_);
+  e_cont_actor_ = drop_row(e_cont_actor_);
+  b_cont_actor_ = drop_elem(b_cont_actor_);
+  e_bcont_actor_ = drop_elem(e_bcont_actor_);
+  b_rest_cont_ = drop_elem(b_rest_cont_);
+  W_direct_cont_ = drop_row(W_direct_cont_);
+  e_direct_cont_ = drop_row(e_direct_cont_);
+  last_noise_z_ = drop_elem(last_noise_z_);
+
+  math::Matrix new_tp(F, F + new_g, 0.0);
+  for (std::size_t j = 0; j < F; ++j) {
+    for (std::size_t i = 0; i < F; ++i) new_tp(j, i) = W_trans_pred_(j, i);
+    std::size_t dst = 0;
+    for (std::size_t k = 0; k < old_g; ++k) {
+      if (k == channel_idx) continue;
+      new_tp(j, F + dst++) = W_trans_pred_(j, F + k);
+    }
+  }
+  W_trans_pred_ = std::move(new_tp);
+
+  for (auto& st : strategies_) {
+    if (st.gains.size() == old_g) st.gains = drop_elem(st.gains);
+  }
+  for (auto& rec : channel_records_) {
+    if (rec.id == channel_idx && rec.retained) {
+      rec.retained = false;
+      rec.accepted = false;
+      rec.pruned = true;
+    } else if (rec.id > channel_idx && rec.retained) {
+      --rec.id;
+    }
+  }
+  cfg_.continuous_gain_dim = new_g;
+  ++channel_prunes_;
+  return true;
+}
+
+void PbwmController::record_channel_utility(std::size_t channel_idx, double marginal_delta,
+                                            double score) {
+  for (auto& rec : channel_records_) {
+    if (rec.id == channel_idx && rec.retained) {
+      rec.usage_count += 1;
+      rec.utility_ema = 0.85 * rec.utility_ema + 0.15 * marginal_delta;
+      rec.validated_score = score;
+      break;
+    }
+  }
 }
 
 }  // namespace redqueen::control

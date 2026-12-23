@@ -4,7 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__AVX2__)
 #include <immintrin.h>
 #endif
 
@@ -29,17 +29,21 @@ double dot(std::span<const double> a, std::span<const double> b) {
   const double* pa = a.data();
   const double* pb = b.data();
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__AVX2__)
   __m256d acc = _mm256_setzero_pd();
   std::size_t i = 0;
   for (; i + 4 <= n; i += 4) {
     __m256d va = _mm256_loadu_pd(pa + i);
     __m256d vb = _mm256_loadu_pd(pb + i);
+#if defined(__FMA__)
     acc = _mm256_fmadd_pd(va, vb, acc);
+#else
+    acc = _mm256_add_pd(acc, _mm256_mul_pd(va, vb));
+#endif
   }
   alignas(32) double tmp[4];
   _mm256_store_pd(tmp, acc);
-  double sum = tmp[0] + tmp[1] + tmp[2] + tmp[3];
+  double sum = (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]);
   for (; i < n; ++i) {
     sum += pa[i] * pb[i];
   }
@@ -76,13 +80,17 @@ void axpy(double alpha, std::span<const double> x, std::span<double> y) {
   const double* px = x.data();
   double* py = y.data();
 
-#if defined(__AVX2__) && defined(__FMA__)
+#if defined(__AVX2__)
   __m256d va = _mm256_set1_pd(alpha);
   std::size_t i = 0;
   for (; i + 4 <= n; i += 4) {
     __m256d vx = _mm256_loadu_pd(px + i);
     __m256d vy = _mm256_loadu_pd(py + i);
+#if defined(__FMA__)
     vy = _mm256_fmadd_pd(va, vx, vy);
+#else
+    vy = _mm256_add_pd(vy, _mm256_mul_pd(va, vx));
+#endif
     _mm256_storeu_pd(py + i, vy);
   }
   for (; i < n; ++i) {

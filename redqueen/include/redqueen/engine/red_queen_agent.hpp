@@ -86,17 +86,26 @@ struct LearningObjective {
   std::string rationale;
 };
 
-// Open-ended data-driven learning objective formulated outside the 6-case enum
+// Open-ended composable data-driven learning objective formulated outside the 6-case enum
 struct DynamicObjective {
   std::size_t id = 0;
   std::string label;
   std::string rationale;
   std::string trigger_condition;
+  // Composable priority weights over measurable epistemic/structural signals
+  double w_residual = 0.0;
+  double w_info_gain = 0.0;
+  double w_causal_unc = 0.0;
+  double w_stagnation = 0.0;
+  double w_rep_failure = 0.0;
+  double w_contradiction = 0.0;
   double priority_info_gain = 0.0;
+  double composite_score = 0.0;
   double uncertainty_before = 0.0;
   double uncertainty_after = 0.0;
   std::uint64_t created_step = 0;
   std::size_t steps_active = 0;
+  std::size_t action_impact_count = 0;
   bool resolved = false;
   bool effective = false;
 };
@@ -104,14 +113,20 @@ struct DynamicObjective {
 // Unified lifecycle metadata record for open-ended discovered mechanisms at agent level
 struct AgentMechanismRecord {
   std::size_t id = 0;
-  std::string kind;              // "SensoryInteraction" | "TopologyOperator"
+  std::string kind;              // "SensoryInteraction" | "TopologyOperator" | "ControlChannel"
   std::string structural_desc;
+  std::string construction_history;
   std::string rationale;
   std::string trigger_condition;
+  std::size_t complexity_cost = 1;
   double baseline_score = 0.0;
   double validated_score = 0.0;
+  double generalization_score = 0.0;
   bool accepted = false;
   bool retained = false;
+  std::size_t usage_count = 0;
+  std::size_t reuse_count = 0;
+  std::size_t prune_count = 0;
 };
 
 struct ProceduralSkill {
@@ -170,6 +185,8 @@ struct DeliberationInput {
   bool allow_strategy_discovery = true;
   bool allow_structural_plasticity = true;
   bool allow_autonomous_subgoals = true;
+  bool allow_dynamic_channels = true;
+  bool allow_dynamic_objectives = true;
   double concept_resonance_threshold = 0.78;
   double meta_exploration = 0.10;
   double compute_cost_weight = 0.12;
@@ -399,6 +416,7 @@ class RedQueenAgent {
   // True Temporal Metacognition State (s_t, g_t -> s_{t+1})
   math::Vector prev_meta_feat_;
   math::Vector prev_meta_gains_;
+  math::Vector prev_channel_grad_;
   std::size_t prev_strat_id_ = 0;
   double prev_action_cost_ = 0.0;
   double prev_utility_ = 0.0;
@@ -453,10 +471,13 @@ class RedQueenAgent {
   std::size_t steps_since_raw_expand_ = 0;
   std::size_t max_auto_raw_expansions_ = 4;
 
-  // Open-Ended Dynamic Objectives & Mechanism Discovery Lifecycle Records
+  // Open-Ended Dynamic Objectives, Control Channels & Mechanism Discovery Lifecycle Records
   std::vector<DynamicObjective> dynamic_objectives_;
   std::size_t last_seen_stalled_count_ = 0;
   std::size_t last_seen_hyp_revs_ = 0;
+  std::size_t stagnation_streak_ = 0;
+  std::size_t steps_since_channel_expand_ = 0;
+  double prev_err_fast_for_obj_ = 0.25;
   std::vector<AgentMechanismRecord> mechanism_records_;
 };
 

@@ -42,14 +42,27 @@ class MathProcessor final : public arch::IMathProcessor {
                                                double ridge_lambda = 1e-8) const;
 
   struct LearnedOperatorPrimitive {
-    std::vector<double> w_in;   // input scales (hidden_units)
-    std::vector<double> b_in;   // input biases (hidden_units)
-    std::vector<double> w_out;  // output weights (hidden_units)
+    enum class OpFamily : std::uint8_t {
+      TanhBasis = 0,
+      RadialGaussian = 1,
+      RationalCauchy = 2
+    };
+    OpFamily family = OpFamily::TanhBasis;
+    std::vector<int> input_dims;  // indices into input vector x (empty => scalar arg u)
+    std::vector<double> w_in;     // input scales (TanhBasis: hidden_units)
+    std::vector<double> b_in;     // input biases (TanhBasis: hidden_units)
+    std::vector<double> centers;  // flattened [hidden_units * input_dims.size()] for radial kernels
+    std::vector<double> gammas;   // positive inverse-width scales (hidden_units)
+    std::vector<double> w_out;    // output weights (hidden_units)
     double bias = 0.0;
     double residual_gain = 0.0;
     std::string label;
+    std::string construction_history;
 
     double eval(double u) const noexcept;
+    double eval_mv(const double* xs, std::size_t n_dims, double fallback_u) const noexcept;
+    std::size_t param_count() const noexcept;
+    std::string describe() const;
   };
 
   struct SymNode {
@@ -133,13 +146,18 @@ class MathProcessor final : public arch::IMathProcessor {
     std::size_t id = 0;
     std::string kind;              // "MacroAbstraction" | "LearnedOperator"
     std::string structural_desc;
+    std::string construction_history;
     std::string rationale;
     std::string trigger_condition;
+    std::size_t complexity_cost = 0;
     double baseline_score = 0.0;
     double validated_score = 0.0;
+    double generalization_score = 0.0;
     bool accepted = false;
     bool retained = false;
     std::size_t usage_count = 0;
+    std::size_t reuse_count = 0;
+    std::size_t prune_count = 0;
   };
 
   // Extracts recurring/informative composite subtrees into learned macro library
@@ -152,6 +170,15 @@ class MathProcessor final : public arch::IMathProcessor {
                                   std::uint64_t seed,
                                   std::size_t hidden_units = 5,
                                   std::size_t max_ops = 8);
+
+  // Synthesizes a multi-family (TanhBasis / RadialGaussian / RationalCauchy) 1D or multi-D operator
+  // selected by 4-fold cross-validation + complexity cost on unexplained residual data.
+  int synthesize_best_residual_operator(const std::vector<math::Vector>& xs,
+                                        const std::vector<int>& input_dims,
+                                        const std::vector<double>& residuals,
+                                        std::uint64_t seed,
+                                        std::size_t max_ops = 12,
+                                        double* out_cv_mse = nullptr);
 
   const std::vector<SymbolicTerm>& macro_library() const noexcept { return macro_library_; }
   const std::vector<LearnedOperatorPrimitive>& learned_operators() const noexcept {

@@ -1,0 +1,127 @@
+{
+  "stage": "11_cognitive_validation",
+  "honest_scope": "Non-Transformer C++20 cognitive integration; excludes open-ended natural language understanding",
+  "reproducibility": {
+    "exact_bit_identical_rerun": true,
+    "multi_seed_pass": true
+  },
+  "memory_summary": {
+    "tracked_live_bytes": 0,
+    "tracked_peak_bytes": 6684544,
+    "os_vm_rss_kb": 18388
+  },
+  "experiments": [
+    {
+      "id": "exp_11_1_concept_formation",
+      "pillar": "Concept Formation",
+      "condition": "4 randomized 4D clusters, unlabeled experience, unseen test N=80",
+      "primary_metric": 1.000000,
+      "baseline_metric": 0.250000,
+      "ablation_metric": 0.000000,
+      "unseen_score": 0.007447,
+      "compute_ms": 67.353954,
+      "peak_tracked_bytes": 746048,
+      "os_vm_rss_kb": 6228,
+      "passed": true,
+      "notes": "purity=1, minted_concepts=4, vsa_vocab=5, unseen_mse=0.00744741"
+    },
+    {
+      "id": "exp_11_2_autonomous_reasoning",
+      "pillar": "Autonomous Reasoning",
+      "condition": "Unforced PBWM + Open-Ended Symbolic AST (Cubic -> GaussWave -> RationalTanh)",
+      "primary_metric": 0.000382,
+      "baseline_metric": 0.034870,
+      "ablation_metric": 0.020758,
+      "unseen_score": 3.000000,
+      "compute_ms": 155.403100,
+      "peak_tracked_bytes": 1280768,
+      "os_vm_rss_kb": 7316,
+      "passed": true,
+      "notes": "falsif=2, rev=3, rev_frac=0, p1_sym=true, p2_sym=true, auto_mse=0.000381727, poly_only_mse=0.0207581, nn_mse=0.0348702, last_law=-0.1288 + 1.167*sin((sin(x) + (tanh(x) + (x / -5.211))))"
+    },
+    {
+      "id": "exp_11_3_goal_directed_planning",
+      "pillar": "Goal-Directed Cognition",
+      "condition": "Zero candidate waypoints; autonomous CEM subgoal around continuous gap",
+      "primary_metric": -20.958530,
+      "baseline_metric": -41.432396,
+      "ablation_metric": -48.216029,
+      "unseen_score": 0.326726,
+      "compute_ms": 5095.818051,
+      "peak_tracked_bytes": 2070784,
+      "os_vm_rss_kb": 10536,
+      "passed": true,
+      "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.212483,-1.4), subgoal_ret=-20.9585 (hits=0, dist=0.326726), greedy_ret=-41.4324 (hits=4), no_sub_ret=-48.216"
+    },
+    {
+      "id": "exp_11_4_cross_domain_generalization",
+      "pillar": "Cross-Domain Generalization",
+      "condition": "Disjoint VSA domains + Scaled/Rotated ODE Domain B (16-step budget)",
+      "primary_metric": 0.006490,
+      "baseline_metric": 0.362136,
+      "ablation_metric": 1.000000,
+      "unseen_score": 1.000000,
+      "compute_ms": 13.511668,
+      "peak_tracked_bytes": 2070784,
+      "os_vm_rss_kb": 10084,
+      "passed": true,
+      "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.0064895, ode_scratch_mse=0.362136, gain_ratio=55.8034"
+    },
+    {
+      "id": "exp_11_5_metacognition",
+      "pillar": "Metacognition",
+      "condition": "Mixed Familiar DAM vs Novel Stream (cost_weight=0.45, post-warmup eval N=160)",
+      "primary_metric": 0.678218,
+      "baseline_metric": 0.344774,
+      "ablation_metric": 0.543485,
+      "unseen_score": 1.000000,
+      "compute_ms": 1160.743270,
+      "peak_tracked_bytes": 2070784,
+      "os_vm_rss_kb": 10108,
+      "passed": true,
+      "notes": "meta_util=0.678218, fast_util=0.543485, heavy_util=0.169286, rand_util=0.344774, fast_on_fam=1, fast_on_nov=0"
+    },
+    {
+      "id": "exp_11_6_spiking_integration",
+      "pillar": "Spiking-Decision Fusion",
+      "condition": "Non-Markovian 6-step distractor delayed cue inside deliberate_step()",
+      "primary_metric": 1.000000,
+      "baseline_metric": 0.479167,
+      "ablation_metric": 0.864869,
+      "unseen_score": 0.998011,
+      "compute_ms": 227.307414,
+      "peak_tracked_bytes": 2070784,
+      "os_vm_rss_kb": 10108,
+      "passed": true,
+      "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.998011, fr=0.0247396, full_mse=0.027525, abl_mse=0.864869"
+    },
+    {
+      "id": "exp_11_7_targetless_learning",
+      "pillar": "Targetless Self-Supervision",
+      "condition": "100% empty target stream over 4D coupled nonlinear oscillator",
+      "primary_metric": 0.007212,
+      "baseline_metric": 0.526046,
+      "ablation_metric": 41.000000,
+      "unseen_score": 413.000000,
+      "compute_ms": 117.456134,
+      "peak_tracked_bytes": 2070784,
+      "os_vm_rss_kb": 10108,
+      "passed": true,
+      "notes": "ss_unseen_next_mse=0.00721198, frozen_mse=0.526046, ss_steps=413, unsupervised_concepts=41"
+    },
+    {
+      "id": "exp_11_8_unforeseen_strategy",
+      "pillar": "Unforeseen Problem Solving",
+      "condition": "Uncoded coupled Latch+Wall world (0 reward hint on pad, neutral goal[4]=0.5)",
+      "primary_metric": -12.731060,
+      "baseline_metric": -351.309433,
+      "ablation_metric": -20.577495,
+      "unseen_score": 0.155229,
+      "compute_ms": 9130.611947,
+      "peak_tracked_bytes": 6684544,
+      "os_vm_rss_kb": 16760,
+      "passed": true,
+      "notes": "pad=(-0.707572,-1.05125), invented_sub=(-0.723853,-1.07576), rq_ret=-12.7311 (latch=1, dist=0.155229), greedy_ret=-351.309 (latch=0), no_sub_ret=-20.5775 (latch=1)"
+    }
+  ]
+}

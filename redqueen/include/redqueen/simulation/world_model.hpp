@@ -69,7 +69,9 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                                                  std::size_t top_elites, std::size_t cem_iters,
                                                  double action_min, double action_max, double dt,
                                                  double* out_best_score = nullptr,
-                                                 math::Vector* out_final_obs = nullptr);
+                                                 math::Vector* out_final_obs = nullptr,
+                                                 double reward_weight = 1.0,
+                                                 bool use_empirical_hazard = false);
 
   // Imagines terminal observation & cumulative reward for a sequence of actions from current state
   math::Vector imagine_observation(const std::vector<math::Vector>& candidate_actions, double dt,
@@ -122,6 +124,9 @@ class LatentWorldModel final : public arch::ISimulationEngine {
 
   struct SwitchCluster {
     math::Vector target_centroid;
+    math::Vector min_obs;
+    math::Vector max_obs;
+    math::Vector inward_dir;
     std::size_t count = 0;
   };
 
@@ -138,6 +143,7 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                          const math::Vector& next_obs, double reward);
   bool is_mode_dimension(std::size_t dim) const noexcept;
   bool has_mode_transition_between(const math::Vector& a, const math::Vector& b) const noexcept;
+  double estimate_point_risk(const math::Vector& pt) const noexcept;
   double estimate_segment_risk(const math::Vector& a, const math::Vector& b,
                                std::size_t samples = 9) const noexcept;
   GraphPathResult plan_graph_waypoints(const math::Vector& start_obs, const math::Vector& goal_obs,
@@ -145,8 +151,11 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                                        double avoid_radius = 0.42) const;
   std::size_t graph_node_count() const noexcept { return graph_nodes_.size(); }
   std::size_t graph_edge_count() const noexcept { return graph_edges_.size(); }
+  double dim_weight(std::size_t d) const noexcept;
   double reward_mean() const noexcept { return rew_mean_; }
   double reward_std() const noexcept;
+  double reward_model_mse() const noexcept { return ema_reward_mse_; }
+  bool has_hazard_samples() const noexcept { return !hazard_samples_.empty(); }
 
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
@@ -160,7 +169,6 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                              double& out_reward) const;
   void update_obs_stats(const math::Vector& obs, const math::Vector* prev_obs);
   std::size_t find_or_insert_node(const math::Vector& obs);
-  double dim_weight(std::size_t d) const noexcept;
   bool modes_differ(const math::Vector& a, const math::Vector& b) const noexcept;
   double continuous_dist(const math::Vector& a, const math::Vector& b,
                          bool weighted = false) const noexcept;
@@ -219,9 +227,16 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   double rew_mean_ = 0.0;
   double rew_m2_ = 0.0;
   std::size_t rew_cnt_ = 0;
+  double ema_reward_mse_ = 0.0;
+  bool has_ema_reward_mse_ = false;
 
   math::Vector prev_obs_graph_;
   bool has_prev_obs_graph_ = false;
+  math::Vector last_sensed_obs_;
+  bool has_last_sensed_obs_ = false;
+  math::Vector online_prior_innov_;
+  math::Vector online_prior_innov_sq_;
+  bool has_online_prior_innov_ = false;
   std::vector<TransitionNode> graph_nodes_;
   std::vector<TransitionEdge> graph_edges_;
   std::vector<std::vector<std::size_t>> graph_adj_;

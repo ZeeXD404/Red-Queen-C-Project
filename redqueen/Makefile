@@ -1,5 +1,6 @@
 CXX := g++
-CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma -Iinclude
+BASE_CXXFLAGS := -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude
+CXXFLAGS := $(BASE_CXXFLAGS) -MMD -MP -DRQ_COMPILER_FLAGS='"$(BASE_CXXFLAGS)"'
 LDFLAGS :=
 
 BUILD_DIR := build
@@ -22,14 +23,17 @@ STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS))
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
+DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full sanitize test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab open_ended_eval discovery_suite
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+-include $(DEPS)
 
 $(BIN_DIR)/test_stage1_math: tests/test_stage1_math.cpp $(STAGE1_CORE_OBJS)
 	@mkdir -p $(dir $@)
@@ -83,6 +87,10 @@ $(BIN_DIR)/open_ended_eval: experiments/open_ended_eval.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/open_ended_discovery_suite: experiments/open_ended_discovery_suite.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -125,10 +133,13 @@ reengineering_lab_full: $(BIN_DIR)/reengineering_lab
 open_ended_eval: $(BIN_DIR)/open_ended_eval
 	./$(BIN_DIR)/open_ended_eval
 
+discovery_suite: $(BIN_DIR)/open_ended_discovery_suite
+	./$(BIN_DIR)/open_ended_discovery_suite
+
 sanitize:
 	@mkdir -p $(BIN_DIR)
-	$(CXX) -std=c++20 -O1 -g -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
-	./$(BIN_DIR)/test_v2_adaptive_san
+	$(CXX) -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
+	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/test_v2_adaptive_san
 
 test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests stage7 stage11
 

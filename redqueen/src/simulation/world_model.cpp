@@ -68,6 +68,9 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   zero_step_cnt_.assign(cfg_.obs_dim, 0);
   large_jump_cnt_.assign(cfg_.obs_dim, 0);
   prev_obs_graph_ = math::Vector(cfg_.obs_dim, 0.0);
+  online_prior_innov_ = math::Vector(cfg_.obs_dim, 0.0);
+  online_prior_innov_sq_ = math::Vector(cfg_.obs_dim, 0.0);
+  has_online_prior_innov_ = false;
 }
 
 void LatentWorldModel::reset_state() {
@@ -75,6 +78,10 @@ void LatentWorldModel::reset_state() {
   h_.zero();
   z_.zero();
   has_prev_obs_graph_ = false;
+  has_last_sensed_obs_ = false;
+  online_prior_innov_.zero();
+  online_prior_innov_sq_.zero();
+  has_online_prior_innov_ = false;
 }
 
 math::Vector LatentWorldModel::current_latent() const {
@@ -148,6 +155,11 @@ void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
   std::copy(mu_post.span().begin(), mu_post.span().end(), z_.span().begin());
   prev_obs_graph_ = initial_obs;
   has_prev_obs_graph_ = true;
+  last_sensed_obs_ = initial_obs;
+  has_last_sensed_obs_ = true;
+  online_prior_innov_.zero();
+  online_prior_innov_sq_.zero();
+  has_online_prior_innov_ = false;
 }
 
 void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vector& obs, double dt) {
@@ -159,9 +171,29 @@ void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vect
   for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = prev_action[i];
 
   det_core_.step(cfc_in, dt, h_);
+
+  // Measure 1-step open-loop prior innovation & variance for SNR-weighted drift calibration
+  math::Vector mu_prior, std_prior, obs_prior;
+  double rew_prior = 0.0;
+  compute_prior(h_, mu_prior, std_prior);
+  decode_obs_and_reward(h_, mu_prior, obs_prior, rew_prior);
+  for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+    if (is_mode_dimension(k)) {
+      online_prior_innov_[k] = 0.0;
+      online_prior_innov_sq_[k] = 0.0;
+      continue;
+    }
+    const double innov = std::clamp(obs[k] - obs_prior[k], -0.60, 0.60);
+    online_prior_innov_[k] = 0.68 * online_prior_innov_[k] + 0.32 * innov;
+    online_prior_innov_sq_[k] = 0.68 * online_prior_innov_sq_[k] + 0.32 * (innov * innov);
+  }
+  has_online_prior_innov_ = true;
+
   math::Vector mu_post, std_post;
   compute_posterior(h_, obs, mu_post, std_post);
   std::copy(mu_post.span().begin(), mu_post.span().end(), z_.span().begin());
+  last_sensed_obs_ = obs;
+  has_last_sensed_obs_ = true;
 }
 
 WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_action,
@@ -175,6 +207,8 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   }
   prev_obs_graph_ = obs;
   has_prev_obs_graph_ = true;
+  last_sensed_obs_ = obs;
+  has_last_sensed_obs_ = true;
 
   const math::Vector h_prev = h_;
   // 1) Advance deterministic backbone ONCE: h_t = CfC(h_{t-1}, [z_{t-1}, a_{t-1}], dt)
@@ -208,6 +242,8 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   WorldModelLoss loss;
   loss.obs_mse = math::mse_loss(obs_hat_prior.span(), obs.span());
   loss.reward_mse = err_rew_prior * err_rew_prior;
+  ema_reward_mse_ = has_ema_reward_mse_ ? (0.85 * ema_reward_mse_ + 0.15 * loss.reward_mse) : loss.reward_mse;
+  has_ema_reward_mse_ = true;
 
   double kl = 0.0;
   for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
@@ -546,6 +582,9 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
   const double denom = static_cast<double>(ol_len * num_anchors);
   avg_loss.obs_mse = ol_obs_mse_sum / denom;
   avg_loss.reward_mse = ol_rew_mse_sum / denom;
+  ema_reward_mse_ =
+      has_ema_reward_mse_ ? (0.75 * ema_reward_mse_ + 0.25 * avg_loss.reward_mse) : avg_loss.reward_mse;
+  has_ema_reward_mse_ = true;
   avg_loss.kl_div *= inv_T;
   avg_loss.total = avg_loss.obs_mse + avg_loss.reward_mse + cfg_.kl_beta * avg_loss.kl_div;
 
@@ -842,6 +881,7 @@ math::Vector LatentWorldModel::imagine_and_advance(
   if (out_total_reward) {
     *out_total_reward = total_rew;
   }
+  has_last_sensed_obs_ = false;
   return obs_hat;
 }
 
@@ -849,7 +889,7 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
     const math::Vector& goal_obs, double goal_weight, std::size_t horizon,
     std::size_t num_candidates, std::size_t top_elites, std::size_t cem_iters,
     double action_min, double action_max, double dt, double* out_best_score,
-    math::Vector* out_final_obs) {
+    math::Vector* out_final_obs, double reward_weight, bool use_empirical_hazard) {
   if (goal_obs.size() != cfg_.obs_dim || horizon == 0 || num_candidates == 0 || top_elites == 0 ||
       top_elites > num_candidates) {
     throw std::invalid_argument("LatentWorldModel::plan_cem_toward_goal invalid parameters");
@@ -878,11 +918,47 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
   math::Vector cfc_in(cfg_.stoch_dim + D);
   math::Vector mu_p, std_p, obs_hat(cfg_.obs_dim, 0.0);
 
+  // Offset-free closed-loop MPC anchoring + adaptive dimension weighting (ignoring
+  // ambiguous mode dimensions and preventing fast-derivative dims from overpowering spatial targets)
+  math::Vector obs_offset(cfg_.obs_dim, 0.0);
+  if (has_last_sensed_obs_ && last_sensed_obs_.size() == cfg_.obs_dim) {
+    math::Vector obs_now_hat;
+    double rew_now_hat = 0.0;
+    decode_obs_and_reward(h_, z_, obs_now_hat, rew_now_hat);
+    for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+      obs_offset[k] = std::clamp(last_sensed_obs_[k] - obs_now_hat[k], -2.5, 2.5);
+    }
+  }
+
+  math::Vector dim_w(cfg_.obs_dim, 1.0);
+  math::Vector innov_corr_vec(cfg_.obs_dim, 0.0);
+  for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+    if (is_mode_dimension(k)) {
+      const double span_d = obs_max_[k] - obs_min_[k];
+      const double lo_dist = std::abs(goal_obs[k] - obs_min_[k]);
+      const double hi_dist = std::abs(goal_obs[k] - obs_max_[k]);
+      const bool ambig = (lo_dist > 0.25 * span_d && hi_dist > 0.25 * span_d);
+      dim_w[k] = ambig ? 0.0 : 2.0;
+    } else {
+      dim_w[k] = (use_empirical_hazard && dim_weight(k) <= 0.5)
+                     ? 0.55
+                     : std::max(0.25, dim_weight(k));
+      if (has_online_prior_innov_ && dim_weight(k) > 0.5) {
+        const double m = online_prior_innov_[k];
+        const double m2 = m * m;
+        const double var = std::max(0.0, online_prior_innov_sq_[k] - m2);
+        const double snr_w = m2 / (m2 + var + 0.025);
+        innov_corr_vec[k] = 0.58 * snr_w * m;
+      }
+    }
+  }
+
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
       std::copy(h_.span().begin(), h_.span().end(), h_sim.span().begin());
       std::copy(z_.span().begin(), z_.span().end(), z_sim.span().begin());
       double score = 0.0;
+      double step_disc = 1.0;
 
       for (std::size_t t = 0; t < horizon; ++t) {
         for (std::size_t d = 0; d < D; ++d) {
@@ -900,18 +976,29 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
         double r_hat = 0.0;
         decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
         double dist_sq = 0.0;
+        math::Vector anchored_obs(cfg_.obs_dim, 0.0);
         for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
-          const double diff = obs_hat[k] - goal_obs[k];
-          dist_sq += diff * diff;
+          const double anchored_k = obs_hat[k] + obs_offset[k] + innov_corr_vec[k];
+          anchored_obs[k] = is_mode_dimension(k) ? obs_hat[k] : anchored_k;
+          if (dim_w[k] <= 0.0) continue;
+          const double diff = anchored_k - goal_obs[k];
+          dist_sq += dim_w[k] * diff * diff;
         }
-        score += r_hat - goal_weight * dist_sq;
+        const double emp_haz =
+            (use_empirical_hazard && !hazard_samples_.empty()) ? estimate_point_risk(anchored_obs)
+                                                               : 0.0;
+        score += step_disc * (reward_weight * r_hat - 3.0 * emp_haz - goal_weight * dist_sq);
+        step_disc *= 0.94;
       }
-      std::copy(obs_hat.span().begin(), obs_hat.span().end(), pop[c].final_obs.span().begin());
+      for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+        pop[c].final_obs[k] = obs_hat[k] + obs_offset[k] + innov_corr_vec[k];
+      }
       pop[c].score = score;
       if (score > best_overall) {
         best_overall = score;
         best_plan = pop[c].actions;
-        std::copy(obs_hat.span().begin(), obs_hat.span().end(), best_final_obs.span().begin());
+        std::copy(pop[c].final_obs.span().begin(), pop[c].final_obs.span().end(),
+                  best_final_obs.span().begin());
       }
     }
 
@@ -1172,6 +1259,18 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
   }
 
   if (mode_switch) {
+    math::Vector dir(cfg_.obs_dim, 0.0);
+    double dnorm = 0.0;
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      if (is_mode_dimension(d)) continue;
+      dir[d] = next_obs[d] - prev_obs[d];
+      dnorm += dir[d] * dir[d];
+    }
+    dnorm = std::sqrt(dnorm);
+    if (dnorm > 1e-9) {
+      for (std::size_t d = 0; d < cfg_.obs_dim; ++d) dir[d] /= dnorm;
+    }
+
     bool merged_sw = false;
     for (auto& sc : switch_clusters_) {
       if (!modes_differ(sc.target_centroid, next_obs) &&
@@ -1181,8 +1280,13 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
         for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
           if (!is_mode_dimension(d)) {
             sc.target_centroid[d] += a * (next_obs[d] - sc.target_centroid[d]);
+            sc.min_obs[d] = std::min(sc.min_obs[d], next_obs[d]);
+            sc.max_obs[d] = std::max(sc.max_obs[d], next_obs[d]);
+            sc.inward_dir[d] += a * (dir[d] - sc.inward_dir[d]);
           } else {
             sc.target_centroid[d] = next_obs[d];
+            sc.min_obs[d] = next_obs[d];
+            sc.max_obs[d] = next_obs[d];
           }
         }
         merged_sw = true;
@@ -1190,7 +1294,7 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
       }
     }
     if (!merged_sw && switch_clusters_.size() < 8) {
-      switch_clusters_.push_back(SwitchCluster{next_obs, 1});
+      switch_clusters_.push_back(SwitchCluster{next_obs, next_obs, next_obs, dir, 1});
     }
   }
 
@@ -1247,6 +1351,22 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
   }
 }
 
+double LatentWorldModel::estimate_point_risk(const math::Vector& pt) const noexcept {
+  if (hazard_samples_.empty() || pt.size() != cfg_.obs_dim) {
+    return 0.0;
+  }
+  double max_local = 0.0;
+  for (const auto& h : hazard_samples_) {
+    if (modes_differ(pt, h.obs)) continue;
+    const double d = continuous_dist(pt, h.obs, true);
+    if (d < 0.42) {
+      const double w = std::exp(-(d * d) / (2.0 * 0.16 * 0.16));
+      max_local = std::max(max_local, h.penalty * w);
+    }
+  }
+  return max_local;
+}
+
 double LatentWorldModel::estimate_segment_risk(const math::Vector& a, const math::Vector& b,
                                                std::size_t samples) const noexcept {
   if (hazard_samples_.empty() || a.size() != cfg_.obs_dim || b.size() != cfg_.obs_dim ||
@@ -1261,16 +1381,7 @@ double LatentWorldModel::estimate_segment_risk(const math::Vector& a, const math
     for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
       pt[d] = is_mode_dimension(d) ? a[d] : ((1.0 - alpha) * a[d] + alpha * b[d]);
     }
-    double max_local = 0.0;
-    for (const auto& h : hazard_samples_) {
-      if (modes_differ(pt, h.obs)) continue;
-      const double d = continuous_dist(pt, h.obs, true);
-      if (d < 0.42) {
-        const double w = std::exp(-(d * d) / (2.0 * 0.16 * 0.16));
-        max_local = std::max(max_local, h.penalty * w);
-      }
-    }
-    total_risk += max_local;
+    total_risk += estimate_point_risk(pt);
   }
   return total_risk;
 }
@@ -1487,17 +1598,42 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
     const auto& e = graph_edges_[(*chosen_edges)[k]];
     const bool sw = e.is_mode_switch;
     if (sw) res.contains_mode_switch = true;
-    // Use the pooled un-drifted mode-switch trigger-region center when available
+    // Use de-biased interior centroid of the mode-switch cluster when available
+    // (cancels entry-boundary hit-density skew without domain priors)
     if (sw && e.switch_target_obs.size() == cfg_.obs_dim) {
       math::Vector best_sw = e.switch_target_obs;
       std::size_t best_cnt = 0;
+      const SwitchCluster* best_sc = nullptr;
       for (const auto& sc : switch_clusters_) {
         if (!modes_differ(sc.target_centroid, e.switch_target_obs) &&
             continuous_dist(sc.target_centroid, e.switch_target_obs, true) < 0.90 &&
             sc.count > best_cnt) {
           best_cnt = sc.count;
-          best_sw = sc.target_centroid;
+          best_sc = &sc;
         }
+      }
+      if (best_sc != nullptr && best_sc->min_obs.size() == cfg_.obs_dim) {
+        double in_norm = 0.0;
+        for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+          if (!is_mode_dimension(d)) {
+            in_norm += best_sc->inward_dir[d] * best_sc->inward_dir[d];
+          }
+        }
+        in_norm = std::sqrt(in_norm);
+        for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+          if (is_mode_dimension(d)) {
+            best_sw[d] = best_sc->target_centroid[d];
+          } else {
+            const double bbox_mid = 0.5 * (best_sc->min_obs[d] + best_sc->max_obs[d]);
+            const double in_u = (in_norm > 1e-6) ? (best_sc->inward_dir[d] / in_norm) : 0.0;
+            const double span = best_sc->max_obs[d] - best_sc->min_obs[d];
+            const double interior =
+                0.15 * best_sc->target_centroid[d] + 0.85 * bbox_mid + 0.12 * std::min(0.6, span) * in_u;
+            best_sw[d] = std::clamp(interior, best_sc->min_obs[d], best_sc->max_obs[d]);
+          }
+        }
+      } else if (best_sc != nullptr) {
+        best_sw = best_sc->target_centroid;
       }
       res.waypoints.push_back(std::move(best_sw));
     } else {

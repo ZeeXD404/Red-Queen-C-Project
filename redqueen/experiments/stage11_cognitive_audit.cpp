@@ -1,3 +1,4 @@
+#include "redqueen/core/fingerprint.hpp"
 #include "redqueen/core/memory_arena.hpp"
 #include "redqueen/core/profiler.hpp"
 #include "redqueen/engine/red_queen_agent.hpp"
@@ -1348,14 +1349,38 @@ Stage11Result run_exp_11_8(std::uint64_t seed, std::vector<CurvePoint>& curves) 
   return out;
 }
 
-std::string serialize_results(const std::vector<Stage11Result>& results, bool exact_repro,
+std::string serialize_results(const std::vector<Stage11Result>& results,
+                              const std::vector<Stage11Result>& multi_seed_results,
+                              bool exact_repro,
                               bool multi_seed_ok, std::size_t live_bytes, std::size_t peak_bytes,
-                              std::size_t rss_kb) {
+                              std::size_t rss_kb,
+                              const core::ExperimentFingerprint& fp) {
+  auto write_arr = [](std::ostringstream& js, const std::vector<Stage11Result>& vec) {
+    for (std::size_t i = 0; i < vec.size(); ++i) {
+      const auto& r = vec[i];
+      js << "    {\n";
+      js << "      \"id\": \"" << core::ExperimentFingerprint::escape_json(r.id) << "\",\n";
+      js << "      \"pillar\": \"" << core::ExperimentFingerprint::escape_json(r.pillar) << "\",\n";
+      js << "      \"condition\": \"" << core::ExperimentFingerprint::escape_json(r.condition) << "\",\n";
+      js << "      \"primary_metric\": " << r.primary_metric << ",\n";
+      js << "      \"baseline_metric\": " << r.baseline_metric << ",\n";
+      js << "      \"ablation_metric\": " << r.ablation_metric << ",\n";
+      js << "      \"unseen_score\": " << r.unseen_score << ",\n";
+      js << "      \"compute_ms\": " << r.compute_ms << ",\n";
+      js << "      \"peak_tracked_bytes\": " << r.peak_tracked_bytes << ",\n";
+      js << "      \"os_vm_rss_kb\": " << r.os_vm_rss_kb << ",\n";
+      js << "      \"passed\": " << (r.passed ? "true" : "false") << ",\n";
+      js << "      \"notes\": \"" << core::ExperimentFingerprint::escape_json(r.notes) << "\"\n";
+      js << "    }" << ((i + 1 < vec.size()) ? "," : "") << "\n";
+    }
+  };
+
   std::ostringstream js;
   js << std::fixed << std::setprecision(6);
   js << "{\n";
   js << "  \"stage\": \"11_cognitive_validation\",\n";
   js << "  \"honest_scope\": \"Non-Transformer C++20 cognitive integration; excludes open-ended natural language understanding\",\n";
+  js << fp.to_json("  ") << ",\n";
   js << "  \"reproducibility\": {\n";
   js << "    \"exact_bit_identical_rerun\": " << (exact_repro ? "true" : "false") << ",\n";
   js << "    \"multi_seed_pass\": " << (multi_seed_ok ? "true" : "false") << "\n";
@@ -1366,23 +1391,10 @@ std::string serialize_results(const std::vector<Stage11Result>& results, bool ex
   js << "    \"os_vm_rss_kb\": " << rss_kb << "\n";
   js << "  },\n";
   js << "  \"experiments\": [\n";
-  for (std::size_t i = 0; i < results.size(); ++i) {
-    const auto& r = results[i];
-    js << "    {\n";
-    js << "      \"id\": \"" << r.id << "\",\n";
-    js << "      \"pillar\": \"" << r.pillar << "\",\n";
-    js << "      \"condition\": \"" << r.condition << "\",\n";
-    js << "      \"primary_metric\": " << r.primary_metric << ",\n";
-    js << "      \"baseline_metric\": " << r.baseline_metric << ",\n";
-    js << "      \"ablation_metric\": " << r.ablation_metric << ",\n";
-    js << "      \"unseen_score\": " << r.unseen_score << ",\n";
-    js << "      \"compute_ms\": " << r.compute_ms << ",\n";
-    js << "      \"peak_tracked_bytes\": " << r.peak_tracked_bytes << ",\n";
-    js << "      \"os_vm_rss_kb\": " << r.os_vm_rss_kb << ",\n";
-    js << "      \"passed\": " << (r.passed ? "true" : "false") << ",\n";
-    js << "      \"notes\": \"" << r.notes << "\"\n";
-    js << "    }" << ((i + 1 < results.size()) ? "," : "") << "\n";
-  }
+  write_arr(js, results);
+  js << "  ],\n";
+  js << "  \"multi_seed_experiments\": [\n";
+  write_arr(js, multi_seed_results);
   js << "  ]\n";
   js << "}\n";
   return js.str();
@@ -1404,7 +1416,20 @@ std::vector<Stage11Result> run_all(std::uint64_t seed, std::vector<CurvePoint>& 
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc >= 3 && std::string(argv[1]) == "--seed") {
+    const std::uint64_t single_seed = std::stoull(argv[2]);
+    std::vector<CurvePoint> curves_s;
+    const auto res_s = run_all(single_seed, curves_s);
+    bool ok = true;
+    for (const auto& r : res_s) {
+      if (!r.passed) ok = false;
+      std::cout << (r.passed ? "[PASS] " : "[FAIL] ") << r.id << " (seed=" << single_seed
+                << ") | " << r.notes << " | " << r.compute_ms << " ms\n";
+    }
+    return ok ? 0 : 1;
+  }
+
   std::vector<CurvePoint> curves_a, curves_b, curves_alt;
   const auto res_a = run_all(202611ULL, curves_a);
   const auto res_b = run_all(202611ULL, curves_b);
@@ -1428,9 +1453,14 @@ int main() {
   }
 
   const auto mem = core::MemoryTracker::instance().snapshot();
-  const std::string json_str = serialize_results(res_a, exact_repro, multi_seed_ok,
+  const auto fp = core::ExperimentFingerprint::capture(
+      "stage11_cognitive_audit",
+      "RedQueenConfig per-experiment defaults",
+      "primary=202611, rerun=202611, alt=202612, experiments=8",
+      {202611ULL, 202612ULL});
+  const std::string json_str = serialize_results(res_a, res_alt, exact_repro, multi_seed_ok,
                                                  mem.tracked_live_bytes, mem.tracked_peak_bytes,
-                                                 mem.os_vm_rss_kb);
+                                                 mem.os_vm_rss_kb, fp);
 
   {
     std::ofstream jf("logs/stage11_cognitive_report.json");

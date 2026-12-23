@@ -343,11 +343,82 @@ PolynomialHypothesis MathProcessor::discover_polynomial_law(const std::vector<do
 double MathProcessor::LearnedOperatorPrimitive::eval(double u) const noexcept {
   const double cu = std::clamp(u, -20.0, 20.0);
   double out = bias;
-  const std::size_t H = std::min({w_in.size(), b_in.size(), w_out.size()});
+  if (family == OpFamily::TanhBasis) {
+    const std::size_t H = std::min({w_in.size(), b_in.size(), w_out.size()});
+    for (std::size_t h = 0; h < H; ++h) {
+      out += w_out[h] * std::tanh(w_in[h] * cu + b_in[h]);
+    }
+    return out;
+  }
+  const std::size_t H = std::min({centers.size(), gammas.size(), w_out.size()});
   for (std::size_t h = 0; h < H; ++h) {
-    out += w_out[h] * std::tanh(w_in[h] * cu + b_in[h]);
+    const double d = cu - centers[h];
+    const double g = std::max(0.05, gammas[h]);
+    const double r2 = std::min(80.0, g * d * d);
+    if (family == OpFamily::RadialGaussian) {
+      out += w_out[h] * std::exp(-r2);
+    } else {
+      out += w_out[h] / (1.0 + r2);
+    }
   }
   return out;
+}
+
+double MathProcessor::LearnedOperatorPrimitive::eval_mv(const double* xs, std::size_t dim,
+                                                        double fallback_u) const noexcept {
+  if (input_dims.empty() || !xs || dim == 0) {
+    return eval(fallback_u);
+  }
+  if (family == OpFamily::TanhBasis || input_dims.size() == 1) {
+    const int d0 = input_dims[0];
+    const double u = (d0 >= 0 && static_cast<std::size_t>(d0) < dim) ? xs[d0] : fallback_u;
+    return eval(u);
+  }
+  const std::size_t kDim = input_dims.size();
+  const std::size_t H = std::min(gammas.size(), w_out.size());
+  double out = bias;
+  for (std::size_t h = 0; h < H; ++h) {
+    if ((h + 1) * kDim > centers.size()) break;
+    double dist_sq = 0.0;
+    for (std::size_t j = 0; j < kDim; ++j) {
+      const int di = input_dims[j];
+      const double xv = (di >= 0 && static_cast<std::size_t>(di) < dim) ? std::clamp(xs[di], -20.0, 20.0) : 0.0;
+      const double d = xv - centers[h * kDim + j];
+      dist_sq += d * d;
+    }
+    const double g = std::max(0.05, gammas[h]);
+    const double r2 = std::min(80.0, g * dist_sq);
+    if (family == OpFamily::RadialGaussian) {
+      out += w_out[h] * std::exp(-r2);
+    } else {
+      out += w_out[h] / (1.0 + r2);
+    }
+  }
+  return out;
+}
+
+std::size_t MathProcessor::LearnedOperatorPrimitive::param_count() const noexcept {
+  if (family == OpFamily::TanhBasis) {
+    return 1 + w_in.size() + b_in.size() + w_out.size();
+  }
+  return 1 + centers.size() + gammas.size() + w_out.size();
+}
+
+std::string MathProcessor::LearnedOperatorPrimitive::describe() const {
+  std::string args;
+  if (input_dims.empty()) {
+    args = "u";
+  } else {
+    for (std::size_t i = 0; i < input_dims.size(); ++i) {
+      if (i > 0) args += ",";
+      args += (input_dims[i] == 0) ? "x" : ("x" + std::to_string(input_dims[i]));
+    }
+  }
+  const std::string fname = (family == OpFamily::TanhBasis)
+                                ? "tanh_basis"
+                                : ((family == OpFamily::RadialGaussian) ? "rbf_gauss" : "cauchy_kernel");
+  return label + "(" + args + "): " + fname + "[H=" + std::to_string(w_out.size()) +
+         ", params=" + std::to_string(param_count()) + "]";
 }
 
 namespace {
@@ -444,7 +515,7 @@ double eval_sym_node_mv(const std::vector<SymNode>& nodes, int idx, const double
           static_cast<std::size_t>(n.var_idx) >= learned_ops->size()) {
         return arg;
       }
-      return (*learned_ops)[static_cast<std::size_t>(n.var_idx)].eval(arg);
+      return (*learned_ops)[static_cast<std::size_t>(n.var_idx)].eval_mv(xs, dim, arg);
     }
   }
   return 0.0;
@@ -1179,6 +1250,20 @@ SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& 
             SymbolicHypothesis trial = best;
             trial.terms[m].nodes[ni].op = cand_op;
             fit_joint_hypothesis_mv(trial, xs, ys, macro_lib, learned_ops);
+            if (trial.mse < best.mse * 1.15 && trial.terms[m].const_count() > 0) {
+              std::vector<double> partial_res(N);
+              for (std::size_t i = 0; i < N; ++i) {
+                double other = trial.bias;
+                for (std::size_t om = 0; om < trial.terms.size(); ++om) {
+                  if (om != m) {
+                    other += trial.terms[om].weight * trial.terms[om].eval_mv(xs[i], macro_lib, learned_ops);
+                  }
+                }
+                partial_res[i] = ys[i] - other;
+              }
+              tune_term_constants_mv(trial.terms[m], xs, partial_res, macro_lib, learned_ops);
+              fit_joint_hypothesis_mv(trial, xs, ys, macro_lib, learned_ops);
+            }
             if (trial.bic + 1e-2 < best.bic && trial.cv_mse <= best.cv_mse + 1e-6) {
               best = std::move(trial);
               any_improved = true;
@@ -1186,6 +1271,34 @@ SymbolicHypothesis run_boosted_symbolic_search(const std::vector<math::Vector>& 
           }
         }
       }
+    }
+  }
+
+  // Joint alternating constant refinement when multiple terms co-adapt
+  if (best.terms.size() >= 2 && best.mse > 1e-4) {
+    for (int pass = 0; pass < 2; ++pass) {
+      bool changed = false;
+      for (std::size_t m = 0; m < best.terms.size(); ++m) {
+        if (best.terms[m].const_count() == 0) continue;
+        SymbolicHypothesis trial = best;
+        std::vector<double> partial_res(N);
+        for (std::size_t i = 0; i < N; ++i) {
+          double other = trial.bias;
+          for (std::size_t om = 0; om < trial.terms.size(); ++om) {
+            if (om != m) {
+              other += trial.terms[om].weight * trial.terms[om].eval_mv(xs[i], macro_lib, learned_ops);
+            }
+          }
+          partial_res[i] = ys[i] - other;
+        }
+        tune_term_constants_mv(trial.terms[m], xs, partial_res, macro_lib, learned_ops);
+        fit_joint_hypothesis_mv(trial, xs, ys, macro_lib, learned_ops);
+        if (trial.bic + 1e-4 < best.bic && trial.cv_mse <= best.cv_mse + 1e-6) {
+          best = std::move(trial);
+          changed = true;
+        }
+      }
+      if (!changed) break;
     }
   }
   return best;
@@ -1346,10 +1459,13 @@ std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothes
     rec.id = discovery_records_.size();
     rec.kind = "MacroAbstraction";
     rec.structural_desc = mstr;
+    rec.construction_history = "extracted_from_validated_ast(nodes=" + std::to_string(macro.nodes.size()) + ")";
     rec.rationale = "Recurring compact validated subtree from symbolic hypothesis";
-    rec.trigger_condition = "nodes in [3..7], instability<=1.8, non-redundant nesting";
+    rec.trigger_condition = "nodes in [3..7], instability<=1.8, non-redundant nesting, low CV error";
+    rec.complexity_cost = macro.nodes.size();
     rec.baseline_score = hyp.mse;
     rec.validated_score = hyp.cv_mse;
+    rec.generalization_score = hyp.cv_mse;
     rec.accepted = true;
     rec.retained = true;
     if (discovery_records_.size() < 64) {
@@ -1374,6 +1490,238 @@ std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothes
   return added;
 }
 
+namespace {
+
+// Domain-agnostic nonlinear correlation ratio (eta^2) detecting both monotonic and localized/symmetric
+// residual structure (e.g., Gaussian bumps/wells where linear Pearson correlation is near zero).
+double compute_nonlinear_eta_sq(const std::vector<double>& col,
+                                const std::vector<double>& res,
+                                std::size_t num_bins = 6) noexcept {
+  const std::size_t N = std::min(col.size(), res.size());
+  if (N < 12) return 0.0;
+  double mr = 0.0, lo = col[0], hi = col[0];
+  for (std::size_t i = 0; i < N; ++i) {
+    mr += res[i];
+    lo = std::min(lo, col[i]);
+    hi = std::max(hi, col[i]);
+  }
+  mr /= static_cast<double>(N);
+  double sst = 0.0;
+  for (std::size_t i = 0; i < N; ++i) {
+    const double dr = res[i] - mr;
+    sst += dr * dr;
+  }
+  if (sst < 1e-12 || hi - lo < 1e-9) return 0.0;
+
+  const std::size_t B = std::max<std::size_t>(3, std::min(num_bins, N / 4));
+  std::vector<double> bsum(B, 0.0);
+  std::vector<std::size_t> bcnt(B, 0);
+  const double inv_span = 1.0 / (hi - lo);
+  for (std::size_t i = 0; i < N; ++i) {
+    const std::size_t b = std::min<std::size_t>(
+        B - 1, static_cast<std::size_t>(((col[i] - lo) * inv_span) * static_cast<double>(B)));
+    bsum[b] += res[i];
+    ++bcnt[b];
+  }
+  double ssb = 0.0;
+  for (std::size_t b = 0; b < B; ++b) {
+    if (bcnt[b] == 0) continue;
+    const double mb = bsum[b] / static_cast<double>(bcnt[b]);
+    ssb += static_cast<double>(bcnt[b]) * (mb - mr) * (mb - mr);
+  }
+  return std::clamp(ssb / sst, 0.0, 1.0);
+}
+
+using OpFamily = MathProcessor::LearnedOperatorPrimitive::OpFamily;
+using LearnedOp = MathProcessor::LearnedOperatorPrimitive;
+
+double fit_learned_op_subset(LearnedOp& op,
+                             const std::vector<math::Vector>& xs,
+                             const std::vector<int>& input_dims,
+                             const std::vector<double>& ys,
+                             const std::vector<std::size_t>& train_idx,
+                             OpFamily family,
+                             std::size_t hidden_units,
+                             std::uint64_t seed) {
+  const std::size_t N = train_idx.size();
+  const std::size_t K = input_dims.size();
+  if (N < 6 || K == 0 || hidden_units == 0) {
+    return std::numeric_limits<double>::infinity();
+  }
+  op.family = family;
+  op.input_dims = input_dims;
+  op.w_out.assign(hidden_units, 0.0);
+  op.bias = 0.0;
+
+  math::DeterministicRng rng(seed);
+  if (family == OpFamily::TanhBasis) {
+    op.w_in.assign(hidden_units, 1.0);
+    op.b_in.assign(hidden_units, 0.0);
+    op.centers.clear();
+    op.gammas.clear();
+    for (std::size_t h = 0; h < hidden_units; ++h) {
+      op.w_in[h] = rng.uniform(-2.2, 2.2);
+      if (std::abs(op.w_in[h]) < 0.35) op.w_in[h] = (h % 2 == 0) ? 1.0 : -1.0;
+      op.b_in[h] = rng.uniform(-2.0, 2.0);
+      op.w_out[h] = rng.normal(0.0, 0.2);
+    }
+    std::vector<double> m_wi(hidden_units, 0.0), v_wi(hidden_units, 0.0);
+    std::vector<double> m_bi(hidden_units, 0.0), v_bi(hidden_units, 0.0);
+    std::vector<double> m_wo(hidden_units, 0.0), v_wo(hidden_units, 0.0);
+    double m_b = 0.0, v_b = 0.0;
+    constexpr double b1 = 0.9, b2 = 0.999, eps = 1e-8, lr = 0.05;
+    const double inv_n = 1.0 / static_cast<double>(N);
+    const int d0 = input_dims[0];
+    for (int it = 1; it <= 120; ++it) {
+      std::vector<double> g_wi(hidden_units, 0.0), g_bi(hidden_units, 0.0), g_wo(hidden_units, 0.0);
+      double g_b = 0.0;
+      for (std::size_t idx : train_idx) {
+        const double u = std::clamp(xs[idx][static_cast<std::size_t>(d0)], -20.0, 20.0);
+        double pred = op.bias;
+        std::array<double, 16> th{};
+        const std::size_t H = std::min<std::size_t>(hidden_units, th.size());
+        for (std::size_t h = 0; h < H; ++h) {
+          th[h] = std::tanh(op.w_in[h] * u + op.b_in[h]);
+          pred += op.w_out[h] * th[h];
+        }
+        const double err = pred - ys[idx];
+        g_b += err;
+        for (std::size_t h = 0; h < H; ++h) {
+          const double d_pre = err * op.w_out[h] * (1.0 - th[h] * th[h]);
+          g_wo[h] += err * th[h];
+          g_wi[h] += d_pre * u;
+          g_bi[h] += d_pre;
+        }
+      }
+      const double bc1 = 1.0 - std::pow(b1, static_cast<double>(it));
+      const double bc2 = 1.0 - std::pow(b2, static_cast<double>(it));
+      auto upd = [&](double& p, double& m, double& v, double g) {
+        g = std::clamp(g * inv_n, -5.0, 5.0);
+        m = b1 * m + (1.0 - b1) * g;
+        v = b2 * v + (1.0 - b2) * g * g;
+        p = std::clamp(p - lr * (m / bc1) / (std::sqrt(v / bc2) + eps), -8.0, 8.0);
+      };
+      upd(op.bias, m_b, v_b, g_b);
+      for (std::size_t h = 0; h < hidden_units; ++h) {
+        upd(op.w_out[h], m_wo[h], v_wo[h], g_wo[h]);
+        upd(op.w_in[h], m_wi[h], v_wi[h], g_wi[h]);
+        upd(op.b_in[h], m_bi[h], v_bi[h], g_bi[h]);
+      }
+    }
+  } else {
+    // Data-driven residual-extremum initialization for localized radial kernels (zero hardcoded centers!)
+    op.w_in.clear();
+    op.b_in.clear();
+    op.centers.assign(hidden_units * K, 0.0);
+    op.gammas.assign(hidden_units, 1.5);
+    std::vector<std::size_t> order = train_idx;
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return std::abs(ys[a]) > std::abs(ys[b]);
+    });
+    std::vector<std::size_t> chosen;
+    for (std::size_t idx : order) {
+      if (chosen.size() >= hidden_units) break;
+      bool far = true;
+      for (std::size_t prev : chosen) {
+        double d2 = 0.0;
+        for (int di : input_dims) {
+          const double d = xs[idx][static_cast<std::size_t>(di)] - xs[prev][static_cast<std::size_t>(di)];
+          d2 += d * d;
+        }
+        if (d2 < 0.35) {
+          far = false;
+          break;
+        }
+      }
+      if (far) chosen.push_back(idx);
+    }
+    for (std::size_t h = 0; h < hidden_units; ++h) {
+      const std::size_t src = (h < chosen.size()) ? chosen[h] : order[h % order.size()];
+      for (std::size_t j = 0; j < K; ++j) {
+        op.centers[h * K + j] = xs[src][static_cast<std::size_t>(input_dims[j])];
+      }
+      op.gammas[h] = 1.5 + 0.5 * static_cast<double>(h % 2);
+      op.w_out[h] = 0.65 * ys[src];
+    }
+    // Initialize bias near median/tail level (mean of smallest-magnitude residual quartile)
+    double tail_b = 0.0;
+    const std::size_t tail_n = std::max<std::size_t>(1, order.size() / 4);
+    for (std::size_t i = order.size() - tail_n; i < order.size(); ++i) {
+      tail_b += ys[order[i]];
+    }
+    op.bias = tail_b / static_cast<double>(tail_n);
+
+    std::vector<double> m_c(hidden_units * K, 0.0), v_c(hidden_units * K, 0.0);
+    std::vector<double> m_g(hidden_units, 0.0), v_g(hidden_units, 0.0);
+    std::vector<double> m_wo(hidden_units, 0.0), v_wo(hidden_units, 0.0);
+    double m_b = 0.0, v_b = 0.0;
+    constexpr double b1 = 0.9, b2 = 0.999, eps = 1e-8, lr = 0.045;
+    const double inv_n = 1.0 / static_cast<double>(N);
+
+    for (int it = 1; it <= 180; ++it) {
+      std::vector<double> g_c(hidden_units * K, 0.0), g_g(hidden_units, 0.0), g_wo(hidden_units, 0.0);
+      double g_b = 0.0;
+      for (std::size_t idx : train_idx) {
+        double pred = op.bias;
+        std::array<double, 16> phi{};
+        std::array<double, 16> dsq{};
+        const std::size_t H = std::min<std::size_t>(hidden_units, phi.size());
+        for (std::size_t h = 0; h < H; ++h) {
+          double r2_raw = 0.0;
+          for (std::size_t j = 0; j < K; ++j) {
+            const double d = xs[idx][static_cast<std::size_t>(input_dims[j])] - op.centers[h * K + j];
+            r2_raw += d * d;
+          }
+          dsq[h] = r2_raw;
+          const double g = std::max(0.05, op.gammas[h]);
+          const double r2 = std::min(80.0, g * r2_raw);
+          phi[h] = (family == OpFamily::RadialGaussian) ? std::exp(-r2) : (1.0 / (1.0 + r2));
+          pred += op.w_out[h] * phi[h];
+        }
+        const double err = pred - ys[idx];
+        g_b += err;
+        for (std::size_t h = 0; h < H; ++h) {
+          g_wo[h] += err * phi[h];
+          const double dphi_dr2 =
+              (family == OpFamily::RadialGaussian) ? (-phi[h]) : (-phi[h] * phi[h]);
+          const double common = err * op.w_out[h] * dphi_dr2;
+          const double g = std::max(0.05, op.gammas[h]);
+          g_g[h] += common * dsq[h];
+          for (std::size_t j = 0; j < K; ++j) {
+            const double d = xs[idx][static_cast<std::size_t>(input_dims[j])] - op.centers[h * K + j];
+            g_c[h * K + j] += common * (-2.0 * g * d);
+          }
+        }
+      }
+      const double bc1 = 1.0 - std::pow(b1, static_cast<double>(it));
+      const double bc2 = 1.0 - std::pow(b2, static_cast<double>(it));
+      auto upd = [&](double& p, double& m, double& v, double g, double lo, double hi) {
+        g = std::clamp(g * inv_n, -5.0, 5.0);
+        m = b1 * m + (1.0 - b1) * g;
+        v = b2 * v + (1.0 - b2) * g * g;
+        p = std::clamp(p - lr * (m / bc1) / (std::sqrt(v / bc2) + eps), lo, hi);
+      };
+      upd(op.bias, m_b, v_b, g_b, -8.0, 8.0);
+      for (std::size_t h = 0; h < hidden_units; ++h) {
+        upd(op.w_out[h], m_wo[h], v_wo[h], g_wo[h], -8.0, 8.0);
+        upd(op.gammas[h], m_g[h], v_g[h], g_g[h], 0.08, 12.0);
+        for (std::size_t j = 0; j < K; ++j) {
+          upd(op.centers[h * K + j], m_c[h * K + j], v_c[h * K + j], g_c[h * K + j], -6.0, 6.0);
+        }
+      }
+    }
+  }
+
+  double sse = 0.0;
+  for (std::size_t idx : train_idx) {
+    const double e = op.eval_mv(xs[idx].data(), xs[idx].size(), 0.0) - ys[idx];
+    sse += e * e;
+  }
+  return sse / static_cast<double>(N);
+}
+
+}  // namespace
+
 int MathProcessor::synthesize_learned_operator(const std::vector<double>& us,
                                                const std::vector<double>& residuals,
                                                std::uint64_t seed,
@@ -1390,98 +1738,173 @@ int MathProcessor::synthesize_learned_operator(const std::vector<double>& us,
     return -1;
   }
 
-  math::DeterministicRng rng(seed);
-  LearnedOperatorPrimitive op;
-  op.w_in.resize(hidden_units);
-  op.b_in.resize(hidden_units);
-  op.w_out.resize(hidden_units);
-  for (std::size_t h = 0; h < hidden_units; ++h) {
-    // Spread smooth localized basis units across the observed argument range
-    op.w_in[h] = rng.uniform(-2.2, 2.2);
-    if (std::abs(op.w_in[h]) < 0.35) op.w_in[h] = (h % 2 == 0) ? 1.0 : -1.0;
-    op.b_in[h] = rng.uniform(-2.0, 2.0);
-    op.w_out[h] = rng.normal(0.0, 0.2);
-  }
-  op.bias = 0.0;
-
-  // Compact Adam optimization over smooth residual basis parameters
-  std::vector<double> m_wi(hidden_units, 0.0), v_wi(hidden_units, 0.0);
-  std::vector<double> m_bi(hidden_units, 0.0), v_bi(hidden_units, 0.0);
-  std::vector<double> m_wo(hidden_units, 0.0), v_wo(hidden_units, 0.0);
-  double m_b = 0.0, v_b = 0.0;
-  constexpr double beta1 = 0.9, beta2 = 0.999, eps = 1e-8, lr = 0.05;
-  const double inv_n = 1.0 / static_cast<double>(N);
-
-  for (int it = 1; it <= 90; ++it) {
-    std::vector<double> g_wi(hidden_units, 0.0), g_bi(hidden_units, 0.0), g_wo(hidden_units, 0.0);
-    double g_b = 0.0;
-    for (std::size_t i = 0; i < N; ++i) {
-      const double u = std::clamp(us[i], -20.0, 20.0);
-      double pred = op.bias;
-      std::array<double, 16> th{};
-      const std::size_t H = std::min<std::size_t>(hidden_units, th.size());
-      for (std::size_t h = 0; h < H; ++h) {
-        th[h] = std::tanh(op.w_in[h] * u + op.b_in[h]);
-        pred += op.w_out[h] * th[h];
-      }
-      const double err = pred - residuals[i];
-      g_b += err;
-      for (std::size_t h = 0; h < H; ++h) {
-        const double d_pre = err * op.w_out[h] * (1.0 - th[h] * th[h]);
-        g_wo[h] += err * th[h];
-        g_wi[h] += d_pre * u;
-        g_bi[h] += d_pre;
-      }
-    }
-    const double bc1 = 1.0 - std::pow(beta1, static_cast<double>(it));
-    const double bc2 = 1.0 - std::pow(beta2, static_cast<double>(it));
-    auto adam_upd = [&](double& p, double& m, double& v, double g) {
-      g = std::clamp(g * inv_n, -5.0, 5.0);
-      m = beta1 * m + (1.0 - beta1) * g;
-      v = beta2 * v + (1.0 - beta2) * g * g;
-      const double mh = m / bc1;
-      const double vh = v / bc2;
-      p = std::clamp(p - lr * mh / (std::sqrt(vh) + eps), -8.0, 8.0);
-    };
-    adam_upd(op.bias, m_b, v_b, g_b);
-    for (std::size_t h = 0; h < hidden_units; ++h) {
-      adam_upd(op.w_out[h], m_wo[h], v_wo[h], g_wo[h]);
-      adam_upd(op.w_in[h], m_wi[h], v_wi[h], g_wi[h]);
-      adam_upd(op.b_in[h], m_bi[h], v_bi[h], g_bi[h]);
-    }
-  }
-
-  double res_mse_after = 0.0;
+  std::vector<math::Vector> xs(N);
+  std::vector<std::size_t> all_idx(N);
   for (std::size_t i = 0; i < N; ++i) {
-    const double e = op.eval(us[i]) - residuals[i];
-    res_mse_after += e * e;
+    xs[i] = math::Vector(1, us[i]);
+    all_idx[i] = i;
   }
-  res_mse_after /= static_cast<double>(N);
+  LearnedOperatorPrimitive op;
+  const double res_mse_after =
+      fit_learned_op_subset(op, xs, {0}, residuals, all_idx, OpFamily::TanhBasis, hidden_units, seed);
+  op.input_dims.clear();  // Pure unary op for backward-compatible direct callers
   op.residual_gain = res_mse_before - res_mse_after;
   if (!std::isfinite(res_mse_after) || res_mse_after > res_mse_before * 0.72) {
     return -1;
   }
-
   if (learned_operators_.size() >= max_ops) {
-    // Preserve stable indices for existing LearnedOp references; do not erase front.
     return -1;
   }
   const int op_idx = static_cast<int>(learned_operators_.size());
   op.label = "L" + std::to_string(op_idx);
+  op.construction_history = "synthesize_learned_operator(TanhBasis, H=" + std::to_string(hidden_units) +
+                            ", seed=" + std::to_string(seed) + ")";
   if (discovery_records_.size() < 64) {
     MechanismRecord rec;
     rec.id = discovery_records_.size();
     rec.kind = "LearnedOperator";
-    rec.structural_desc = op.label + "(u): smooth " + std::to_string(hidden_units) + "-unit tanh residual basis";
+    rec.structural_desc = op.describe();
+    rec.construction_history = op.construction_history;
     rec.rationale = "Residual MSE exceeded AST primitive capacity";
     rec.trigger_condition = "res_mse_after <= 0.72 * res_mse_before";
+    rec.complexity_cost = op.param_count();
     rec.baseline_score = res_mse_before;
     rec.validated_score = res_mse_after;
+    rec.generalization_score = res_mse_after;
     rec.accepted = true;
     rec.retained = true;
     discovery_records_.push_back(std::move(rec));
   }
   learned_operators_.push_back(std::move(op));
+  return op_idx;
+}
+
+int MathProcessor::synthesize_best_residual_operator(const std::vector<math::Vector>& xs,
+                                                     const std::vector<int>& input_dims,
+                                                     const std::vector<double>& residuals,
+                                                     std::uint64_t seed,
+                                                     std::size_t max_ops,
+                                                     double* out_cv_mse) {
+  if (xs.size() != residuals.size() || xs.size() < 12 || input_dims.empty() ||
+      learned_operators_.size() >= max_ops) {
+    return -1;
+  }
+  const std::size_t N = xs.size();
+  double base_mse = 0.0;
+  for (double r : residuals) base_mse += r * r;
+  base_mse /= static_cast<double>(N);
+  if (base_mse < 1e-6) return -1;
+
+  struct CandSpec {
+    OpFamily fam;
+    std::size_t h;
+    const char* name;
+  };
+  std::vector<CandSpec> specs;
+  if (input_dims.size() == 1) {
+    specs.push_back({OpFamily::RadialGaussian, 1, "RadialGaussian(H=1)"});
+    specs.push_back({OpFamily::RadialGaussian, 2, "RadialGaussian(H=2)"});
+    specs.push_back({OpFamily::RationalCauchy, 1, "RationalCauchy(H=1)"});
+    specs.push_back({OpFamily::TanhBasis, 4, "TanhBasis(H=4)"});
+  } else {
+    specs.push_back({OpFamily::RadialGaussian, 2, "MvRadialGaussian(H=2)"});
+    specs.push_back({OpFamily::RadialGaussian, 3, "MvRadialGaussian(H=3)"});
+    specs.push_back({OpFamily::RationalCauchy, 2, "MvRationalCauchy(H=2)"});
+  }
+
+  constexpr std::size_t kFolds = 4;
+  double best_bic = std::numeric_limits<double>::infinity();
+  double best_cv = base_mse;
+  CandSpec best_spec = specs[0];
+  bool found = false;
+
+  for (std::size_t si = 0; si < specs.size(); ++si) {
+    const auto& sp = specs[si];
+    double sse_cv = 0.0;
+    bool ok = true;
+    for (std::size_t f = 0; f < kFolds; ++f) {
+      std::vector<std::size_t> tr_idx;
+      tr_idx.reserve(N);
+      for (std::size_t i = 0; i < N; ++i) {
+        if ((i % kFolds) != f) tr_idx.push_back(i);
+      }
+      LearnedOperatorPrimitive fold_op;
+      const double tr_mse = fit_learned_op_subset(fold_op, xs, input_dims, residuals, tr_idx,
+                                                  sp.fam, sp.h, seed + 131ULL * si + f);
+      if (!std::isfinite(tr_mse)) {
+        ok = false;
+        break;
+      }
+      for (std::size_t i = f; i < N; i += kFolds) {
+        const double pred = fold_op.eval_mv(xs[i].data(), xs[i].size(), 0.0);
+        const double e = pred - residuals[i];
+        sse_cv += e * e;
+      }
+    }
+    if (!ok) continue;
+    const double cv_mse = sse_cv / static_cast<double>(N);
+    const std::size_t k_params =
+        (sp.fam == OpFamily::TanhBasis) ? (1 + 3 * sp.h) : (1 + (input_dims.size() + 2) * sp.h);
+    const double bic = static_cast<double>(N) * std::log(std::max(cv_mse, 1e-12)) +
+                       static_cast<double>(k_params) * std::log(static_cast<double>(N));
+    if (std::isfinite(cv_mse) && cv_mse < base_mse * 0.72 && bic < best_bic) {
+      best_bic = bic;
+      best_cv = cv_mse;
+      best_spec = sp;
+      found = true;
+    }
+  }
+
+  if (!found) {
+    if (discovery_records_.size() < 64) {
+      MechanismRecord rec;
+      rec.id = discovery_records_.size();
+      rec.kind = "LearnedOperator";
+      rec.structural_desc = "rejected_candidate(dims=" + std::to_string(input_dims.size()) + ")";
+      rec.construction_history = "cv_race(RadialGaussian,RationalCauchy,TanhBasis)";
+      rec.rationale = "No residual operator beat 0.72*baseline CV MSE";
+      rec.trigger_condition = "cv_mse < 0.72 * base_mse";
+      rec.baseline_score = base_mse;
+      rec.validated_score = best_cv;
+      rec.accepted = false;
+      rec.retained = false;
+      rec.prune_count = 1;
+      discovery_records_.push_back(std::move(rec));
+    }
+    return -1;
+  }
+
+  std::vector<std::size_t> all_idx(N);
+  for (std::size_t i = 0; i < N; ++i) all_idx[i] = i;
+  LearnedOperatorPrimitive final_op;
+  const double train_mse = fit_learned_op_subset(final_op, xs, input_dims, residuals, all_idx,
+                                                 best_spec.fam, best_spec.h, seed + 7919ULL);
+  final_op.residual_gain = base_mse - best_cv;
+  if (!std::isfinite(train_mse)) return -1;
+
+  const int op_idx = static_cast<int>(learned_operators_.size());
+  final_op.label = "L" + std::to_string(op_idx);
+  final_op.construction_history = std::string("cv_race_winner=") + best_spec.name +
+                                  ", cv_mse=" + std::to_string(best_cv) +
+                                  ", base_mse=" + std::to_string(base_mse);
+  if (discovery_records_.size() < 64) {
+    MechanismRecord rec;
+    rec.id = discovery_records_.size();
+    rec.kind = "LearnedOperator";
+    rec.structural_desc = final_op.describe();
+    rec.construction_history = final_op.construction_history;
+    rec.rationale = "AST primitives left structured nonlinear residual; selected best CV operator family";
+    rec.trigger_condition = "eta^2 nonlinear residual structure & cv_mse < 0.72 * base_mse";
+    rec.complexity_cost = final_op.param_count();
+    rec.baseline_score = base_mse;
+    rec.validated_score = train_mse;
+    rec.generalization_score = best_cv;
+    rec.accepted = true;
+    rec.retained = true;
+    discovery_records_.push_back(std::move(rec));
+  }
+  learned_operators_.push_back(std::move(final_op));
+  if (out_cv_mse) *out_cv_mse = best_cv;
   return op_idx;
 }
 
@@ -1504,11 +1927,22 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   for (double y : ys) var_y += (y - my) * (y - my);
   var_y = std::max(1e-6, var_y / static_cast<double>(N));
 
-  // Pass 1: Compact baseline search over current library (avoids overfit depth in initial pass)
+  // Pass 1: Compact baseline search. When prior macros exist, race macro-assisted vs clean
+  // primitive-only search strictly by 4-fold CV MSE + BIC so stale macros never sabotage a new law.
   SymbolicHypothesis best = run_boosted_symbolic_search(
       xs, ys, D, &macro_library_, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng);
   compute_cv_metrics(best, xs, ys, &macro_library_, &learned_operators_, best.cv_mse,
                      best.residual_structure_score);
+  if (!macro_library_.empty()) {
+    math::DeterministicRng rng_clean(seed ^ 0x517cc1b727220a95ULL);
+    SymbolicHypothesis clean = run_boosted_symbolic_search(
+        xs, ys, D, nullptr, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng_clean);
+    compute_cv_metrics(clean, xs, ys, nullptr, &learned_operators_, clean.cv_mse,
+                       clean.residual_structure_score);
+    if (clean.cv_mse < best.cv_mse * 0.96 || (clean.cv_mse <= best.cv_mse * 1.05 && clean.bic < best.bic)) {
+      best = std::move(clean);
+    }
+  }
   best.macro_library_size = macro_library_.size();
   best.learned_op_library_size = learned_operators_.size();
 
@@ -1525,14 +1959,27 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   if (high_mse || overfit_gap || res_structured || under_decomposed) {
     best.inadequacy_detected = true;
 
-    // Extract clean informative sub-structures into macro library before expanding search
-    extract_macros_from_hypothesis(best, 12);
+    // Only promote macros from already-validated low-CV hypotheses (prevents junk macro pollution!)
+    if (best.cv_mse < 0.08 * var_y) {
+      extract_macros_from_hypothesis(best, 12);
+    }
 
-    // Pass 2: Expanded population & clean compositional refinement with macro primitives
+    // Pass 2: Expanded population & clean compositional refinement (race macro vs primitive-only)
     SymbolicHypothesis expanded = run_boosted_symbolic_search(
         xs, ys, D, &macro_library_, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng);
     compute_cv_metrics(expanded, xs, ys, &macro_library_, &learned_operators_, expanded.cv_mse,
                        expanded.residual_structure_score);
+    if (!macro_library_.empty()) {
+      math::DeterministicRng rng_exp_clean(seed ^ 0xa5a5a5a512345678ULL);
+      SymbolicHypothesis exp_clean = run_boosted_symbolic_search(
+          xs, ys, D, nullptr, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng_exp_clean);
+      compute_cv_metrics(exp_clean, xs, ys, nullptr, &learned_operators_, exp_clean.cv_mse,
+                         exp_clean.residual_structure_score);
+      if (exp_clean.cv_mse < expanded.cv_mse * 0.96 ||
+          (exp_clean.cv_mse <= expanded.cv_mse * 1.05 && exp_clean.bic < expanded.bic)) {
+        expanded = std::move(exp_clean);
+      }
+    }
     expanded.inadequacy_detected = true;
     expanded.expanded_search_used = true;
     expanded.macro_library_size = macro_library_.size();
@@ -1542,44 +1989,54 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
       best = std::move(expanded);
     }
 
-    // Pass 3: If discrete AST primitives still leave high held-out error, synthesize a genuinely
-    // new data-learned continuous functional operator L_k(u) from the unexplained residual!
-    if (best.cv_mse > inadequacy_var_ratio * var_y && N >= 10) {
+    // Pass 3: If discrete AST primitives still leave high held-out error, detect nonlinear residual
+    // dependence via eta^2 (correlation ratio) and synthesize a multi-family differentiable operator!
+    if (best.cv_mse > inadequacy_var_ratio * var_y && N >= 12) {
       std::vector<double> residuals(N, 0.0);
       for (std::size_t i = 0; i < N; ++i) {
         residuals[i] = ys[i] - best.eval_mv(xs[i], &macro_library_, &learned_operators_);
       }
-      std::size_t best_dim = 0;
-      double best_corr = -1.0;
+
+      std::vector<std::pair<double, int>> dim_scores;
+      dim_scores.reserve(D);
+      std::vector<double> col(N, 0.0);
       for (std::size_t d = 0; d < D; ++d) {
+        for (std::size_t i = 0; i < N; ++i) col[i] = xs[i][d];
+        const double eta2 = compute_nonlinear_eta_sq(col, residuals, 6);
+        // Combine nonlinear variance reduction (primary) with linear |corr| tie-breaker
         double md = 0.0, mr = 0.0;
-        for (std::size_t i = 0; i < N; ++i) {
-          md += xs[i][d];
-          mr += residuals[i];
-        }
-        md /= static_cast<double>(N);
-        mr /= static_cast<double>(N);
+        for (std::size_t i = 0; i < N; ++i) { md += col[i]; mr += residuals[i]; }
+        md /= static_cast<double>(N); mr /= static_cast<double>(N);
         double num = 0.0, vd = 0.0, vr = 0.0;
         for (std::size_t i = 0; i < N; ++i) {
-          const double dd = xs[i][d] - md;
+          const double dd = col[i] - md;
           const double dr = residuals[i] - mr;
-          num += dd * dr;
-          vd += dd * dd;
-          vr += dr * dr;
+          num += dd * dr; vd += dd * dd; vr += dr * dr;
         }
-        const double corr = std::abs(num) / std::sqrt(std::max(1e-12, vd * vr));
-        if (corr > best_corr) {
-          best_corr = corr;
-          best_dim = d;
-        }
+        const double lin_r2 = (num * num) / std::max(1e-12, vd * vr);
+        dim_scores.emplace_back(std::max(eta2, lin_r2), static_cast<int>(d));
       }
-      std::vector<double> us(N, 0.0);
-      for (std::size_t i = 0; i < N; ++i) us[i] = xs[i][best_dim];
-      const int op_idx = synthesize_learned_operator(us, residuals, seed + 9091ULL, 5, 8);
-      if (op_idx >= 0) {
+      std::sort(dim_scores.begin(), dim_scores.end(),
+                [](const auto& a, const auto& b) { return a.first > b.first; });
+
+      std::vector<std::vector<int>> cand_subsets;
+      cand_subsets.push_back({dim_scores[0].second});
+      if (dim_scores.size() >= 2 && dim_scores[1].first > 0.16) {
+        cand_subsets.push_back({dim_scores[1].second});
+        cand_subsets.push_back({dim_scores[0].second, dim_scores[1].second});
+      }
+
+      SymbolicHypothesis best_aug = best;
+      bool accepted_any = false;
+      for (std::size_t ci = 0; ci < cand_subsets.size(); ++ci) {
+        double op_cv = std::numeric_limits<double>::infinity();
+        const int op_idx = synthesize_best_residual_operator(
+            xs, cand_subsets[ci], residuals, seed + 9091ULL + ci * 101ULL, 12, &op_cv);
+        if (op_idx < 0) continue;
+
         SymbolicHypothesis aug = best;
         SymbolicTerm lterm;
-        lterm.nodes.push_back(SymNode{SymOp::VarX, static_cast<int>(best_dim), 1.0, -1, -1});
+        lterm.nodes.push_back(SymNode{SymOp::VarX, cand_subsets[ci][0], 1.0, -1, -1});
         lterm.nodes.push_back(SymNode{SymOp::LearnedOp, op_idx, 1.0, 0, -1});
         lterm.root = 1;
         lterm.weight = 1.0;
@@ -1588,29 +2045,67 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
         aug.inadequacy_detected = true;
         aug.learned_operator_synthesized = true;
         aug.learned_op_library_size = learned_operators_.size();
-        if (aug.cv_mse < best.cv_mse * 0.78 || aug.mse < best.mse * 0.72) {
-          best = std::move(aug);
+
+        if (aug.cv_mse < best_aug.cv_mse * 0.85) {
+          best_aug = std::move(aug);
+          accepted_any = true;
+          if (best_aug.cv_mse < 0.02 * var_y) break;
         } else if (!learned_operators_.empty()) {
-          // Prune synthesized operator that failed held-out CV improvement check & record rejection
-          if (!discovery_records_.empty() &&
-              discovery_records_.back().kind == "LearnedOperator" &&
-              discovery_records_.back().structural_desc.rfind(learned_operators_.back().label + "(", 0) == 0) {
-            discovery_records_.back().accepted = false;
-            discovery_records_.back().retained = false;
-            discovery_records_.back().validated_score = aug.cv_mse;
+          // Prune operator that failed held-out CV improvement check & record honestly
+          const std::string pruned_label = learned_operators_.back().label + "(";
+          for (auto it = discovery_records_.rbegin(); it != discovery_records_.rend(); ++it) {
+            if (it->kind == "LearnedOperator" && it->structural_desc.rfind(pruned_label, 0) == 0) {
+              it->accepted = false;
+              it->retained = false;
+              it->prune_count += 1;
+              it->generalization_score = aug.cv_mse;
+              break;
+            }
           }
           learned_operators_.pop_back();
-          best.learned_op_library_size = learned_operators_.size();
         }
+      }
+      if (accepted_any) {
+        best = std::move(best_aug);
       }
     }
   }
 
   // Promote validated low-CV-error structures into reusable macro library
-  if (best.cv_mse < inadequacy_var_ratio * var_y) {
+  if (best.cv_mse < std::min(inadequacy_var_ratio * var_y, 0.08 * var_y)) {
     extract_macros_from_hypothesis(best, 12);
     best.macro_library_size = macro_library_.size();
   }
+
+  // Track real reuse counts in lifecycle records for macros/operators used in the winning hypothesis
+  for (const auto& t : best.terms) {
+    for (const auto& node : t.nodes) {
+      if (node.op == SymOp::MacroCall && node.var_idx >= 0 &&
+          static_cast<std::size_t>(node.var_idx) < macro_library_.size()) {
+        const std::string mstr = macro_library_[static_cast<std::size_t>(node.var_idx)].to_string();
+        for (auto& rec : discovery_records_) {
+          if (rec.kind == "MacroAbstraction" && rec.structural_desc == mstr) {
+            rec.usage_count += 1;
+            rec.reuse_count += 1;
+            rec.generalization_score = best.cv_mse;
+            break;
+          }
+        }
+      } else if (node.op == SymOp::LearnedOp && node.var_idx >= 0 &&
+                 static_cast<std::size_t>(node.var_idx) < learned_operators_.size()) {
+        const std::string lbl = learned_operators_[static_cast<std::size_t>(node.var_idx)].label + "(";
+        for (auto& rec : discovery_records_) {
+          if (rec.kind == "LearnedOperator" && rec.structural_desc.rfind(lbl, 0) == 0) {
+            rec.usage_count += 1;
+            if (rec.usage_count > 1) rec.reuse_count += 1;
+            rec.generalization_score = best.cv_mse;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   best.learned_op_library_size = learned_operators_.size();
   return best;
 }

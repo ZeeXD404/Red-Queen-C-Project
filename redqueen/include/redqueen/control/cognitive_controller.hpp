@@ -126,7 +126,8 @@ struct AdaptiveOperatorNode {
 };
 
 struct DynamicTopologyConfig {
-  std::size_t num_hubs = 6;       // [obs_norm, mem_fam, neural_err, wm_occ, hyp_err, ep_unc]
+  std::size_t num_hubs = 6;       // initial hubs [obs_norm, mem_fam, neural_err, wm_occ, hyp_err, ep_unc]
+  std::size_t max_hubs = 16;      // dynamic hub expansion ceiling
   std::size_t init_operators = 2;
   std::size_t max_operators = 16;
   std::size_t min_operators = 1;
@@ -150,7 +151,16 @@ class DynamicCognitiveGraph {
   // Prunes redundant/low-utility operators and weak directed connections
   std::size_t prune_weak_operators();
 
+  // Dynamically spawns a new hub node beyond initial num_hubs (preserves existing weights)
+  bool expand_hub(const std::string& reason);
+
+  // Prunes the most recently expanded hub back down toward initial_num_hubs_
+  bool prune_last_expanded_hub();
+
   std::size_t hub_count() const noexcept { return cfg_.num_hubs; }
+  std::size_t initial_hub_count() const noexcept { return initial_num_hubs_; }
+  std::size_t hub_expansions() const noexcept { return hub_expansions_; }
+  std::size_t hub_prunes() const noexcept { return hub_prunes_; }
   std::size_t operator_count() const noexcept { return operators_.size(); }
   std::size_t active_edge_count() const noexcept;
   std::size_t spawn_events() const noexcept { return spawn_events_; }
@@ -160,12 +170,15 @@ class DynamicCognitiveGraph {
 
  private:
   DynamicTopologyConfig cfg_;
+  std::size_t initial_num_hubs_ = 6;
   math::DeterministicRng rng_;
   std::vector<AdaptiveOperatorNode> operators_;
   std::vector<double> hub_out_adj_;  // num_hubs x num_hubs direct hub-to-hub routing
   std::size_t next_op_id_ = 0;
   std::size_t spawn_events_ = 0;
   std::size_t prune_events_ = 0;
+  std::size_t hub_expansions_ = 0;
+  std::size_t hub_prunes_ = 0;
 };
 
 // =========================================================================
@@ -199,11 +212,25 @@ struct ContinuousPolicyDecision {
   double predicted_value = 0.0;
 };
 
+struct ControlChannelRecord {
+  std::size_t id = 0;
+  std::string label;
+  std::string origin_reason;
+  double baseline_score = 0.0;
+  double validated_score = 0.0;
+  double utility_ema = 0.0;
+  std::size_t usage_count = 0;
+  bool accepted = false;
+  bool retained = false;
+  bool pruned = false;
+};
+
 struct ControllerConfig {
   std::size_t state_feature_dim = 8;
   std::size_t hidden_dim = 24;
   std::size_t num_actions = 7;
   std::size_t continuous_gain_dim = kNumCognitiveGains;
+  std::size_t max_continuous_gain_dim = 16;
   std::size_t max_strategies = 24;
   double gamma = 0.92;
   double lr_actor = 0.04;
@@ -252,14 +279,28 @@ class PbwmController final : public arch::ICognitiveController {
                                    bool terminal,
                                    bool allow_crystallize,
                                    std::uint64_t step,
-                                   bool* out_crystallized = nullptr);
+                                   bool* out_crystallized = nullptr,
+                                   const math::Vector* channel_grad = nullptr);
 
   // Initializes incoming actor/critic weights cleanly when AdaptiveRepresentation spawns a new dim
   void on_representation_dim_grown(std::size_t new_dim_idx);
 
+  // Demand-driven expansion/pruning of cognitive control channels beyond kNumCognitiveGains
+  int expand_control_channel(const std::string& label,
+                             const std::string& origin_reason,
+                             double rest_bias = -0.30,
+                             double baseline_score = 0.0);
+  bool prune_control_channel(std::size_t channel_idx);
+  void record_channel_utility(std::size_t channel_idx, double marginal_delta, double score);
+
   void reset_traces();
   void set_temperature(double temp) noexcept { cfg_.temperature = std::max(temp, 0.05); }
   double last_td_error() const noexcept { return last_td_error_; }
+  std::size_t channel_dim() const noexcept { return cfg_.continuous_gain_dim; }
+  std::size_t initial_channel_dim() const noexcept { return initial_gain_dim_; }
+  std::size_t expanded_channel_count() const noexcept { return channel_expansions_; }
+  std::size_t channel_prunes() const noexcept { return channel_prunes_; }
+  const std::vector<ControlChannelRecord>& channel_records() const noexcept { return channel_records_; }
   const std::vector<LearnedStrategy>& strategy_library() const noexcept { return strategies_; }
   std::size_t strategy_crystallizations() const noexcept { return crystallizations_; }
   std::size_t strategy_prunes() const noexcept { return strategy_prunes_; }
@@ -269,6 +310,7 @@ class PbwmController final : public arch::ICognitiveController {
   void forward_critic_hidden(const math::Vector& features, math::Vector& out_h, math::Vector& out_hp) const;
   math::Vector extract_cognitive_features(const arch::CognitiveState& state,
                                           const arch::EvaluationReport& eval) const;
+  math::Vector compute_continuous_raw(const math::Vector& h, const math::Vector& features) const;
   math::Vector compute_continuous_mean(const math::Vector& h, const math::Vector& features) const;
 
   ControllerConfig cfg_;
@@ -285,6 +327,7 @@ class PbwmController final : public arch::ICognitiveController {
   math::Vector b_actor_;
   math::Matrix W_cont_actor_;
   math::Vector b_cont_actor_;
+  math::Vector b_rest_cont_;
   math::Vector w_critic_;
   double b_critic_ = 0.0;
 
@@ -298,9 +341,11 @@ class PbwmController final : public arch::ICognitiveController {
   math::Vector e_bcont_actor_;
   math::Vector e_critic_;
 
-  // Direct context-to-gain residual skip weights & online causal transition predictor
+  // Direct context-to-gain residual skip weights, direct critic skip, & causal transition predictor
   math::Matrix W_direct_cont_;  // continuous_gain_dim x state_feature_dim
   math::Matrix e_direct_cont_;
+  math::Vector w_direct_critic_;  // state_feature_dim
+  math::Vector e_direct_critic_;
   math::Matrix W_trans_pred_;   // state_feature_dim x (state_feature_dim + continuous_gain_dim)
   double trans_var_ema_ = 0.25;
   double trans_err_ema_ = 0.05;
@@ -313,8 +358,16 @@ class PbwmController final : public arch::ICognitiveController {
   std::size_t crystallizations_ = 0;
   std::size_t strategy_prunes_ = 0;
   double rolling_utility_ema_ = 0.0;
+  double act_dev_ema_ = 0.18;
+  double last_exploration_std_ = 0.15;
+  math::Vector last_noise_z_;
+  bool has_last_noise_z_ = false;
 
   double last_td_error_ = 0.0;
+  std::size_t initial_gain_dim_ = kNumCognitiveGains;
+  std::size_t channel_expansions_ = 0;
+  std::size_t channel_prunes_ = 0;
+  std::vector<ControlChannelRecord> channel_records_;
 };
 
 }  // namespace redqueen::control

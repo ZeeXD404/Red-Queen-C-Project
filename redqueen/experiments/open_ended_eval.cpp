@@ -1,3 +1,4 @@
+#include "redqueen/core/fingerprint.hpp"
 #include "redqueen/core/memory_arena.hpp"
 #include "redqueen/core/profiler.hpp"
 #include "redqueen/engine/red_queen_agent.hpp"
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -499,15 +501,24 @@ int main() {
   }
 
   const auto mem = core::MemoryTracker::instance().snapshot();
+  const auto fp = core::ExperimentFingerprint::capture(
+      "open_ended_eval",
+      "U1..U4 unseen evaluation (diagonal corridor, novel radial operator, channel/objective evolution, composite regime shift)",
+      "U1:8100+si*37(5s), U2:8200+si*41(5s), U3:8300+si*53(5s), U4:8400+si*61(5s)",
+      {8100ULL, 8200ULL, 8300ULL, 8400ULL});
+  std::cout << "[FINGERPRINT] source=" << fp.source_hash << ", bin=" << fp.binary_hash
+            << ", fp_contract=" << fp.fp_contract << ", flags=" << fp.compiler_flags << "\n";
   std::cout << "[OPEN-ENDED EVAL SUMMARY] Passed=" << passed_suites << "/" << results.size()
             << ", TotalComputeMs=" << total_sw.elapsed_ms()
             << ", PeakTrackedKB=" << (static_cast<double>(mem.tracked_peak_bytes) / 1024.0)
             << ", VmRSS_KB=" << mem.os_vm_rss_kb
             << ", live_bytes=" << mem.tracked_live_bytes << "\n";
 
+  std::filesystem::create_directories("logs");
   std::ofstream jf("logs/open_ended_eval.json");
   if (jf) {
-    jf << "{\n  \"passed_suites\": " << passed_suites << ",\n  \"total_suites\": " << results.size()
+    jf << "{\n" << fp.to_json("  ") << ",\n"
+       << "  \"passed_suites\": " << passed_suites << ",\n  \"total_suites\": " << results.size()
        << ",\n  \"tracked_live_bytes\": " << mem.tracked_live_bytes
        << ",\n  \"total_compute_ms\": " << std::fixed << std::setprecision(3) << total_sw.elapsed_ms()
        << ",\n  \"experiments\": [\n";
