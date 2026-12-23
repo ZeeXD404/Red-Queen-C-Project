@@ -81,7 +81,7 @@ control::DynamicTopologyConfig make_topo_cfg(const RedQueenConfig& cfg) {
   control::DynamicTopologyConfig t;
   t.num_hubs = 6;
   t.init_operators = 2;
-  t.max_operators = 16;
+  t.max_operators = std::max<std::size_t>(2, cfg.meta_max_operators);
   t.min_operators = 1;
   t.edge_prune_thresh = 0.015;
   t.seed = cfg.seed + 99;
@@ -208,7 +208,8 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
       obs_mean_(cfg.obs_dim, 0.0),
       obs_m2_(cfg.obs_dim, 0.0),
       active_subgoal_(cfg.obs_dim, 0.0),
-      prev_err_(cfg.target_dim, 0.0) {}
+      prev_err_(cfg.target_dim, 0.0),
+      max_auto_raw_expansions_(cfg.meta_max_auto_raw_expansions) {}
 
 void RedQueenAgent::reset_temporal_state() {
   cfc_core_.reset_state();
@@ -1121,12 +1122,33 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       if (cognitive_graph_.spawn_operator(hub_signals, obj.rationale)) {
         out.topology_spawned = true;
         steps_since_topo_change_ = 0;
+        if (mechanism_records_.size() < 64) {
+          AgentMechanismRecord rec;
+          rec.id = mechanism_records_.size();
+          rec.kind = "TopologyOperator";
+          rec.structural_desc = "op_" + std::to_string(cognitive_graph_.operator_count() - 1) +
+                                " (hubs=" + std::to_string(hub_signals.size()) + ")";
+          rec.rationale = obj.rationale;
+          rec.trigger_condition = "ExpandOperatorCapacity & cooldown>=20";
+          rec.baseline_score = err_slow_ema_;
+          rec.validated_score = err_fast_ema_;
+          rec.accepted = true;
+          rec.retained = true;
+          mechanism_records_.push_back(std::move(rec));
+        }
       }
     } else if (obj.kind == LearningObjectiveKind::CompressRedundantTopology &&
                steps_since_topo_change_ >= 30) {
       if (cognitive_graph_.prune_weak_operators() > 0) {
         out.topology_pruned = true;
         steps_since_topo_change_ = 0;
+        for (auto it = mechanism_records_.rbegin(); it != mechanism_records_.rend(); ++it) {
+          if (it->kind == "TopologyOperator" && it->retained) {
+            it->retained = false;
+            it->validated_score = err_fast_ema_;
+            break;
+          }
+        }
       }
     }
   }
@@ -1202,6 +1224,95 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         discovered_raw_pairs_.emplace_back(best_i, best_j);
         expand_representation_channels(1);
         steps_since_raw_expand_ = 0;
+        if (mechanism_records_.size() < 64) {
+          AgentMechanismRecord rec;
+          rec.id = mechanism_records_.size();
+          rec.kind = "SensoryInteraction";
+          rec.structural_desc =
+              "tanh(obs[" + std::to_string(best_i) + "] * obs[" + std::to_string(best_j) + "])";
+          rec.rationale = "High residual-feature interaction correlation under saturated latent capacity";
+          rec.trigger_condition = "|corr|>0.25, err_slow>0.08, active_dim>=max/2";
+          rec.baseline_score = err_slow_ema_;
+          rec.validated_score = best_corr;
+          rec.accepted = true;
+          rec.retained = true;
+          mechanism_records_.push_back(std::move(rec));
+        }
+        // Formulate an open-ended objective specifically targeting this newly exposed interaction
+        if (dynamic_objectives_.size() < 48) {
+          DynamicObjective dobj;
+          dobj.id = dynamic_objectives_.size();
+          dobj.label = "ExplainInteraction(x" + std::to_string(best_i) + ",x" +
+                       std::to_string(best_j) + ")";
+          dobj.rationale = "Observed residual correlated strongly with pairwise interaction";
+          dobj.trigger_condition = "|corr|=" + std::to_string(best_corr);
+          dobj.priority_info_gain = best_corr * err_slow_ema_;
+          dobj.uncertainty_before = 0.5 * err_fast_ema_ + 0.5 * out.epistemic_uncertainty;
+          dobj.created_step = step_count_;
+          dynamic_objectives_.push_back(std::move(dobj));
+        }
+      }
+    }
+  }
+
+  // Evaluate active DynamicObjective & autonomously synthesize new ones outside the 6-case enum
+  {
+    const double cur_unc = 0.5 * err_fast_ema_ + 0.5 * out.epistemic_uncertainty;
+    bool has_open_dyn = false;
+    for (auto& dobj : dynamic_objectives_) {
+      if (dobj.resolved) continue;
+      has_open_dyn = true;
+      ++dobj.steps_active;
+      dobj.uncertainty_after = cur_unc;
+      if (dobj.steps_active >= 20 || cur_unc < dobj.uncertainty_before * 0.85) {
+        dobj.resolved = true;
+        dobj.effective = (dobj.uncertainty_after < dobj.uncertainty_before * 0.92);
+      }
+    }
+    if (!has_open_dyn && input.enable_plasticity && dynamic_objectives_.size() < 48) {
+      if (stalled_subgoals_.size() > last_seen_stalled_count_) {
+        last_seen_stalled_count_ = stalled_subgoals_.size();
+        DynamicObjective dobj;
+        dobj.id = dynamic_objectives_.size();
+        dobj.label = "BypassFailureRegion(n=" + std::to_string(stalled_subgoals_.size()) + ")";
+        dobj.rationale = "Previous plan stalled or incurred severe penalty; find alternate route";
+        dobj.trigger_condition = "stalled_subgoals increased";
+        dobj.priority_info_gain = 0.60;
+        dobj.uncertainty_before = cur_unc;
+        dobj.created_step = step_count_;
+        dynamic_objectives_.push_back(std::move(dobj));
+      } else if (active_hyp_.revisions_count > last_seen_hyp_revs_) {
+        last_seen_hyp_revs_ = active_hyp_.revisions_count;
+        DynamicObjective dobj;
+        dobj.id = dynamic_objectives_.size();
+        dobj.label = "ValidateRevisedLaw(rev=" + std::to_string(active_hyp_.revisions_count) + ")";
+        dobj.rationale = "Hypothesis structure revised; verify out-of-sample residual drop";
+        dobj.trigger_condition = "revisions_count increased";
+        dobj.priority_info_gain = std::clamp(std::abs(out.scalar_error), 0.1, 2.0);
+        dobj.uncertainty_before = cur_unc;
+        dobj.created_step = step_count_;
+        dynamic_objectives_.push_back(std::move(dobj));
+      } else if (out.rep_recon_error > 0.22 && rep_encoder_.active_dim() < rep_encoder_.max_dim()) {
+        DynamicObjective dobj;
+        dobj.id = dynamic_objectives_.size();
+        dobj.label = "ExpandLatentSubspace(dim=" + std::to_string(rep_encoder_.active_dim()) + ")";
+        dobj.rationale = "Reconstruction error indicates missing latent factors";
+        dobj.trigger_condition = "recon_err>0.22 & dim<max";
+        dobj.priority_info_gain = out.rep_recon_error;
+        dobj.uncertainty_before = cur_unc;
+        dobj.created_step = step_count_;
+        dynamic_objectives_.push_back(std::move(dobj));
+      } else if (ep_kl > 0.50) {
+        DynamicObjective dobj;
+        dobj.id = dynamic_objectives_.size();
+        dobj.label = "ReduceTransitionEntropy(nodes=" +
+                     std::to_string(world_model_.graph_node_count()) + ")";
+        dobj.rationale = "High prior-posterior KL divergence indicates unmapped dynamics";
+        dobj.trigger_condition = "ep_kl>0.50";
+        dobj.priority_info_gain = std::tanh(ep_kl);
+        dobj.uncertainty_before = cur_unc;
+        dobj.created_step = step_count_;
+        dynamic_objectives_.push_back(std::move(dobj));
       }
     }
   }
@@ -1373,6 +1484,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           (norm_dist < 0.40) ||
           (sub_dist_now < 0.42 && !active_subgoal_is_switch_);
       const bool failed_sub = (subgoal_stagnation_steps_ >= 4) ||
+                              (sharp_neg_reward && !active_subgoal_is_switch_ && subgoal_active_steps_ >= 1) ||
                               (sharp_neg_reward && subgoal_active_steps_ >= 2) ||
                               (subgoal_active_steps_ >= 12);
 
@@ -1381,8 +1493,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         advance_waypoint();
         goal_stagnation_steps_ = 0;
       } else if (failed_sub) {
-        if (stalled_subgoals_.size() < 8) {
+        if (stalled_subgoals_.size() < 12) {
           stalled_subgoals_.push_back(active_subgoal_);
+        }
+        // Also blacklist the painful observation region itself when failure came from sharp penalty
+        if (sharp_neg_reward && stalled_subgoals_.size() < 12) {
+          stalled_subgoals_.push_back(input.observation);
         }
         planned_waypoints_.clear();
         planned_waypoint_is_switch_.clear();
@@ -1408,15 +1524,28 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     prev_goal_dist_ = goal_dist_now;
     has_prev_goal_dist_ = true;
 
+    const double direct_goal_risk_now =
+        world_model_.estimate_segment_risk(input.observation, input.goal_obs, 7);
+    const bool near_clear_goal = (goal_dist_now < 0.72) && (direct_goal_risk_now < 0.5) &&
+                                 !world_model_.has_mode_transition_between(input.observation, input.goal_obs);
+    if (near_clear_goal && has_active_subgoal_ && !active_subgoal_is_switch_) {
+      has_active_subgoal_ = false;
+      active_subgoal_is_switch_ = false;
+      planned_waypoints_.clear();
+      planned_waypoint_is_switch_.clear();
+      waypoint_cursor_ = 0;
+    }
+
     const bool need_sim = (g_sim > 0.20) || input.allow_autonomous_subgoals;
     if (need_sim) {
       out.used_world_model_sim = true;
       const bool should_replan =
-          input.allow_autonomous_subgoals && !has_active_subgoal_ && subgoal_replans_ < 6 &&
+          input.allow_autonomous_subgoals && !has_active_subgoal_ && !near_clear_goal &&
+          subgoal_replans_ < 6 &&
           (new_goal_episode || goal_stagnation_steps_ >= 4 || sharp_neg_reward);
       if (should_replan) {
         ++subgoal_replans_;
-        // First query deterministic domain-agnostic Episodic Transition Topology Graph
+        // First query deterministic domain-agnostic Episodic Transition Topology Graph (multi-route Dijkstra)
         const auto gpath = world_model_.plan_graph_waypoints(
             input.observation, input.goal_obs, stalled_subgoals_, 0.42);
         if (gpath.found && !gpath.waypoints.empty()) {
@@ -1481,12 +1610,18 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
 
       if (out.planned_action.empty()) {
         const math::Vector& active_tgt = has_active_subgoal_ ? active_subgoal_ : input.goal_obs;
-        const std::size_t min_h = input.allow_autonomous_subgoals ? (has_active_subgoal_ ? 8 : 10) : 5;
+        const std::size_t min_h = near_clear_goal ? 4
+                                                  : (input.allow_autonomous_subgoals
+                                                         ? (has_active_subgoal_ ? 8 : 10)
+                                                         : 5);
         const std::size_t h_steps =
-            std::clamp<std::size_t>(static_cast<std::size_t>(4 + 6.0 * g_sim), min_h, 11);
+            near_clear_goal
+                ? 4
+                : std::clamp<std::size_t>(static_cast<std::size_t>(4 + 6.0 * g_sim), min_h, 11);
         const std::size_t n_cand = input.allow_autonomous_subgoals ? 72 : 64;
         const auto plan = world_model_.plan_cem_toward_goal(
-            active_tgt, 5.5, h_steps, n_cand, 10, 4, input.action_min, input.action_max, input.dt);
+            active_tgt, near_clear_goal ? 7.5 : 5.5, h_steps, n_cand, 10, 4,
+            input.action_min, input.action_max, input.dt);
         if (!plan.empty()) {
           out.planned_action = plan[0];
         }

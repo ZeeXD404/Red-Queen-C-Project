@@ -8,7 +8,7 @@
   "memory_summary": {
     "tracked_live_bytes": 0,
     "tracked_peak_bytes": 6680448,
-    "os_vm_rss_kb": 19608
+    "os_vm_rss_kb": 19076
   },
   "experiments": [
     {
@@ -19,9 +19,9 @@
       "baseline_metric": 0.250000,
       "ablation_metric": 0.000000,
       "unseen_score": 0.007447,
-      "compute_ms": 54.618577,
+      "compute_ms": 64.529226,
       "peak_tracked_bytes": 744512,
-      "os_vm_rss_kb": 7792,
+      "os_vm_rss_kb": 6984,
       "passed": true,
       "notes": "purity=1, minted_concepts=4, vsa_vocab=5, unseen_mse=0.00744736"
     },
@@ -29,29 +29,29 @@
       "id": "exp_11_2_autonomous_reasoning",
       "pillar": "Autonomous Reasoning",
       "condition": "Unforced PBWM + Open-Ended Symbolic AST (Cubic -> GaussWave -> RationalTanh)",
-      "primary_metric": 0.000731,
+      "primary_metric": 0.000769,
       "baseline_metric": 0.034868,
       "ablation_metric": 0.020758,
       "unseen_score": 5.000000,
-      "compute_ms": 231.277340,
+      "compute_ms": 311.825557,
       "peak_tracked_bytes": 1312384,
-      "os_vm_rss_kb": 8624,
+      "os_vm_rss_kb": 8124,
       "passed": true,
-      "notes": "falsif=2, rev=5, rev_frac=0.00444444, p1_sym=true, p2_sym=true, auto_mse=0.00073078, poly_only_mse=0.0207581, nn_mse=0.0348682, last_law=-0.1588 + 1.144*tanh((x + x))"
+      "notes": "falsif=2, rev=5, rev_frac=0.00444444, p1_sym=true, p2_sym=true, auto_mse=0.000769314, poly_only_mse=0.0207581, nn_mse=0.0348682, last_law=-0.1588 + 1.144*M3(x)"
     },
     {
       "id": "exp_11_3_goal_directed_planning",
       "pillar": "Goal-Directed Cognition",
       "condition": "Zero candidate waypoints; autonomous CEM subgoal around continuous gap",
-      "primary_metric": -15.966085,
+      "primary_metric": -14.991096,
       "baseline_metric": -41.432396,
       "ablation_metric": -42.973285,
-      "unseen_score": 0.319536,
-      "compute_ms": 6795.228006,
+      "unseen_score": 0.322325,
+      "compute_ms": 6173.771337,
       "peak_tracked_bytes": 2069760,
-      "os_vm_rss_kb": 11840,
+      "os_vm_rss_kb": 11280,
       "passed": true,
-      "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.303545,-1.4), subgoal_ret=-15.9661 (hits=0, dist=0.319536), greedy_ret=-41.4324 (hits=4), no_sub_ret=-42.9733"
+      "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.309425,-1.4), subgoal_ret=-14.9911 (hits=0, dist=0.322325), greedy_ret=-41.4324 (hits=4), no_sub_ret=-42.9733"
     },
     {
       "id": "exp_11_4_cross_domain_generalization",
@@ -61,9 +61,9 @@
       "baseline_metric": 0.362136,
       "ablation_metric": 1.000000,
       "unseen_score": 1.000000,
-      "compute_ms": 16.938768,
+      "compute_ms": 17.423916,
       "peak_tracked_bytes": 2069760,
-      "os_vm_rss_kb": 11388,
+      "os_vm_rss_kb": 10828,
       "passed": true,
       "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.0064895, ode_scratch_mse=0.362136, gain_ratio=55.8034"
     },
@@ -71,15 +71,15 @@
       "id": "exp_11_5_metacognition",
       "pillar": "Metacognition",
       "condition": "Mixed Familiar DAM vs Novel Stream (cost_weight=0.45, post-warmup eval N=160)",
-      "primary_metric": 0.609789,
+      "primary_metric": 0.569915,
       "baseline_metric": 0.375884,
       "ablation_metric": 0.543485,
-      "unseen_score": 0.907895,
-      "compute_ms": 1337.800346,
+      "unseen_score": 0.790727,
+      "compute_ms": 1270.149021,
       "peak_tracked_bytes": 2069760,
-      "os_vm_rss_kb": 11388,
+      "os_vm_rss_kb": 10828,
       "passed": true,
-      "notes": "meta_util=0.609789, fast_util=0.543485, heavy_util=0.17287, rand_util=0.375884, fast_on_fam=0.907895, fast_on_nov=0"
+      "notes": "meta_util=0.569915, fast_util=0.543485, heavy_util=0.17287, rand_util=0.375884, fast_on_fam=0.802632, fast_on_nov=0.0119048"
     },
     {
       "id": "exp_11_6_spiking_integration",
@@ -89,9 +89,9 @@
       "baseline_metric": 0.479167,
       "ablation_metric": 0.866778,
       "unseen_score": 0.998824,
-      "compute_ms": 173.368652,
+      "compute_ms": 229.672630,
       "peak_tracked_bytes": 2069760,
-      "os_vm_rss_kb": 11388,
+      "os_vm_rss_kb": 10828,
       "passed": true,
       "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.998824, fr=0.0188802, full_mse=0.0234554, abl_mse=0.866778"
     },
@@ -103,9 +103,9 @@
       "baseline_metric": 0.526046,
       "ablation_metric": 41.000000,
       "unseen_score": 413.000000,
-      "compute_ms": 105.427703,
+      "compute_ms": 109.031453,
       "peak_tracked_bytes": 2069760,
-      "os_vm_rss_kb": 11388,
+      "os_vm_rss_kb": 10828,
       "passed": true,
       "notes": "ss_unseen_next_mse=0.00721198, frozen_mse=0.526046, ss_steps=413, unsupervised_concepts=41"
     },
@@ -113,15 +113,15 @@
       "id": "exp_11_8_unforeseen_strategy",
       "pillar": "Unforeseen Problem Solving",
       "condition": "Uncoded coupled Latch+Wall world (0 reward hint on pad, neutral goal[4]=0.5)",
-      "primary_metric": -13.934817,
+      "primary_metric": -16.020071,
       "baseline_metric": -351.309433,
       "ablation_metric": -41.336161,
-      "unseen_score": 0.558592,
-      "compute_ms": 11701.950017,
+      "unseen_score": 0.587933,
+      "compute_ms": 10539.939806,
       "peak_tracked_bytes": 6680448,
-      "os_vm_rss_kb": 17968,
+      "os_vm_rss_kb": 17396,
       "passed": true,
-      "notes": "pad=(-0.707572,-1.05125), invented_sub=(-1.0226,-0.948334), rq_ret=-13.9348 (latch=1, dist=0.558592), greedy_ret=-351.309 (latch=0), no_sub_ret=-41.3362 (latch=1)"
+      "notes": "pad=(-0.707572,-1.05125), invented_sub=(-0.766717,-0.912049), rq_ret=-16.0201 (latch=1, dist=0.587933), greedy_ret=-351.309 (latch=0), no_sub_ret=-41.3362 (latch=1)"
     }
   ]
 }

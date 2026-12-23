@@ -79,6 +79,10 @@ $(BIN_DIR)/reengineering_lab: experiments/reengineering_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/open_ended_eval: experiments/open_ended_eval.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -117,6 +121,9 @@ reengineering_lab: $(BIN_DIR)/reengineering_lab
 
 reengineering_lab_full: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab --full
+
+open_ended_eval: $(BIN_DIR)/open_ended_eval
+	./$(BIN_DIR)/open_ended_eval
 
 sanitize:
 	@mkdir -p $(BIN_DIR)

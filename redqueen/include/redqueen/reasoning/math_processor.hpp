@@ -128,6 +128,20 @@ class MathProcessor final : public arch::IMathProcessor {
                                                std::size_t base_max_terms = 3,
                                                double inadequacy_var_ratio = 0.08);
 
+  // Structured lifecycle record for open-ended discovered mechanisms (macros & learned operators)
+  struct MechanismRecord {
+    std::size_t id = 0;
+    std::string kind;              // "MacroAbstraction" | "LearnedOperator"
+    std::string structural_desc;
+    std::string rationale;
+    std::string trigger_condition;
+    double baseline_score = 0.0;
+    double validated_score = 0.0;
+    bool accepted = false;
+    bool retained = false;
+    std::size_t usage_count = 0;
+  };
+
   // Extracts recurring/informative composite subtrees into learned macro library
   std::size_t extract_macros_from_hypothesis(const SymbolicHypothesis& hyp,
                                              std::size_t max_macros = 12);
@@ -143,12 +157,16 @@ class MathProcessor final : public arch::IMathProcessor {
   const std::vector<LearnedOperatorPrimitive>& learned_operators() const noexcept {
     return learned_operators_;
   }
+  const std::vector<MechanismRecord>& discovery_records() const noexcept {
+    return discovery_records_;
+  }
   void clear_macros() { macro_library_.clear(); }
   void clear_learned_operators() { learned_operators_.clear(); }
 
  private:
   std::vector<SymbolicTerm> macro_library_;
   std::vector<LearnedOperatorPrimitive> learned_operators_;
+  std::vector<MechanismRecord> discovery_records_;
 };
 
 }  // namespace redqueen::reasoning

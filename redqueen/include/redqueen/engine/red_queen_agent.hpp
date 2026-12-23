@@ -36,6 +36,8 @@ struct RedQueenConfig {
   std::size_t wm_stoch_dim = 8;
   std::size_t meta_init_rep_dim = 4;
   std::size_t meta_max_rep_dim = 24;
+  std::size_t meta_max_operators = 16;           // Configurable resource constraint
+  std::size_t meta_max_auto_raw_expansions = 4;  // Configurable resource constraint
   arch::CognitiveBudget budget{};
   std::uint64_t seed = 202610ULL;
 };
@@ -82,6 +84,34 @@ struct LearningObjective {
   double learning_progress = 0.0;
   std::uint64_t created_step = 0;
   std::string rationale;
+};
+
+// Open-ended data-driven learning objective formulated outside the 6-case enum
+struct DynamicObjective {
+  std::size_t id = 0;
+  std::string label;
+  std::string rationale;
+  std::string trigger_condition;
+  double priority_info_gain = 0.0;
+  double uncertainty_before = 0.0;
+  double uncertainty_after = 0.0;
+  std::uint64_t created_step = 0;
+  std::size_t steps_active = 0;
+  bool resolved = false;
+  bool effective = false;
+};
+
+// Unified lifecycle metadata record for open-ended discovered mechanisms at agent level
+struct AgentMechanismRecord {
+  std::size_t id = 0;
+  std::string kind;              // "SensoryInteraction" | "TopologyOperator"
+  std::string structural_desc;
+  std::string rationale;
+  std::string trigger_condition;
+  double baseline_score = 0.0;
+  double validated_score = 0.0;
+  bool accepted = false;
+  bool retained = false;
 };
 
 struct ProceduralSkill {
@@ -290,6 +320,10 @@ class RedQueenAgent {
   control::DynamicCognitiveGraph& cognitive_graph() noexcept { return cognitive_graph_; }
   const std::vector<ProceduralSkill>& procedural_skills() const noexcept { return procedural_skills_; }
   const LearningObjective& last_objective() const noexcept { return last_objective_; }
+  const std::vector<DynamicObjective>& dynamic_objectives() const noexcept { return dynamic_objectives_; }
+  const std::vector<AgentMechanismRecord>& agent_mechanism_records() const noexcept {
+    return mechanism_records_;
+  }
   void expand_representation_channels(std::size_t extra_channels);
 
   neural::PredictiveCodingNetwork& predictive_net() noexcept { return pc_net_; }
@@ -418,6 +452,12 @@ class RedQueenAgent {
   std::vector<double> recent_err_buf_;
   std::size_t steps_since_raw_expand_ = 0;
   std::size_t max_auto_raw_expansions_ = 4;
+
+  // Open-Ended Dynamic Objectives & Mechanism Discovery Lifecycle Records
+  std::vector<DynamicObjective> dynamic_objectives_;
+  std::size_t last_seen_stalled_count_ = 0;
+  std::size_t last_seen_hyp_revs_ = 0;
+  std::vector<AgentMechanismRecord> mechanism_records_;
 };
 
 }  // namespace redqueen::engine

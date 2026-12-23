@@ -1348,82 +1348,143 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
   const double r_std = reward_std();
   const double haz_thresh = rew_mean_ - 1.5 * r_std;
 
-  // Dijkstra over directed empirical transition graph
-  const double kInf = std::numeric_limits<double>::infinity();
-  std::vector<double> dist(N, kInf);
-  std::vector<std::size_t> parent(N, N);
-  std::vector<std::size_t> parent_edge(N, graph_edges_.size());
-  using QItem = std::pair<double, std::size_t>;
-  std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
+  // Helper: run Dijkstra over directed empirical transition graph with optional penalized edges
+  auto run_dijkstra = [&](const std::vector<bool>& penalized_edges,
+                          double& out_best_total,
+                          std::vector<std::size_t>& out_nodes,
+                          std::vector<std::size_t>& out_edges,
+                          double& out_risk_score) -> bool {
+    const double kInf = std::numeric_limits<double>::infinity();
+    std::vector<double> dist(N, kInf);
+    std::vector<std::size_t> parent(N, N);
+    std::vector<std::size_t> parent_edge(N, graph_edges_.size());
+    using QItem = std::pair<double, std::size_t>;
+    std::priority_queue<QItem, std::vector<QItem>, std::greater<QItem>> pq;
 
-  dist[start_id] = 0.0;
-  pq.push({0.0, start_id});
+    dist[start_id] = 0.0;
+    pq.push({0.0, start_id});
 
-  while (!pq.empty()) {
-    const auto [d_u, u] = pq.top();
-    pq.pop();
-    if (d_u > dist[u] + 1e-12) continue;
+    while (!pq.empty()) {
+      const auto [d_u, u] = pq.top();
+      pq.pop();
+      if (d_u > dist[u] + 1e-12) continue;
 
-    for (std::size_t ei : graph_adj_[u]) {
+      for (std::size_t ei : graph_adj_[u]) {
+        const auto& e = graph_edges_[ei];
+        const std::size_t v = e.to;
+        if (v == u) continue;
+
+        const double mr = e.mean_rew();
+        const double step_rew_cost = -std::clamp(mr, -25.0, 5.0) * 0.65;
+        const double edge_haz_pen =
+            (e.min_rew < haz_thresh) ? std::min(32.0, (rew_mean_ - e.min_rew) * 1.45) : 0.0;
+        const double node_haz_pen =
+            (graph_nodes_[v].min_rew < haz_thresh)
+                ? std::min(24.0, (rew_mean_ - graph_nodes_[v].min_rew) * 0.95)
+                : 0.0;
+        const double seg_risk =
+            e.is_mode_switch ? 0.0
+                             : estimate_segment_risk(graph_nodes_[u].centroid,
+                                                     graph_nodes_[v].centroid, 5);
+        const double seg_pen = std::min(20.0, 1.8 * seg_risk);
+        const double stall_pen = (!e.is_mode_switch && e.mean_disp() < 0.06) ? 4.5 : 0.0;
+        const double avoid_pen = is_avoided(v) ? 35.0 : 0.0;
+        const double alt_pen = (!penalized_edges.empty() && penalized_edges[ei]) ? 18.0 : 0.0;
+        const double cost = std::max(0.25, 1.0 + step_rew_cost) + edge_haz_pen + node_haz_pen +
+                            seg_pen + stall_pen + avoid_pen + alt_pen;
+
+        if (d_u + cost < dist[v]) {
+          dist[v] = d_u + cost;
+          parent[v] = u;
+          parent_edge[v] = ei;
+          pq.push({dist[v], v});
+        }
+      }
+    }
+
+    std::size_t best_goal = N;
+    out_best_total = kInf;
+    for (std::size_t i = 0; i < N; ++i) {
+      if (!std::isfinite(dist[i])) continue;
+      const double gd = goal_dist_fn(graph_nodes_[i].centroid);
+      const double total = dist[i] + 10.0 * gd;
+      if (total < out_best_total) {
+        out_best_total = total;
+        best_goal = i;
+      }
+    }
+    if (best_goal == N || best_goal == start_id) return false;
+
+    out_nodes.clear();
+    out_edges.clear();
+    std::size_t cur = best_goal;
+    while (cur != start_id && cur != N) {
+      out_nodes.push_back(cur);
+      out_edges.push_back(parent_edge[cur]);
+      cur = parent[cur];
+    }
+    std::reverse(out_nodes.begin(), out_nodes.end());
+    std::reverse(out_edges.begin(), out_edges.end());
+
+    // Compute unpenalized empirical risk+distance score for fair multi-plan comparison
+    double raw_risk = 0.0;
+    double raw_rew_cost = 0.0;
+    for (std::size_t ei : out_edges) {
       const auto& e = graph_edges_[ei];
-      const std::size_t v = e.to;
-      if (v == u) continue;
+      raw_rew_cost += std::max(0.25, 1.0 - std::clamp(e.mean_rew(), -25.0, 5.0) * 0.65);
+      if (!e.is_mode_switch) {
+        raw_risk += estimate_segment_risk(graph_nodes_[e.from].centroid,
+                                          graph_nodes_[e.to].centroid, 5);
+        if (e.min_rew < haz_thresh) raw_risk += std::min(10.0, rew_mean_ - e.min_rew);
+      }
+    }
+    out_risk_score = raw_rew_cost + 2.0 * raw_risk + 10.0 * goal_dist_fn(graph_nodes_[best_goal].centroid);
+    return true;
+  };
 
-      const double mr = e.mean_rew();
-      const double step_rew_cost = -std::clamp(mr, -25.0, 5.0) * 0.65;
-      const double edge_haz_pen =
-          (e.min_rew < haz_thresh) ? std::min(28.0, (rew_mean_ - e.min_rew) * 1.35) : 0.0;
-      const double node_haz_pen =
-          (graph_nodes_[v].min_rew < haz_thresh)
-              ? std::min(22.0, (rew_mean_ - graph_nodes_[v].min_rew) * 0.90)
-              : 0.0;
-      const double stall_pen = (!e.is_mode_switch && e.mean_disp() < 0.06) ? 4.5 : 0.0;
-      const double avoid_pen = is_avoided(v) ? 30.0 : 0.0;
-      const double cost = std::max(0.25, 1.0 + step_rew_cost) + edge_haz_pen + node_haz_pen +
-                          stall_pen + avoid_pen;
+  double total1 = 0.0, score1 = 0.0;
+  std::vector<std::size_t> nodes1, edges1;
+  if (!run_dijkstra({}, total1, nodes1, edges1, score1)) {
+    return res;
+  }
 
-      if (d_u + cost < dist[v]) {
-        dist[v] = d_u + cost;
-        parent[v] = u;
-        parent_edge[v] = ei;
-        pq.push({dist[v], v});
+  // Generate an alternative route by penalizing the riskiest/midpoint edge of Route 1,
+  // and keep whichever route has strictly lower empirical risk-adjusted score.
+  std::vector<std::size_t>* chosen_nodes = &nodes1;
+  std::vector<std::size_t>* chosen_edges = &edges1;
+  double chosen_cost = total1;
+
+  double total2 = 0.0, score2 = 0.0;
+  std::vector<std::size_t> nodes2, edges2;
+  if (!edges1.empty()) {
+    std::vector<bool> pen(graph_edges_.size(), false);
+    std::size_t worst_k = edges1.size() / 2;
+    double worst_r = -1.0;
+    for (std::size_t k = 0; k < edges1.size(); ++k) {
+      const auto& e = graph_edges_[edges1[k]];
+      if (e.is_mode_switch) continue;
+      const double er = estimate_segment_risk(graph_nodes_[e.from].centroid,
+                                              graph_nodes_[e.to].centroid, 5) -
+                        e.min_rew;
+      if (er > worst_r) {
+        worst_r = er;
+        worst_k = k;
+      }
+    }
+    if (worst_r > 0.5) {
+      pen[edges1[worst_k]] = true;
+      if (run_dijkstra(pen, total2, nodes2, edges2, score2) && score2 + 0.25 < score1) {
+        chosen_nodes = &nodes2;
+        chosen_edges = &edges2;
+        chosen_cost = total2;
       }
     }
   }
 
-  // Choose best reachable terminal node minimizing path_cost + terminal_goal_distance penalty
-  std::size_t best_goal = N;
-  double best_total = kInf;
-  for (std::size_t i = 0; i < N; ++i) {
-    if (!std::isfinite(dist[i])) continue;
-    const double gd = goal_dist_fn(graph_nodes_[i].centroid);
-    const double total = dist[i] + 10.0 * gd;
-    if (total < best_total) {
-      best_total = total;
-      best_goal = i;
-    }
-  }
-
-  if (best_goal == N || best_goal == start_id) {
-    return res;
-  }
-
-  // Reconstruct ordered path from start_id to best_goal
-  std::vector<std::size_t> node_seq;
-  std::vector<std::size_t> edge_seq;
-  std::size_t cur = best_goal;
-  while (cur != start_id && cur != N) {
-    node_seq.push_back(cur);
-    edge_seq.push_back(parent_edge[cur]);
-    cur = parent[cur];
-  }
-  std::reverse(node_seq.begin(), node_seq.end());
-  std::reverse(edge_seq.begin(), edge_seq.end());
-
   res.found = true;
-  res.path_cost = dist[best_goal];
-  for (std::size_t k = 0; k < node_seq.size(); ++k) {
-    const auto& e = graph_edges_[edge_seq[k]];
+  res.path_cost = chosen_cost;
+  for (std::size_t k = 0; k < chosen_nodes->size(); ++k) {
+    const auto& e = graph_edges_[(*chosen_edges)[k]];
     const bool sw = e.is_mode_switch;
     if (sw) res.contains_mode_switch = true;
     // Use the pooled un-drifted mode-switch trigger-region center when available
@@ -1440,7 +1501,7 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
       }
       res.waypoints.push_back(std::move(best_sw));
     } else {
-      res.waypoints.push_back(graph_nodes_[node_seq[k]].centroid);
+      res.waypoints.push_back(graph_nodes_[(*chosen_nodes)[k]].centroid);
     }
     res.first_actions.push_back(e.last_action);
     res.is_switch_target.push_back(sw);

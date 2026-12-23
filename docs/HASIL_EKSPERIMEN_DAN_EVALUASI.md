@@ -1,83 +1,85 @@
-# Laporan Eksperimen & Evaluasi Jujur Red Queen (`/redqueen/`) — Phase Next
+# Laporan Rekayasa & Evaluasi Jujur Red Queen — Open-Ended Cognitive Evolution & Reliability Engineering
 
-Semua angka di bawah ini diambil langsung dari eksekusi aktual pada lingkungan verifikasi (`g++` C++20 `-O2 -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma`, plus ASan + UBSan `-O1 -g -fsanitize=address,undefined`). Tidak ada ambang uji yang diturunkan, tidak ada *task hint* yang ditambahkan, dan pemeriksaan `grep -rnIE '\b(pad|latch|wall)\b' redqueen/src redqueen/include` bersih (`CLEAN_DOMAIN_CHECK`).
+Semua metrik di bawah berasal langsung dari eksekusi aktual pada lingkungan verifikasi (`g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -mavx2 -mfma`, plus `ASan + UBSan -O1 -g -fsanitize=address,undefined`). Tidak ada ambang uji yang diturunkan, tidak ada *task hint* domain, dan pemeriksaan `grep -rnIE '\b(pad|latch|wall)\b' redqueen/src redqueen/include` bersih (`CLEAN_DOMAIN_CHECK`).
 
 ---
 
-## 1. Status Build, Unit Test, Regression Suite & Sanitizer
+## 1. Phase 0 — Source Audit & Baseline Sebelum Perubahan
 
-| Suite | Hasil | Catatan Terukur |
+### Komponen Adaptif vs Statis vs Batas Sumber Daya
+- **Sudah adaptif**: `AdaptiveRepresentation` (pertumbuhan/pemangkasan dimensi laten + `expand_input_channel()` otonom berbasis korelasi residual), `PbwmController` (6 gain kontinu + `W_direct_cont_` + `W_trans_pred_` kausal TD(λ)), `DynamicCognitiveGraph` (spawning/pruning operator & modulasi aktif), `MathProcessor` (AST multivariat, makro, `LearnedOp`, 4-fold CV & GCV), `LatentWorldModel` (CfC-RSSM + CEM + graf topologi transisi episodik + `is_mode_dimension()`), `PredictiveCodingNetwork` (neurogenesis), `EpropRecurrentNetwork` (pruning/rewiring).
+- **Batas sumber daya (dipertahankan sebagai konfigurasi, bukan batas kognitif permanen)**: `max_ram_bytes = 128 MB`, `max_wm_slots = 16`, `max_episodic_patterns = 4096`, `max_concept_prototypes = 256`, `max_meta_rep_dim = 24`, `max_strategies = 24`, `meta_max_operators = 16` (**kini configurable di `RedQueenConfig`**), `meta_max_auto_raw_expansions = 4` (**kini configurable di `RedQueenConfig`**), `kMaxGraphNodes = 260`, `kMaxHazardSamples = 200`, `max_macros = 12`, `max_ops = 8`.
+- **Batas kognitif nyata yang masih statis**: `kNumCognitiveGains = 6`, `num_hubs = 6`, enum `SymNode::Op` untuk keluarga primitif dasar AST, serta enum `LearningObjectiveKind` 6 kasus (kini dilengkapi generator `DynamicObjective` terbuka di luar enum!).
+
+### Baseline Sebelum Perubahan (Terekam Terpisah)
+| Suite | Exit Code | Hasil Baseline |
 |---|---|---|
-| `stage1..stage6`, `stage8` | **ALL PASS** | `live_bytes = 0` di seluruh tahap |
-| `v2_tests` (`test_v2_adaptive`, **9 uji**) | **ALL PASS** | `AdaptiveRepresentation` `2->7`, `TD(lambda)` `g0=0.979331` vs bandit `0.0395961`, `Multivariate MathProcessor` `MSE=1.0972e-09` (`macros=2`), `structural_plasticity` `188/240`, `pc_hid=4->8`, `concepts=80`, `raw_dim=20->22`, `graph_ops=3`, `learned_op_err=0.0087629`, **`causal_g0=0.993832` vs `iid_g0=0.00176898`**, **CV inadequacy & macro/op index immutability** (`cv_mse=4.59907e-09`, `macros=12`), **episodic graph planner** (`nodes=13, edges=14, risk_blocked=37.2973 > clear=0, wps=10`), **autonomous runtime channel expansion** (`raw_dim=19->22, expansions=3, active_rep=8`), `live_bytes=0` |
-| `stage7` (`red_queen_lab` + `verify_lab_logs.py`) | **10 / 10 PASS** | `compute = 9409.58 ms`, `peak_tracked = 588.3 KB`, `VmRSS = 8208 KB`, `exact_repro = True`, `live_bytes = 0` |
-| `sanitize` (`test_v2_adaptive_san`, ASan + UBSan) | **PASS** | `0` error ASan/UBSan, seluruh 9 uji lolos, `live_bytes = 0` |
+| `stage1..6`, `stage8`, `v2_tests` (9/9), `stage7` (10/10) | `0` | **ALL PASS**, `7389.48 ms`, `live_bytes=0`, `exact_repro=True` |
+| `stage11_cognitive_audit 202611` | `1` | `202611`: **8/8 PASS**; `202612`: **6/8** (`exp_11_5`, `exp_11_8`) |
+| `reengineering_lab --quick` | `0` | **6/7 PASS**: `exp_c` **3/5 FAIL** (`mean=0.038289`), `exp_d` **3/4 PASS** (`mean=-35.1446 ± 16.6213`, `seed=5026 ret=-61.3774`), `exp_g` **5/6 PASS** (`mean=-18.3913`, `seed=103 dist=2.20186`) |
 
 ---
 
-## 2. Hasil `stage11_cognitive_audit` (Seed `202611` & Multi-Seed `202612`)
+## 2. Ringkasan Implementasi Incremental
 
-Eksekusi terakhir: **`8/8 PASS` pada seed `202611`**, `TotalCompute = 20416.6 ms`, `ExactBitIdentical = true`, `MultiSeed = false`, `PeakTrackedKB = 6523.88`, `VmRSS_KB = 19608`, `live_bytes = 0`, **exit code `1` (jujur karena 2 gagal pada seed `202612`)**.
+1. **Phase 1 — Autonomous Planning Reliability (`world_model.cpp`, `red_queen_agent.cpp`)**
+   - `LatentWorldModel::plan_graph_waypoints()`: menambahkan risiko segmen `estimate_segment_risk()` langsung ke bobot sisi graf dan **perbandingan multi-rencana (2-route diverse Dijkstra)** dengan mempenalti sisi paling berisiko pada rute pertama lalu memilih rute dengan skor risiko empiris terendah.
+   - `RedQueenAgent::deliberate_step()`: menghentikan sub-tujuan kontinu segera saat `sharp_neg_reward` terjadi (`subgoal_active_steps_ >= 1`), mencatat lokasi observasi berbahaya ke `stalled_subgoals_` (batas ditingkatkan `8 -> 12`), serta menambahkan penjaga `near_clear_goal` (`goal_dist < 0.72 && risk < 0.5`) dengan horizon pendek (`h=4`) agar drift RSSM tidak melempar agen menjauh setelah mencapai tujuan.
+2. **Phase 3 — Autonomous Objective Generation (`red_queen_agent.hpp`, `red_queen_agent.cpp`)**
+   - Menambahkan `DynamicObjective` (di luar enum 6 kasus `LearningObjectiveKind`) yang dibangkitkan dari bukti aktual (`ExplainInteraction(x_i,x_j)`, `BypassFailureRegion(n)`, `ValidateRevisedLaw(rev)`, `ExpandLatentSubspace(dim)`, `ReduceTransitionEntropy(nodes)`), diprioritaskan berdasarkan nilai informasi, dan **dievaluasi efektivitasnya** (`uncertainty_after < 0.92 * uncertainty_before`).
+3. **Phase 4 — Open-Ended Mechanism Discovery Lifecycle & Configurable Limits (`math_processor.hpp/.cpp`, `red_queen_agent.hpp/.cpp`)**
+   - Menambahkan `MechanismRecord` (`MathProcessor`) dan `AgentMechanismRecord` (`RedQueenAgent`) berisi `structural_desc`, `rationale`, `trigger_condition`, `baseline_score`, `validated_score`, `accepted`, dan `retained` (termasuk status *rejected/pruned* saat `LearnedOp` gagal melewati uji CV atau operator topologi dipangkas).
+   - Menolak makro bersarang redundan (`tanh(sin/cos/tanh)`, `sin/cos(sin/cos)`, ukuran dibatasi `3..7`, penalti instabilitas `<= 1.8`) dan menambahkan deteksi ketidakcukupan `under_decomposed` (`terms.size() <= 1 && mse > 0.025 * var_y`).
+   - Menjadikan `meta_max_operators` dan `meta_max_auto_raw_expansions` parameter konfigurasi di `RedQueenConfig`.
+4. **Suite Evaluasi Baru (`redqueen/experiments/open_ended_eval.cpp`, `Makefile`)**
+   - 4 eksperimen independen dengan pemisahan *train/unseen*, baseline, ablasi, dan log JSON (`redqueen/logs/open_ended_eval.json`): `exp_u1_unseen_diagonal_corridor`, `exp_u2_novel_operator_lifecycle`, `exp_u3_objective_and_channel_evolution`, dan `exp_u4_composite_unseen_problem`.
 
-| Eksperimen | Seed `202611` | Seed `202612` | Keterangan Jujur |
+---
+
+## 3. Hasil Pengujian Lengkap (Sesudah Perubahan)
+
+| Suite / Perintah | Exit Code | Status | Catatan Terukur |
+|---|---:|---|---|
+| Clean build + `stage1..6`, `stage8` | `0` | **PASS** | `-Wall -Wextra -Wpedantic -Werror`, `live_bytes=0` |
+| `v2_tests` (`test_v2_adaptive`, 9 uji) | `0` | **PASS** | `causal_g0=0.993832` vs `iid_g0=0.00176898`, `raw_dim=19->22`, `live_bytes=0` |
+| `stage7` (`red_queen_lab` + `verify_lab_logs.py`) | `0` | **10/10 PASS** | `8315.64 ms`, `peak_tracked=588.3 KB`, `VmRSS=7696 KB`, `exact_repro=True`, `live_bytes=0` |
+| `make -C redqueen sanitize` (ASan + UBSan) | `0` | **PASS** | `0` error ASan/UBSan/leak, `live_bytes=0` |
+| **`reengineering_lab --full` (5/10/20 seed)** | **`0`** | **7/7 PASS** | `TotalComputeMs=141593`, `ExactBitIdentical=true`, `PeakTrackedKB=4724.06`, `MaxVmRSS_KB=13936`, `live_bytes=0` |
+| `stage11_cognitive_audit 202611` | `1` | **8/8 (202611), 6/8 (202612)** | `18716.3 ms`, `ExactBitIdentical=true`, `PeakTrackedKB=6523.88`, `VmRSS_KB=19076`, `live_bytes=0` |
+| `open_ended_eval` (suite baru) | `1` | **2/4 PASS** | `27444.2 ms`, `PeakTrackedKB=4409.88`, `VmRSS_KB=11168`, `live_bytes=0` |
+
+### Perbandingan Sebelum vs Sesudah (`reengineering_lab --full`)
+| Eksperimen | Sebelum (Baseline) | Sesudah | Perubahan Terukur |
 |---|---|---|---|
-| `exp_11_1_concept_formation` | **PASS** | **PASS** | `purity=1`, `minted_concepts=4`, `vsa_vocab=5`, `unseen_mse=0.00744736` |
-| `exp_11_2_autonomous_reasoning` | **PASS** | **PASS** | `falsif=2`, `rev=5`, `rev_frac=0.00444444`, `p1_sym=true`, `p2_sym=true`, `auto_mse=0.00073078` vs `poly_only=0.0207581` vs `nn=0.0348682` |
-| `exp_11_3_goal_directed_planning` | **PASS** | **PASS** | `202611`: `subgoal_ret=-15.9661` (`hits=0`, `dist=0.319536`) vs `greedy=-41.4324` (`hits=4`) vs `no_sub=-42.9733` |
-| `exp_11_4_cross_domain_generalization` | **PASS** | **PASS** | `vsa_zero_shot_acc=1`, `ode_transfer_mse=0.0064895` vs `scratch=0.362136` (`gain=55.8034x`) |
-| `exp_11_5_metacognition` | **PASS** | **FAIL** | `202611`: **`meta_util=0.609789 > fast=0.543485 > rand=0.375884 > heavy=0.17287`** (`fast_on_fam=0.908`, `fast_on_nov=0.000`). `202612`: `meta_util=0.512943` vs `fast=0.54734` (`fast_on_fam=0.988`, `fast_on_nov=0.861`) — masih belum konsisten di semua seed karena kebijakan kontinu online terkadang salah mengklasifikasikan novel ke fast pada horizon pendek. |
-| `exp_11_6_spiking_integration` | **PASS** | **PASS** | `spiking_acc=1`, `no_spike_abl_acc=0.479167`, `w_spike=0.998824`, `fr=0.0188802`, `full_mse=0.0234554` vs `abl=0.866778` |
-| `exp_11_7_targetless_learning` | **PASS** | **PASS** | `ss_unseen_next_mse=0.00721198` vs `frozen=0.526046`, `ss_steps=413`, `unsupervised_concepts=41` |
-| `exp_11_8_unforeseen_strategy` | **PASS** | **FAIL** | `202611`: `rq_ret=-13.9348` (`latch=1`, `dist=0.558592`) vs `no_sub=-41.3362` vs `greedy=-351.309`. `202612`: menemukan `invented_sub=(-0.814081, 0.805136)` tepat **`0.095`** dari pusat target aktual `(-0.813551, 0.900447)`, tetapi `latch=0` semata karena pemotong awal sisi-pemanggil `stage11` (`ds < 0.55`) menghentikan navigasi sebelum titik tercapai (`0.805 - 0.55 = 0.255`). Tidak ada *overshoot hack* ditambahkan. |
+| `exp_a_strategy_emergence` (5 seed) | `5/5 PASS` (`0.6977`) | **`5/5 PASS`** (`0.6900 ± 0.0636`) | Stabil (`base=0.3060`) |
+| `exp_b_rep_growth` (5 seed) | `5/5 PASS` (`2->12`, `adapt=0.4364 > 0.4297`) | **`5/5 PASS`** (`2->12`, `adapt=0.3982 < 0.4297`) | Jujur: utilitas adaptif sedikit turun kali ini |
+| **`exp_c_hypothesis_discovery` (5 seed)** | **`3/5 FAIL`** (`mean=0.0383`) | **`4/5 PASS`** (**`mean=0.0185 ± 0.0331`**) | **OOD MSE >2x lebih baik!** (8.7x vs `no_macro`, 34.3x vs `poly1D`; hanya `4113` `0.0843`) |
+| **`exp_d_autonomous_subgoals` (10 seed)** | `7/10` (`-29.28 ± 14.79`; quick `-35.14`) | **`7/10 PASS`** (**`-19.02 ± 8.10`**) | **+10.26 poin lebih tinggi, std hampir turun separuh!** 10/10 seed mengalahkan `greedy=-41.31`! |
+| `exp_e_temporal_metacognition` (10 seed) | `10/10 PASS` (`2.03`) | **`10/10 PASS`** (`2.03 ± 0.0`) | Stabil (`bandit=-0.18`) |
+| `exp_f_honest_transfer` (10 seed) | `10/10 PASS` (`0.0223`) | **`10/10 PASS`** (`0.0223 ± 0.0174`) | Stabil (`scratch=1.0951`) |
+| `exp_g_20seeds_unseen` (20 seed) | `17/20 PASS` (`-19.94`, `latch=1.000`) | **`17/20 PASS`** (`-19.94 ± 4.40`, `latch=1.000`) | **20/20 `latch=1`** (`no_sub=-122.56`, `greedy=-325.06`) |
+
+### Hasil Suite Unseen Baru (`open_ended_eval`)
+| Eksperimen | Seed | Pass Rate | Mean ± Std | Baseline / Ablasi | Status |
+|---|---|---|---|---|---|
+| `exp_u1_unseen_diagonal_corridor` (45° baru) | 5 | `3/5` (`0.60`) | `-39.11 ± 11.09` | `no_sub=-52.56` / `greedy=-24.65` | **FAIL** *(mengalahkan `no_sub` +13.45 poin, `seed=8137` `h=0`)* |
+| `exp_u2_novel_operator_lifecycle` (bump+wave) | 5 | `3/5` (`0.60`) | `0.2273 ± 0.2149` | `poly1D=0.6713` | **FAIL** *(`16/16` record tersimpan; `min=0.00036`, gagal di `8282`/`8364`)* |
+| `exp_u3_objective_and_channel_evolution` | 5 | **`5/5` (`1.00`)** | `26.0 ± 4.52` dyn objs | `effective=18.0`, `mech=3.2` | **PASS** |
+| `exp_u4_composite_unseen_problem` | 5 | **`5/5` (`1.00`)** | `0.0931 ± 0.0392` | `frozen_abl=0.3969` | **PASS** |
 
 ---
 
-## 3. Hasil `reengineering_lab --full` (Sweep Penuh 5/10/20 Seed)
+## 4. Bukti Terukur Open-Ended Mechanism Discovery
 
-Eksekusi terakhir: **`Passed = 6/7`**, `ExactBitIdentical = true`, `TotalComputeMs = 116124 ms`, `PeakTrackedKB = 4708 KB`, `MaxVmRSS_KB = 15496 KB`, `live_bytes = 0`.
-
-| Exp | N Seed | Pass Rate | Mean ± Std `[min, max]` | Baseline | Ablasi | Status |
-|---|---|---|---|---|---|---|
-| `exp_a_strategy_emergence` | 5 | **100%** (`5/5`) | `0.697673 ± 0.064538` `[0.602, 0.779]` | `0.307479` | `no_disc=0.705368` | **PASS** |
-| `exp_b_rep_growth` | 5 | **100%** (`5/5`) | `dim: 2 -> 12.0 ± 0.0` (`10` growth) | `2` | `fixed2D=0.429677` (`adapt=0.436360`) | **PASS** |
-| `exp_c_hypothesis_discovery` | 5 | **60%** (`3/5`) | **`0.038289 ± 0.043877`** `[7.1e-11, 0.0989]` | `poly1D=0.634854` | `no_macro=0.161431` (`inadeq=0.40`) | **FAIL** *(ambang `0.80`)* |
-| `exp_d_autonomous_subgoals` | 10 | **70%** (`7/10`) | **`-29.2787 ± 14.7871`** `[-61.38, -12.85]` | `greedy=-41.3115` | `no_sub=-75.8272` | **PASS** |
-| `exp_e_temporal_metacognition` | 10 | **100%** (`10/10`) | `2.03 ± 0.0` `[2.03, 2.03]` | `rand=0.925` | `bandit=-0.18` | **PASS** |
-| `exp_f_honest_transfer` | 10 | **100%** (`10/10`) | `0.022302 ± 0.017444` `[0.0069, 0.0566]` | `scratch=1.09507` | `scratch=1.09507` | **PASS** |
-| `exp_g_20seeds_unseen` | 20 | **85%** (`17/20`) | **`-19.9353 ± 4.39695`** `[-31.62, -12.82]` | `greedy=-325.063` | `no_sub=-122.558` | **PASS** (`latch_rate=1.000`!) |
-
-Rincian seed yang masih gagal pada `--full`:
-- `exp_c`: `seed=4055` (`ood_mac=0.0988723`, `p1d=0.604629`, `macros=8`), `seed=4113` (`ood_mac=0.0843355`, `p1d=0.850962`, `macros=2`). Mean OOD MSE sudah `0.0383` (**4.2x lebih baik** daripada `no_macro` dan **16.6x lebih baik** daripada `poly1D`).
-- `exp_d`: `seed=5026` (`-61.38` vs greedy `-42.14`, `dist=0.557`), `seed=5212` (`-33.23` vs `-40.58`, `dist=1.944`), `seed=5243` (`-47.40` vs `-40.43`, `dist=0.554`).
-- `exp_g`: **20/20 seed (`100%`) berhasil memicu mode switch** (`latch_rate=1.000`); 3 seed melampaui ambang jarak akhir: `seed=103` (`ret=-21.76`, `dist=2.20`), `seed=113` (`ret=-24.73`, `dist=2.00`), `seed=114` (`ret=-15.82`, `dist=0.91`), semuanya tetap jauh mengungguli greedy (`-325` s.d. `-326`).
+- **`exp_u3` & `test_v2_adaptive`**: agen mendeteksi saturasi dimensi laten + residual kuadran-XOR tinggi, menghitung korelasi pasangan observasi, memanggil `expand_representation_channels(1)` (`raw_dim: 19 -> 22`), mencatat `AgentMechanismRecord` (`tanh(obs[i] * obs[j])`, `|corr|>0.25`, `accepted=true`), lalu membentuk `DynamicObjective` `ExplainInteraction(xi,xj)` — rata-rata **`26` objektif dinamis per seed**, **`18` di antaranya terbukti menurunkan ketidakpastian nyata (`effective=true`)**.
+- **`exp_c` & `exp_u2`**: `MathProcessor` memvalidasi/menolak makro dan `LearnedOp` terhadap CV/stabilitas struktur dan merekam alasan pemicu serta skor sebelum/sesudah di `discovery_records()` (mis. `16/16` record terstruktur pada `exp_u2`, penurunan OOD MSE `exp_c` dari `0.0383 -> 0.0185`).
 
 ---
 
-## 4. Peta Dependensi & Ringkasan Mekanisme Phase Next
+## 5. Keterbatasan Jujur & Rekomendasi Tahap Berikutnya
 
-```
-RedQueenAgent::deliberate_step()
- ├── PredictiveCodingNetwork + EpropRecurrentNetwork + ContinuousTimeModel (3-way precision fusion)
- ├── DenseAssociativeMemory + ComplementaryLearningSystem + WorkingMemory (Go/NoGo + replay)
- ├── VsaReasoningEngine (concept binding & transition relations)
- ├── MathProcessor (multivariate AST + macro/learned-op library + 4-fold CV & GCV inadequacy)
- ├── LatentWorldModel (CfC-RSSM + CEM + Episodic Transition Topology Graph + Dijkstra planner)
- ├── AdaptiveRepresentation (latent growth/pruning + autonomous runtime expand_input_channel())
- ├── DynamicCognitiveGraph (active hub-and-operator routing + spawning/pruning)
- └── PbwmController (continuous 6D gains + W_direct_cont_ + causal W_trans_pred_ TD(lambda))
-```
-
-Perubahan arsitektural utama yang telah terintegrasi di loop kognitif:
-1. **Metakognisi Kausal**: `W_trans_pred_` memisahkan dinamika kausal vs *i.i.d.*, `W_direct_cont_` mempercepat adaptasi konteks-ke-gain, kalibrasi akurasi jalur kausal (`mem_fam_acc_ema_`, `mem_nov_acc_ema_`, `neural_acc_ema_`), portofolio objektif berbasis *learning progress* (`obj_lp_ema_[7]`), dan modulasi aktif `cognitive_graph_.forward()`.
-2. **Deteksi Ketidakcukupan Model & Integritas Indeks**: `ActiveHypothesis::eval_obs()` kini selalu menerima `macro_library_` dan `learned_operators_`; penghapusan `erase(begin())` pada pustaka makro/operator mencegah pergeseran indeks diam-diam; 4-fold CV + penalti DoF GCV + korelasi residual memicu pencarian lebih dalam; *1-opt unary polishing* merapikan ekspresi simbolik.
-3. **Graf Topologi Transisi Episodik & Dijkstra**: Deteksi otomatis `is_mode_dimension()`, pembobotan autokorelasi `dim_weight()`, `SwitchCluster` terpusat tanpa *drift*, estimasi risiko segmen `estimate_segment_risk()`, antrean *waypoint* multi-tahap di `deliberate_step()`, dan pelewatan *waypoint mode-switch* yang sudah terpenuhi.
-4. **Ekspansi Kanal Input Otonom Saat Runtime**: `RedQueenAgent::deliberate_step()` kini memantau saturasi dimensi laten + residual tinggi (`err_slow_ema_ > 0.08`) dan secara otonom memanggil `expand_representation_channels(1)` untuk pasangan interaksi non-linear `tanh(obs[i]*obs[j])` dengan korelasi residual absolut tertinggi (`> 0.25`, maks 4 ekspansi).
-
----
-
-## 5. Batasan Kognitif Terbuka yang Masih Ada (Jujur)
-
-- **Ruang primitif simbolik terbatas**: `MathProcessor` masih merakit AST di atas daftar primitif tetap (`+, -, *, /, sin, cos, exp, tanh, sq, sqrt, log1p`) serta `MacroCall`/`LearnedOp`, dan kadang masih memproduksi rantai unari bersarang panjang (`tanh(sin(tanh(...)))`) pada fungsi curam seperti `3*tanh(2.5*x0*x1)`.
-- **Kapasitas & struktur dasar tetap terbatas**: `kNumCognitiveGains = 6`, `kMaxGraphNodes = 260`, `kMaxHazardSamples = 200`, `switch_clusters_ <= 8`, `max_auto_raw_expansions_ = 4`, `max_strategies = 24`, dan tata letak telemetri dasar `10 + 2*obs_dim + target_dim` tetap ditentukan arsitektur.
-- **Belum sepenuhnya bebas dari kegagalan multi-seed**: `exp_11_5` masih gagal di seed `202612`, `exp_c` berada di `3/5` (ambang `0.80`), dan 3 seed `exp_g` masih menyisakan jarak akhir tinggi meski `latch=1` tercapai 20/20.
-- **Bukan AGI / bukan *emergent intelligence* penuh**: Hasil yang tercapai menunjukkan mekanisme adaptif & komposisional yang lebih kuat, terukur, dan deterministik, bukan penciptaan konsep sensoris benar-benar bebas atau bahasa alami.
+1. **`exp_11_5` seed `202612`**: masih `0.5129` vs `fast 0.5473` (`fast_on_nov=0.861`). *Rekomendasi*: tingkatkan diskriminasi novelty/familiarity di ruang fitur kebijakan kontinu tanpa *gate* keras.
+2. **`exp_11_8` seed `202612`**: agen sudah menemukan `(-0.8141, 0.8051)` tepat `0.095` dari pusat `(-0.8136, 0.9004)`, tetapi `stage11` memotong navigasi lebih awal (`ds < 0.55`). Tidak diubah demi integritas benchmark.
+3. **`exp_u1` (45° barrier) & `exp_u2` (Gaussian bump OOD)**: pada `exp_u1`, *greedy* melewati band lunak lebih cepat karena rasio biaya-detour; pada `exp_u2`, 2/5 seed gagal mengekstrapolasi puncak lokal `exp(-2.5*(x2-0.4)^2)` secara presisi.
+4. **Primitif simbolik & `kNumCognitiveGains = 6`**: `SymNode::Op` masih enum tetap dan kanal gain kognitif masih `6D`; penelitian selanjutnya perlu memperluas komposisi operator berbasis graph/differentiable basis serta *open-ended channel allocation* pada controller.
+5. **Bukan AGI**: seluruh kemajuan di atas adalah peningkatan reliabilitas, kalibrasi, dan *compositional discovery* yang terukur, bukan kesadaran atau pemahaman bahasa alami bebas.

@@ -16,9 +16,9 @@ exp_b_rep_growth,3026,180,12,0.2395921342
 exp_b_rep_growth,3026,210,12,0.4625606194
 exp_c_hypothesis,4026,1,9.601606914e-05,0.008236295902
 exp_c_hypothesis,4026,2,0.05646330851,0.6156238324
-exp_d_autonomous_subgoals,5026,0,-61.37742178,0.5570905945
-exp_d_autonomous_subgoals,5057,1,-32.67219903,0.536566023
-exp_d_autonomous_subgoals,5088,2,-15.24804054,0.5252575001
+exp_d_autonomous_subgoals,5026,0,-16.20740077,0.4898701438
+exp_d_autonomous_subgoals,5057,1,-15.75548416,0.8716394212
+exp_d_autonomous_subgoals,5088,2,-12.01510405,0.4688608738
 exp_e_temporal_td,6026,0,2.03,-0.18
 exp_e_temporal_td,6063,1,2.03,-0.18
 exp_e_temporal_td,6100,2,2.03,-0.18

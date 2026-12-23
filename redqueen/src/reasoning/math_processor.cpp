@@ -1289,10 +1289,30 @@ SymbolicHypothesis MathProcessor::discover_symbolic_law(const std::vector<double
 std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothesis& hyp,
                                                           std::size_t max_macros) {
   std::size_t added = 0;
+  auto is_bloated_nesting = [&](const SymbolicTerm& m) -> bool {
+    for (std::size_t i = 0; i < m.nodes.size(); ++i) {
+      const auto& n = m.nodes[i];
+      if (!is_unary(n.op) || n.left < 0) continue;
+      const auto& c = m.nodes[static_cast<std::size_t>(n.left)];
+      // Reject redundant nested oscillating/saturating chains (e.g., sin(sin(.)), tanh(sin(tanh(.))))
+      if ((n.op == SymOp::Tanh && (c.op == SymOp::Tanh || c.op == SymOp::Sin || c.op == SymOp::Cos)) ||
+          (n.op == SymOp::Sin && (c.op == SymOp::Sin || c.op == SymOp::Cos)) ||
+          (n.op == SymOp::Cos && (c.op == SymOp::Sin || c.op == SymOp::Cos))) {
+        return true;
+      }
+      if (is_unary(c.op) && c.left >= 0 &&
+          is_unary(m.nodes[static_cast<std::size_t>(c.left)].op)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   auto try_add_subtree = [&](const std::vector<SymNode>& nodes, int sub_root) {
     SymbolicTerm macro = compact_term(nodes, sub_root, 1.0);
-    if (macro.nodes.size() < 3 || macro.nodes.size() > 11) return;
-    if (structural_instability_penalty(macro, macro.root, 0) > 2.2) return;
+    if (macro.nodes.size() < 3 || macro.nodes.size() > 7) return;
+    if (structural_instability_penalty(macro, macro.root, 0) > 1.8) return;
+    if (is_bloated_nesting(macro)) return;
 
     std::vector<int> vars_used;
     bool already_macro = false;
@@ -1321,6 +1341,19 @@ std::size_t MathProcessor::extract_macros_from_hypothesis(const SymbolicHypothes
     if (macro_library_.size() >= max_macros) {
       // Preserve stable indices for existing MacroCall references; do not erase front.
       return;
+    }
+    MechanismRecord rec;
+    rec.id = discovery_records_.size();
+    rec.kind = "MacroAbstraction";
+    rec.structural_desc = mstr;
+    rec.rationale = "Recurring compact validated subtree from symbolic hypothesis";
+    rec.trigger_condition = "nodes in [3..7], instability<=1.8, non-redundant nesting";
+    rec.baseline_score = hyp.mse;
+    rec.validated_score = hyp.cv_mse;
+    rec.accepted = true;
+    rec.retained = true;
+    if (discovery_records_.size() < 64) {
+      discovery_records_.push_back(std::move(rec));
     }
     macro_library_.push_back(std::move(macro));
     ++added;
@@ -1435,6 +1468,19 @@ int MathProcessor::synthesize_learned_operator(const std::vector<double>& us,
   }
   const int op_idx = static_cast<int>(learned_operators_.size());
   op.label = "L" + std::to_string(op_idx);
+  if (discovery_records_.size() < 64) {
+    MechanismRecord rec;
+    rec.id = discovery_records_.size();
+    rec.kind = "LearnedOperator";
+    rec.structural_desc = op.label + "(u): smooth " + std::to_string(hidden_units) + "-unit tanh residual basis";
+    rec.rationale = "Residual MSE exceeded AST primitive capacity";
+    rec.trigger_condition = "res_mse_after <= 0.72 * res_mse_before";
+    rec.baseline_score = res_mse_before;
+    rec.validated_score = res_mse_after;
+    rec.accepted = true;
+    rec.retained = true;
+    discovery_records_.push_back(std::move(rec));
+  }
   learned_operators_.push_back(std::move(op));
   return op_idx;
 }
@@ -1467,15 +1513,16 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   best.learned_op_library_size = learned_operators_.size();
 
   // Honest Inadequacy Detection via (a) in-sample residual, (b) K-fold CV generalization gap,
-  // and (c) systematic residual correlation structure against features/interactions.
+  // (c) systematic residual correlation structure, and (d) under-decomposed single-term fit.
   const bool overfit_gap = (N >= 16) && (best.cv_mse > std::max(inadequacy_var_ratio * var_y,
                                                                  best.mse * 2.2));
   const bool res_structured =
       (best.cv_mse > 0.003 * var_y) && (best.residual_structure_score > 0.25);
+  const bool under_decomposed = (best.terms.size() <= 1) && (best.mse > 0.025 * var_y);
   const bool high_mse = (best.mse > inadequacy_var_ratio * var_y) ||
                         (best.cv_mse > inadequacy_var_ratio * var_y * 1.15);
 
-  if (high_mse || overfit_gap || res_structured) {
+  if (high_mse || overfit_gap || res_structured || under_decomposed) {
     best.inadequacy_detected = true;
 
     // Extract clean informative sub-structures into macro library before expanding search
@@ -1544,7 +1591,14 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
         if (aug.cv_mse < best.cv_mse * 0.78 || aug.mse < best.mse * 0.72) {
           best = std::move(aug);
         } else if (!learned_operators_.empty()) {
-          // Prune synthesized operator that failed held-out CV improvement check
+          // Prune synthesized operator that failed held-out CV improvement check & record rejection
+          if (!discovery_records_.empty() &&
+              discovery_records_.back().kind == "LearnedOperator" &&
+              discovery_records_.back().structural_desc.rfind(learned_operators_.back().label + "(", 0) == 0) {
+            discovery_records_.back().accepted = false;
+            discovery_records_.back().retained = false;
+            discovery_records_.back().validated_score = aug.cv_mse;
+          }
           learned_operators_.pop_back();
           best.learned_op_library_size = learned_operators_.size();
         }

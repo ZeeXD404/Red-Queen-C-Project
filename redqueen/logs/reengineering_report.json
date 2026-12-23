@@ -1,10 +1,10 @@
 {
   "exact_reproducibility": true,
-  "passed_experiments": 6,
+  "passed_experiments": 7,
   "total_experiments": 7,
-  "total_compute_ms": 116124.08,
-  "peak_tracked_bytes": 4820992,
-  "max_os_vm_rss_kb": 15496,
+  "total_compute_ms": 141592.71,
+  "peak_tracked_bytes": 4837440,
+  "max_os_vm_rss_kb": 13936,
   "tracked_live_bytes_end": 0,
   "experiments": [
     {
@@ -14,16 +14,16 @@
       "num_seeds": 5,
       "passed": true,
       "pass_rate": 1,
-      "primary_mean": 0.69767274,
-      "primary_std": 0.064538036,
+      "primary_mean": 0.68996229,
+      "primary_std": 0.06363128,
       "primary_min": 0.60232741,
       "primary_max": 0.77926839,
-      "baseline_mean": 0.30747856,
-      "ablation_mean": 0.70536827,
-      "secondary_metric": 1.1399931,
-      "compute_ms": 4903.9836,
+      "baseline_mean": 0.30595274,
+      "ablation_mean": 0.7084702,
+      "secondary_metric": 1.1007802,
+      "compute_ms": 4167.0717,
       "failure_cases": "",
-      "notes": "v2_util=0.697673 vs no_disc_abl=0.705368 vs untrained_base=0.307479, legacy_L2_dist=1.139993"
+      "notes": "v2_util=0.689962 vs no_disc_abl=0.708470 vs untrained_base=0.305953, legacy_L2_dist=1.100780"
     },
     {
       "id": "exp_b_rep_growth",
@@ -38,28 +38,28 @@
       "primary_max": 12,
       "baseline_mean": 2,
       "ablation_mean": 0.42967653,
-      "secondary_metric": 0.43635954,
-      "compute_ms": 1892.9818,
+      "secondary_metric": 0.39824697,
+      "compute_ms": 1816.612,
       "failure_cases": "",
-      "notes": "init_dim=2 -> final_active_dim=12.000000 (growth_events=10.000000), adapt_util=0.436360 vs fixed2D_abl_util=0.429677"
+      "notes": "init_dim=2 -> final_active_dim=12.000000 (growth_events=10.000000), adapt_util=0.398247 vs fixed2D_abl_util=0.429677"
     },
     {
       "id": "exp_c_hypothesis_discovery",
       "title": "Experiment C: Open-Ended Multivariate Discovery & Macro Reuse",
       "research_question": "Can MathProcessor detect candidate inadequacy, synthesize multivariate OOD causal laws, and extract reusable MacroCall abstractions?",
       "num_seeds": 5,
-      "passed": false,
-      "pass_rate": 0.6,
-      "primary_mean": 0.038288823,
-      "primary_std": 0.043876824,
+      "passed": true,
+      "pass_rate": 0.8,
+      "primary_mean": 0.018514356,
+      "primary_std": 0.033064794,
       "primary_min": 7.1329328e-11,
-      "primary_max": 0.098872334,
+      "primary_max": 0.084335481,
       "baseline_mean": 0.63485414,
       "ablation_mean": 0.16143054,
       "secondary_metric": 0.4,
-      "compute_ms": 653.01619,
-      "failure_cases": "[seed=4055 ood_mac=0.0988723 p1d=0.604629 macros=8] [seed=4113 ood_mac=0.0843355 p1d=0.850962 macros=2] ",
-      "notes": "ood_mv_macro_mse=0.038289 vs no_macro=0.161431 vs poly1D_base=0.634854, inadequacy_trigger_rate=0.400000"
+      "compute_ms": 729.1717,
+      "failure_cases": "[seed=4113 ood_mac=0.0843355 p1d=0.850962 macros=2] ",
+      "notes": "ood_mv_macro_mse=0.018514 vs no_macro=0.161431 vs poly1D_base=0.634854, inadequacy_trigger_rate=0.400000"
     },
     {
       "id": "exp_d_autonomous_subgoals",
@@ -68,16 +68,16 @@
       "num_seeds": 10,
       "passed": true,
       "pass_rate": 0.7,
-      "primary_mean": -29.278684,
-      "primary_std": 14.787126,
-      "primary_min": -61.377422,
-      "primary_max": -12.852496,
+      "primary_mean": -19.021906,
+      "primary_std": 8.1022321,
+      "primary_min": -39.772233,
+      "primary_max": -12.015104,
       "baseline_mean": -41.311474,
-      "ablation_mean": -75.827163,
-      "secondary_metric": 0.63873571,
-      "compute_ms": 30939.291,
-      "failure_cases": "[seed=5026 ret_v2=-61.3774 ret_greedy=-42.1438 dist=0.557091 sub=1] [seed=5212 ret_v2=-33.2316 ret_greedy=-40.5797 dist=1.94371 sub=1] [seed=5243 ret_v2=-47.4045 ret_greedy=-40.4346 dist=0.554036 sub=1] ",
-      "notes": "v2_closed_loop_ret=-29.278684 (dist=0.638736) vs no_sub_abl=-75.827163 vs greedy_base=-41.311474"
+      "ablation_mean": -73.401875,
+      "secondary_metric": 0.62505637,
+      "compute_ms": 35115.363,
+      "failure_cases": "[seed=5057 ret_v2=-15.7555 ret_greedy=-41.6876 dist=0.871639 sub=1] [seed=5212 ret_v2=-39.7722 ret_greedy=-40.5797 dist=0.637916 sub=1] [seed=5243 ret_v2=-14.5564 ret_greedy=-40.4346 dist=1.3798 sub=1] ",
+      "notes": "v2_closed_loop_ret=-19.021906 (dist=0.625056) vs no_sub_abl=-73.401875 vs greedy_base=-41.311474"
     },
     {
       "id": "exp_e_temporal_metacognition",
@@ -93,7 +93,7 @@
       "baseline_mean": 0.925,
       "ablation_mean": -0.18,
       "secondary_metric": 1,
-      "compute_ms": 186.20721,
+      "compute_ms": 182.96488,
       "failure_cases": "",
       "notes": "temporal_TD_ret=2.030000 (delayed_setup_rate=1.000000) vs v1_bandit_abl=-0.180000 vs random_base=0.925000"
     },
@@ -111,7 +111,7 @@
       "baseline_mean": 1.0950687,
       "ablation_mean": 1.0950687,
       "secondary_metric": 1,
-      "compute_ms": 236.58633,
+      "compute_ms": 226.21569,
       "failure_cases": "",
       "notes": "vsa_zero_shot=1.000000, blind_transfer_mse=0.022302 vs scratch_mse=1.095069"
     },
@@ -129,7 +129,7 @@
       "baseline_mean": -325.06252,
       "ablation_mean": -122.55825,
       "secondary_metric": 1,
-      "compute_ms": 77312.014,
+      "compute_ms": 99355.309,
       "failure_cases": "[seed=103 pad=(-0.8752,-0.980779) latch=1 dist=2.20186 ret_v2=-21.7565 ret_greedy=-326.367] [seed=113 pad=(-0.540704,-1.06386) latch=1 dist=2.00027 ret_v2=-24.7343 ret_greedy=-326.367] [seed=114 pad=(-0.659905,0.984803) latch=1 dist=0.909319 ret_v2=-15.8217 ret_greedy=-325.036] ",
       "notes": "pass_rate=0.850000 (latch_rate=1.000000, mean_dist=0.639676), v2_ret=-19.935303 +- 4.396949 vs no_sub_abl=-122.558247 vs greedy_base=-325.062523"
     }
