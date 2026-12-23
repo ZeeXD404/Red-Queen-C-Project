@@ -2,7 +2,10 @@
 
 
 
-![Uploading 1000245843.png…]()
+<img width="1254" height="1254" alt="1000245844" src="https://github.com/user-attachments/assets/94f81e98-7d5d-472f-85f7-2921d2b11661" />
+
+
+
 
 
 **Sistem Kognitif Buatan Non-Transformer Berbasis C++20 yang Terinspirasi Prinsip Komputasi Otak Manusia**
