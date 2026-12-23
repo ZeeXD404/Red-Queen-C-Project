@@ -196,7 +196,14 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
   outcome.aliasing_score = aliasing_ema_;
 
   // 4) Autonomous Dimension Growth when residual or state-aliasing exceeds representation capacity
-  if (obs_count_ >= 16 && steps_since_struct_ >= 10 && active_dim_ < cfg_.max_dim &&
+  // Gate subsequent growth beyond first expansion by genuine marginal improvement or persistent bottleneck
+  const bool need_more_capacity =
+      (growth_events_ == 0) ||
+      (recon_err_ema_ > recon_err_at_last_growth_ * 0.90) ||
+      (recon_err_ema_ > 0.40) ||
+      (aliasing_ema_ > 0.45);
+  if (obs_count_ >= 16 && steps_since_struct_ >= 14 && active_dim_ < cfg_.max_dim &&
+      need_more_capacity &&
       (recon_err_ema_ > cfg_.growth_residual_thresh ||
        aliasing_ema_ > cfg_.growth_residual_thresh * 1.4)) {
     const std::size_t new_idx = active_dim_;
@@ -213,6 +220,7 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
     ++active_dim_;
     steps_since_struct_ = 0;
     ++growth_events_;
+    recon_err_at_last_growth_ = recon_err_ema_;
 
     outcome.grew = true;
     outcome.changed_dim_idx = new_idx;
@@ -930,7 +938,7 @@ void PbwmController::on_representation_dim_grown(std::size_t new_dim_idx) {
   if (new_dim_idx >= cfg_.state_feature_dim) {
     return;
   }
-  const double scale = 0.06 / std::sqrt(static_cast<double>(cfg_.state_feature_dim));
+  const double scale = 0.02 / std::sqrt(static_cast<double>(cfg_.state_feature_dim));
   for (std::size_t j = 0; j < cfg_.hidden_dim; ++j) {
     W_hid_actor_(j, new_dim_idx) = rng_.normal(0.0, scale);
     W_hid_critic_(j, new_dim_idx) = rng_.normal(0.0, scale);
@@ -1008,7 +1016,17 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   const double u_mode = rng_.uniform01();
   const double recomb_prob = std::min(0.10, 0.45 * exploration_std);
   if (u_mode < recomb_prob && strategies_.size() >= 2 && exploration_std > 1e-4) {
-    const std::size_t b_idx = static_cast<std::size_t>(rng_.next_u64() % strategies_.size());
+    std::vector<std::size_t> good_cands;
+    std::size_t top_s = 0;
+    for (std::size_t i = 0; i < strategies_.size(); ++i) {
+      if (strategies_[i].utility_ema >= strategies_[top_s].utility_ema) top_s = i;
+      if (strategies_[i].utility_ema >= rolling_utility_ema_ - 0.05) {
+        good_cands.push_back(i);
+      }
+    }
+    const std::size_t b_idx = good_cands.empty()
+                                  ? top_s
+                                  : good_cands[static_cast<std::size_t>(rng_.next_u64() % good_cands.size())];
     const double blend = rng_.uniform(0.30, 0.75);
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
       const double base = blend * mu[k] + (1.0 - blend) * strategies_[b_idx].gains[k];
@@ -1021,9 +1039,10 @@ ContinuousPolicyDecision PbwmController::select_continuous_strategy(const math::
   } else {
     const bool good_proto = !strategies_.empty() &&
                             strategies_[best_idx].td_advantage_ema > 0.01 &&
+                            strategies_[best_idx].utility_ema >= rolling_utility_ema_ &&
                             strategies_[best_idx].usage_count >= 5 &&
-                            best_affinity > 0.45;
-    const double proto_w = good_proto ? (0.10 * best_affinity) : 0.0;
+                            best_affinity > 0.52;
+    const double proto_w = good_proto ? (0.12 * best_affinity) : 0.0;
     for (std::size_t k = 0; k < cfg_.continuous_gain_dim; ++k) {
       const double p_val = strategies_.empty() ? mu[k] : strategies_[best_idx].gains[k];
       const double base = (1.0 - proto_w) * mu[k] + proto_w * p_val;
@@ -1187,7 +1206,7 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   for (std::size_t i = 0; i < cfg_.state_feature_dim; ++i) {
     feat_norm2 += prev_features[i] * prev_features[i];
   }
-  const double feat_norm_scale = 1.0 / (1.0 + 0.12 * feat_norm2);
+  const double feat_norm_scale = 1.0 / (1.0 + 0.03 * std::min(feat_norm2, 16.0));
 
   // 1) Update Critic with faster two-timescale TD(lambda) eligibility traces (hidden + direct linear skip)
   const double critic_nlms = 5.0 / std::max(2.0, feat_norm2);
@@ -1308,7 +1327,8 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
   }
 
   if (allow_crystallize && step >= 12 && min_dist > 0.30 &&
-      (delta > 0.03 || reward > rolling_utility_ema_ + 0.02)) {
+      ((delta > 0.04 && reward > rolling_utility_ema_ - 0.02) ||
+       reward > rolling_utility_ema_ + 0.045)) {
     if (strategies_.size() >= cfg_.max_strategies) {
       // Prune weakest non-recent strategy before adding a novel effective one
       std::size_t worst_idx = 0;
@@ -1367,7 +1387,7 @@ int PbwmController::expand_control_channel(const std::string& label,
   };
 
   W_cont_actor_ = grow_rows(W_cont_actor_, new_g);
-  const double w_scale = 0.20 / std::sqrt(static_cast<double>(std::max<std::size_t>(1, H)));
+  const double w_scale = 0.04 / std::sqrt(static_cast<double>(std::max<std::size_t>(1, H)));
   for (std::size_t j = 0; j < H; ++j) W_cont_actor_(old_g, j) = rng_.normal(0.0, w_scale);
   e_cont_actor_ = grow_rows(e_cont_actor_, new_g);
 

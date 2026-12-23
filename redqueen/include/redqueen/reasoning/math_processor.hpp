@@ -2,9 +2,11 @@
 
 #include "redqueen/arch/cognitive_contracts.hpp"
 #include "redqueen/math/tensor.hpp"
+#include "redqueen/reasoning/mechanism_synthesizer.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -116,8 +118,12 @@ class MathProcessor final : public arch::IMathProcessor {
     bool inadequacy_detected = false;
     bool expanded_search_used = false;
     bool learned_operator_synthesized = false;
+    bool mechanism_graph_synthesized = false;
+    bool comp_graph_is_residual = false;
     std::size_t macro_library_size = 0;
     std::size_t learned_op_library_size = 0;
+    std::shared_ptr<const ComputationGraph> comp_graph;
+    std::shared_ptr<const std::vector<SubMechanism>> sub_mech_snapshot;
 
     double eval(double x) const noexcept;
     double eval_mv(const math::Vector& xs,
@@ -187,13 +193,16 @@ class MathProcessor final : public arch::IMathProcessor {
   const std::vector<MechanismRecord>& discovery_records() const noexcept {
     return discovery_records_;
   }
+  const MechanismSynthesizer& synthesizer() const noexcept { return synth_; }
   void clear_macros() { macro_library_.clear(); }
   void clear_learned_operators() { learned_operators_.clear(); }
+  void clear_synthesized_mechanisms() { synth_.clear_library(); }
 
  private:
   std::vector<SymbolicTerm> macro_library_;
   std::vector<LearnedOperatorPrimitive> learned_operators_;
   std::vector<MechanismRecord> discovery_records_;
+  MechanismSynthesizer synth_;
 };
 
 }  // namespace redqueen::reasoning

@@ -100,6 +100,7 @@ class AdaptiveRepresentation {
   bool has_prev_z_ = false;
   double recon_err_ema_ = 0.0;
   double aliasing_ema_ = 0.0;
+  double recon_err_at_last_growth_ = 1.0;
   std::size_t steps_since_struct_ = 0;
   std::size_t growth_events_ = 0;
   std::size_t prune_events_ = 0;

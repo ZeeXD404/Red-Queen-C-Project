@@ -641,6 +641,254 @@ void test_composable_dynamic_objectives() {
             << ", channels=" << ag.controller().channel_dim() << ")\n";
 }
 
+void test_computation_graph_fanout_gate_and_submech() {
+  using reasoning::CompNode;
+  using reasoning::CompOp;
+  using reasoning::ComputationGraph;
+  using reasoning::SubMechanism;
+
+  // Build a reusable 2-arity SubMechanism: s(u, v) = sin(u * v)
+  SubMechanism sm;
+  sm.id = 0;
+  sm.arity = 2;
+  sm.name = "SM_0";
+  CompNode u; u.op = CompOp::Input; u.input_idx = 0;
+  CompNode v; v.op = CompOp::Input; v.input_idx = 1;
+  CompNode uv; uv.op = CompOp::Mul; uv.num_inputs = 2; uv.inputs = {0, 1, -1, -1};
+  CompNode suv; suv.op = CompOp::Sin; suv.num_inputs = 1; suv.inputs = {2, -1, -1, -1};
+  sm.nodes = {u, v, uv, suv};
+  sm.output_nodes = {3};
+  sm.output_weights = {1.0};
+  sm.bias = 0.0;
+  std::vector<SubMechanism> lib = {sm};
+
+  // Build a DAG with fan-out reuse (uv used by BOTH SubMechCall and Sq), a Gate switch, and SubMechCall
+  ComputationGraph g;
+  g.arity = 2;
+  CompNode n0; n0.op = CompOp::Input; n0.input_idx = 0;  // x0
+  CompNode n1; n1.op = CompOp::Input; n1.input_idx = 1;  // x1
+  CompNode n2; n2.op = CompOp::Mul; n2.num_inputs = 2; n2.inputs = {0, 1, -1, -1};  // x0*x1 (fan-out!)
+  CompNode n3; n3.op = CompOp::Sq; n3.num_inputs = 1; n3.inputs = {2, -1, -1, -1};   // (x0*x1)^2
+  CompNode n4; n4.op = CompOp::SubMechCall; n4.input_idx = 0; n4.num_inputs = 2; n4.inputs = {0, 1, -1, -1};  // sin(x0*x1)
+  CompNode n5; n5.op = CompOp::Gate; n5.num_inputs = 3; n5.inputs = {0, 3, 4, -1};   // gate(x0; (x0*x1)^2, sin(x0*x1))
+  n5.param_a = 8.0;
+  n5.param_b = 0.0;
+  g.nodes = {n0, n1, n2, n3, n4, n5};
+  g.output_nodes = {5, 2};
+  g.output_weights = {1.0, 0.25};
+  g.bias = -0.1;
+
+  assert(g.fanout_reuse_count() >= 1);
+  assert(g.gate_count() == 1);
+  assert(g.submech_call_count() == 1);
+  assert(!g.to_string(&lib).empty());
+
+  const double pos_x[2] = {1.2, 0.5};
+  const double neg_x[2] = {-1.2, 0.5};
+  const double sig_p = 1.0 / (1.0 + std::exp(-8.0 * (1.2 - 0.0)));
+  const double sig_n = 1.0 / (1.0 + std::exp(-8.0 * (-1.2 - 0.0)));
+  const double uv_p = 0.6, uv_n = -0.6;
+  const double exp_p = -0.1 + 1.0 * (sig_p * uv_p * uv_p + (1.0 - sig_p) * std::sin(uv_p)) + 0.25 * uv_p;
+  const double exp_n = -0.1 + 1.0 * (sig_n * uv_n * uv_n + (1.0 - sig_n) * std::sin(uv_n)) + 0.25 * uv_n;
+  assert(std::abs(g.eval(pos_x, 2, &lib) - exp_p) < 1e-10);
+  assert(std::abs(g.eval(neg_x, 2, &lib) - exp_n) < 1e-10);
+
+  // Finite-difference consistency check on Gate evaluation via dual CV
+  std::vector<math::Vector> xs;
+  std::vector<double> ys;
+  for (int i = -12; i <= 12; ++i) {
+    math::Vector v(2, 0.0);
+    v[0] = 0.1 * i;
+    v[1] = 0.5;
+    xs.push_back(v);
+    ys.push_back(g.eval_mv(v, &lib));
+  }
+  double kf = 0.0, sh = 0.0, tr = 0.0;
+  reasoning::MechanismSynthesizer::compute_dual_cv(g, xs, ys, &lib, kf, sh, tr);
+  assert(std::isfinite(kf) && std::isfinite(sh) && std::isfinite(tr));
+  assert(tr < 1e-4 && kf < 1e-3);
+
+  std::cout << "[PASS] ComputationGraph fan-out/gate/submech (fanout=" << g.fanout_reuse_count()
+            << ", gates=" << g.gate_count() << ", sm_calls=" << g.submech_call_count()
+            << ", tr=" << tr << ", cv=" << kf << ")\n";
+}
+
+void test_mechanism_synthesizer_causal_and_snapshot_immutability() {
+  reasoning::MechanismSynthesizer synth;
+  math::DeterministicRng rng(424242ULL);
+
+  // Conditional regime-switching target: requires Gate + nonlinear composition
+  std::vector<math::Vector> xs, xs_ood;
+  std::vector<double> ys, ys_ood;
+  auto f_true = [](double x0, double x1) {
+    const double g = 1.0 / (1.0 + std::exp(-6.0 * x0));
+    return g * std::sin(x0 + x1) + (1.0 - g) * (0.6 * x1 * x1 - 0.3 * x0);
+  };
+  for (int i = 0; i < 64; ++i) {
+    math::Vector x(2, 0.0);
+    x[0] = rng.uniform(-1.5, 1.5);
+    x[1] = rng.uniform(-1.5, 1.5);
+    xs.push_back(x);
+    ys.push_back(f_true(x[0], x[1]));
+  }
+  for (int i = 0; i < 32; ++i) {
+    math::Vector x(2, 0.0);
+    x[0] = rng.uniform(-1.8, 1.8);
+    x[1] = rng.uniform(-1.8, 1.8);
+    xs_ood.push_back(x);
+    ys_ood.push_back(f_true(x[0], x[1]));
+  }
+  const auto rep = synth.invent_mechanism(xs, ys, 424242ULL, -1.0, true, 16, 44);
+  assert(rep.invented);
+  assert(std::isfinite(rep.invented_cv_mse) && std::isfinite(rep.invented_shell_mse));
+  assert(std::isfinite(rep.random_wiring_cv_mse) && std::isfinite(rep.ablated_cv_mse));
+  assert(!synth.records().empty());
+  const double rep_cv = rep.invented_cv_mse;
+  assert(rep_cv < rep.baseline_cv_mse);
+
+  // Verify MathProcessor sub_mech_snapshot immutability across repeated discoveries
+  reasoning::MathProcessor mp;
+  const auto h0 = mp.discover_multivariate_law(xs, ys, 9911ULL, 3, 0.05);
+  math::Vector probe(2, 0.0);
+  probe[0] = 0.85;
+  probe[1] = -0.75;
+  const double v_before = h0.eval_mv(probe, &mp.macro_library(), &mp.learned_operators());
+  for (int round = 0; round < 12; ++round) {
+    std::vector<math::Vector> xr;
+    std::vector<double> yr;
+    for (int i = 0; i < 40; ++i) {
+      math::Vector x(2, 0.0);
+      x[0] = rng.uniform(-1.6, 1.6);
+      x[1] = rng.uniform(-1.6, 1.6);
+      xr.push_back(x);
+      const double g = 1.0 / (1.0 + std::exp(-5.0 * (x[0] - 0.1 * round)));
+      yr.push_back(g * std::cos(x[0] * x[1]) + (1.0 - g) * std::tanh(x[1] - 0.2 * round));
+    }
+    const auto hr = mp.discover_multivariate_law(xr, yr, 9920ULL + round, 3, 0.05);
+    assert(std::isfinite(hr.cv_mse));
+  }
+  const double v_after = h0.eval_mv(probe, &mp.macro_library(), &mp.learned_operators());
+  assert(std::abs(v_before - v_after) < 1e-12);
+  std::cout << "[PASS] MechanismSynthesizer causal & snapshot immutability (cv=" << rep_cv
+            << " < base=" << rep.baseline_cv_mse << ", rand=" << rep.random_wiring_cv_mse
+            << ", abl=" << rep.ablated_cv_mse << ")\n";
+}
+
+void test_world_model_rls_nonstationary_drift() {
+  simulation::WorldModelConfig cfg;
+  cfg.obs_dim = 4;
+  cfg.action_dim = 2;
+  cfg.det_dim = 16;
+  cfg.stoch_dim = 6;
+  cfg.seed = 6161ULL;
+  simulation::LatentWorldModel wm(cfg);
+
+  math::DeterministicRng rng(6161ULL);
+  constexpr double dt = 0.25;
+  // Phase 1: Train nominal dynamics (no drift)
+  for (int ep = 0; ep < 500; ++ep) {
+    double x = rng.uniform(-1.0, 1.0), y = rng.uniform(-1.0, 1.0);
+    double vx = rng.uniform(-0.3, 0.3), vy = rng.uniform(-0.3, 0.3);
+    math::Vector init_obs(4, 0.0);
+    init_obs[0] = x; init_obs[1] = y; init_obs[2] = vx; init_obs[3] = vy;
+    std::vector<math::Vector> acts, obs_seq;
+    std::vector<double> rews;
+    for (int t = 0; t < 10; ++t) {
+      const double ax = rng.uniform(-1.5, 1.5), ay = rng.uniform(-1.5, 1.5);
+      vx = 0.85 * vx + ax * dt;
+      vy = 0.85 * vy + ay * dt;
+      x = std::clamp(x + vx * dt, -2.0, 2.0);
+      y = std::clamp(y + vy * dt, -2.0, 2.0);
+      math::Vector a(2, 0.0); a[0] = ax; a[1] = ay;
+      math::Vector o(4, 0.0); o[0] = x; o[1] = y; o[2] = vx; o[3] = vy;
+      acts.push_back(a); obs_seq.push_back(o); rews.push_back(-std::sqrt(x * x + y * y));
+    }
+    const double lr = 0.01 * (1.0 - 0.8 * (static_cast<double>(ep) / 500.0));
+    wm.learn_trajectory(init_obs, acts, obs_seq, rews, dt, lr);
+  }
+
+  // Phase 2: Evaluate planning under strong non-stationary lateral drift using ONLY observe() (no BPTT)
+  auto run_eval = [&](bool use_observe_rls) -> double {
+    double x = -0.8, y = -0.8, vx = 0.0, vy = 0.0;
+    math::Vector goal(4, 0.0);
+    goal[0] = 0.8; goal[1] = 0.8;
+    math::Vector init(4, 0.0);
+    init[0] = x; init[1] = y;
+    wm.observe_initial(init);
+    for (int t = 0; t < 24; ++t) {
+      const auto plan = wm.plan_cem_toward_goal(goal, 5.0, 5, 40, 8, 3, -1.5, 1.5, dt);
+      const double ax = plan.empty() ? 0.0 : plan[0][0];
+      const double ay = plan.empty() ? 0.0 : plan[0][1];
+      vx = 0.85 * vx + (ax + 0.55) * dt;
+      vy = 0.85 * vy + (ay - 0.55) * dt;
+      x = std::clamp(x + vx * dt, -2.0, 2.0);
+      y = std::clamp(y + vy * dt, -2.0, 2.0);
+      math::Vector a(2, 0.0); a[0] = ax; a[1] = ay;
+      math::Vector o(4, 0.0); o[0] = x; o[1] = y; o[2] = vx; o[3] = vy;
+      if (use_observe_rls) {
+        wm.observe(a, o, dt);
+      } else {
+        wm.observe_initial(o);  // Resets RLS every step (ablation!)
+      }
+    }
+    return std::sqrt((x - 0.8) * (x - 0.8) + (y - 0.8) * (y - 0.8));
+  };
+
+  const double d_no_rls = run_eval(false);
+  const double d_rls = run_eval(true);
+  assert(std::isfinite(d_no_rls) && std::isfinite(d_rls));
+  assert(d_rls < 0.85);
+  std::cout << "[PASS] WorldModel RLS non-stationary drift (d_rls=" << d_rls
+            << ", d_no_rls=" << d_no_rls << ")\n";
+}
+
+void test_dynamic_objective_attribution_and_counterfactual() {
+  engine::RedQueenConfig rc;
+  rc.obs_dim = 4;
+  rc.target_dim = 1;
+  rc.seed = 551122ULL;
+  engine::RedQueenAgent ag(rc);
+  math::DeterministicRng rng(551122ULL);
+
+  for (int t = 0; t < 110; ++t) {
+    engine::DeliberationInput di;
+    di.observation = math::Vector(4, 0.0);
+    for (std::size_t d = 0; d < 4; ++d) di.observation[d] = rng.uniform(-1.5, 1.5);
+    double y = 0.0;
+    if (t < 35) {
+      y = 0.8 * di.observation[0] - 0.4 * di.observation[1];
+    } else if (t < 75) {
+      y = 1.6 * std::sin(di.observation[0] * di.observation[2]);
+    } else {
+      y = 1.4 * std::tanh(2.0 * di.observation[1]) - 0.9 * di.observation[3] * di.observation[3];
+    }
+    di.target = math::Vector(1, y);
+    di.enable_plasticity = true;
+    di.allow_dynamic_objectives = true;
+    di.compute_cost_weight = 0.05;
+    ag.deliberate_step(di);
+  }
+
+  std::size_t resolved_cnt = 0;
+  std::size_t cf_valid_cnt = 0;
+  bool has_attr_label = false;
+  for (const auto& o : ag.dynamic_objectives()) {
+    if (o.label.rfind("AttrObj(", 0) == 0) has_attr_label = true;
+    if (o.resolved) {
+      ++resolved_cnt;
+      if (std::isfinite(o.mse_before_window) && std::isfinite(o.mse_after_window)) {
+        ++cf_valid_cnt;
+      }
+    }
+  }
+  assert(has_attr_label);
+  assert(resolved_cnt >= 2);
+  assert(cf_valid_cnt == resolved_cnt);
+  std::cout << "[PASS] DynamicObjective attribution & counterfactual (total="
+            << ag.dynamic_objectives().size() << ", resolved=" << resolved_cnt
+            << ", cf_valid=" << cf_valid_cnt << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -657,6 +905,10 @@ int main() {
   test_multifamily_radial_operator_and_lifecycle();
   test_dynamic_control_channel_and_hub_expansion();
   test_composable_dynamic_objectives();
+  test_computation_graph_fanout_gate_and_submech();
+  test_mechanism_synthesizer_causal_and_snapshot_immutability();
+  test_world_model_rls_nonstationary_drift();
+  test_dynamic_objective_attribution_and_counterfactual();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
   std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes

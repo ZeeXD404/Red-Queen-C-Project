@@ -222,6 +222,7 @@ void RedQueenAgent::reset_temporal_state() {
   has_prev_obs_ = false;
   has_prev_goal_dist_ = false;
   has_prev_subgoal_dist_ = false;
+  obj_signal_hist_.clear();
 }
 
 void RedQueenAgent::reset_hypothesis_state() {
@@ -997,8 +998,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   hub_signals[4] = std::tanh(std::abs(out.scalar_error));
   hub_signals[5] = std::tanh(out.epistemic_uncertainty);
   for (std::size_t h = 6; h < n_hubs_now; ++h) {
-    const double pg = (h < prev_meta_gains_.size()) ? prev_meta_gains_[h] : 0.5;
-    hub_signals[h] = std::tanh((pg - 0.5) * 2.0 + 0.5 * err_fast_ema_);
+    const std::size_t role = (h - 6) % 3;
+    if (role == 0) {
+      hub_signals[h] = std::tanh((err_fast_ema_ - err_slow_ema_) * 2.5);
+    } else if (role == 1) {
+      hub_signals[h] = std::tanh(std::abs(out.scalar_error));
+    } else {
+      hub_signals[h] = std::tanh(out.epistemic_uncertainty - 0.30);
+    }
   }
   const math::Vector topo_mod = cognitive_graph_.forward(hub_signals);
 
@@ -1050,31 +1057,47 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   // Compute live composable dynamic objective pressure before strategy execution
+  const double sig_res = std::tanh(pre_mse * 2.0);
+  const double sig_ig = std::tanh(std::max(0.0, prev_err_fast_for_obj_ - err_fast_ema_) * 4.0);
+  const double sig_cu = std::tanh(ep_kl);
+  const double sig_st = std::max(
+      std::tanh(static_cast<double>(stagnation_streak_) / 12.0),
+      (stalled_subgoals_.size() > last_seen_stalled_count_) ? 0.90 : 0.0);
+  const double sig_rf = std::tanh(out.rep_recon_error * 2.0);
+  const double sig_ct = (active_hyp_.falsification_streak > 0 || out.hypothesis_falsified ||
+                         active_hyp_.revisions_count > last_seen_hyp_revs_)
+                            ? 1.0
+                            : 0.0;
+  obj_signal_hist_.push_back({sig_res, sig_ig, sig_cu, sig_st, sig_rf, sig_ct, pre_mse});
+  if (obj_signal_hist_.size() > 24) {
+    obj_signal_hist_.erase(obj_signal_hist_.begin());
+  }
+
   double obj_lr_boost = 1.0;
   double obj_explore_boost = 1.0;
   double obj_hyp_urgency = 0.0;
+  double obj_replay_boost = 0.0;
   if (input.allow_dynamic_objectives) {
     for (auto& dobj : dynamic_objectives_) {
       if (dobj.resolved) continue;
-      const double s_res = std::tanh(pre_mse * 2.0);
-      const double s_ig = std::tanh(std::max(0.0, prev_err_fast_for_obj_ - err_fast_ema_) * 4.0);
-      const double s_cu = std::tanh(ep_kl);
-      const double s_st = std::tanh(static_cast<double>(stagnation_streak_) / 12.0);
-      const double s_rf = std::tanh(out.rep_recon_error * 2.0);
-      const double s_ct = (active_hyp_.falsification_streak > 0 || out.hypothesis_falsified) ? 1.0 : 0.0;
-      dobj.composite_score = dobj.w_residual * s_res + dobj.w_info_gain * s_ig +
-                             dobj.w_causal_unc * s_cu + dobj.w_stagnation * s_st +
-                             dobj.w_rep_failure * s_rf + dobj.w_contradiction * s_ct;
+      dobj.composite_score = dobj.w_residual * sig_res + dobj.w_info_gain * sig_ig +
+                             dobj.w_causal_unc * sig_cu + dobj.w_stagnation * sig_st +
+                             dobj.w_rep_failure * sig_rf + dobj.w_contradiction * sig_ct;
       if (dobj.composite_score > 0.05) {
         ++dobj.action_impact_count;
-        obj_lr_boost += 0.14 * std::clamp(dobj.composite_score, 0.0, 1.2);
-        obj_explore_boost += 0.16 * std::clamp(dobj.w_causal_unc * s_cu + dobj.w_stagnation * s_st, 0.0, 1.0);
-        obj_hyp_urgency += 0.35 * std::clamp(dobj.w_contradiction * s_ct + dobj.w_residual * s_res, 0.0, 1.0);
+        const double drive = std::clamp(dobj.composite_score, 0.15, 1.20);
+        obj_lr_boost += (dobj.prof_lr_scale - 1.0) * drive;
+        obj_replay_boost += dobj.prof_replay_boost * drive;
+        obj_hyp_urgency += dobj.prof_hyp_urgency * drive;
+        if (dobj.prof_explore_scale > 1.0) {
+          obj_explore_boost += (dobj.prof_explore_scale - 1.0) * drive;
+        }
       }
     }
-    obj_lr_boost = std::clamp(obj_lr_boost, 1.0, 1.35);
-    obj_explore_boost = std::clamp(obj_explore_boost, 1.0, 1.45);
-    obj_hyp_urgency = std::clamp(obj_hyp_urgency, 0.0, 0.65);
+    obj_lr_boost = std::clamp(obj_lr_boost, 1.0, 1.38);
+    obj_explore_boost = std::clamp(obj_explore_boost, 1.0, 1.40);
+    obj_hyp_urgency = std::clamp(obj_hyp_urgency, 0.0, 0.70);
+    obj_replay_boost = std::clamp(obj_replay_boost, 0.0, 0.85);
   }
 
   // 8) Continuous Composable Strategy Selection (Priority 1: NO closed enum switch; grows > 6!)
@@ -1105,20 +1128,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   // Functionally wire any dynamically expanded cognitive control channels (k >= 6)
   double dyn_ch_lr_mod = 1.0;
   double dyn_ch_hyp_mod = 0.0;
-  double dyn_ch_exp_mod = 1.0;
+  double dyn_ch_replay_mod = 0.0;
   for (std::size_t k = control::kNumCognitiveGains; k < pol_dec.gains.size(); ++k) {
     const double centered = pol_dec.gains[k] - 0.5;
-    const double hub_fb = (k < topo_mod.size()) ? (0.15 * topo_mod[k]) : 0.0;
+    const double hub_fb = (k < topo_mod.size()) ? (0.12 * topo_mod[k]) : 0.0;
     if ((k - control::kNumCognitiveGains) % 3 == 0) {
-      dyn_ch_lr_mod += 0.55 * centered + hub_fb;
+      dyn_ch_lr_mod += 0.20 * std::max(0.0, centered) + 0.06 * std::max(0.0, hub_fb);
     } else if ((k - control::kNumCognitiveGains) % 3 == 1) {
-      dyn_ch_hyp_mod += 0.45 * centered + hub_fb;
+      dyn_ch_hyp_mod += 0.22 * std::max(0.0, centered) + 0.05 * std::max(0.0, hub_fb);
     } else {
-      dyn_ch_exp_mod += 0.40 * centered + hub_fb;
+      dyn_ch_replay_mod += 0.25 * std::max(0.0, centered) + 0.06 * std::max(0.0, hub_fb);
     }
   }
-  dyn_ch_lr_mod = std::clamp(dyn_ch_lr_mod, 0.70, 1.55);
-  dyn_ch_exp_mod = std::clamp(dyn_ch_exp_mod, 0.75, 1.50);
+  dyn_ch_lr_mod = std::clamp(dyn_ch_lr_mod, 1.0, 1.25);
+  dyn_ch_replay_mod = std::clamp(dyn_ch_replay_mod, 0.0, 0.55);
 
   // 9) Execute Composable Cognitive Mechanisms weighted by Continuous Gains g[0..5+]
   math::Vector final_pred = initial_pred;
@@ -1151,14 +1174,16 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (input.use_cfc_pathway) {
       cfc_core_.online_learn_step(input.observation, input.dt, input.target, eff_lr * 0.5, eff_lr * 0.12);
     }
-    const std::size_t replay_k = static_cast<std::size_t>(
-        std::round((out.base_cycle.eval.anomaly_detected ? 2.0 : 1.0) * (1.0 + 4.0 * g_replay)));
+    const std::size_t replay_k = static_cast<std::size_t>(std::round(
+        (out.base_cycle.eval.anomaly_detected ? 2.0 : 1.0) *
+        (1.0 + 4.0 * g_replay + 3.0 * obj_replay_boost + 2.0 * dyn_ch_replay_mod)));
     cls_.learn_experience(input.observation, input.target, eff_lr, replay_k, step_count_);
     refresh_neural_pred(final_pred);
     post_neural_step_mse = math::mse_loss(final_pred.span(), input.target.span());
-  } else if (g_replay > 0.45 && input.enable_plasticity) {
-    cls_.consolidate_replay(static_cast<std::size_t>(std::round(4.0 * g_replay)),
-                            input.base_lr * 0.5);
+  } else if ((g_replay + obj_replay_boost + dyn_ch_replay_mod) > 0.45 && input.enable_plasticity) {
+    cls_.consolidate_replay(
+        static_cast<std::size_t>(std::round(4.0 * (g_replay + obj_replay_boost + dyn_ch_replay_mod))),
+        input.base_lr * 0.5);
   }
 
   // (b) Self-Generated Learning Objectives drive structural plasticity & dynamic topology evolution
@@ -1182,7 +1207,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (need_struct_reorg) {
       steps_since_plastic_reorg_ = 0;
       if (input.use_spiking_pathway) {
-        eprop_core_.structural_plasticity_step(0.15, 1e-3, (0.04 + 0.04 * g_explore) * dyn_ch_exp_mod);
+        eprop_core_.structural_plasticity_step(0.15, 1e-3, 0.04 + 0.04 * g_explore);
       }
       pc_net_.structural_reorganize(0.10, 48, 4);
     }
@@ -1343,7 +1368,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       const std::string reason =
           "Persistent stagnation (" + std::to_string(stagnation_streak_) +
           " steps, err=" + std::to_string(err_fast_ema_) + ") exceeded 6-channel control capacity";
-      const int new_ch = controller_.expand_control_channel(ch_lbl, reason, -0.20, err_fast_ema_);
+      const int new_ch = controller_.expand_control_channel(ch_lbl, reason, 0.0, err_fast_ema_);
       if (new_ch >= 0) {
         cognitive_graph_.expand_hub(reason);
         steps_since_channel_expand_ = 0;
@@ -1394,7 +1419,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
   }
 
-  // Evaluate active composable DynamicObjective & autonomously synthesize new ones outside the 6-case enum
+  // Evaluate active composable DynamicObjective via counterfactual outcome attribution &
+  // synthesize novel weighted objectives directly from telemetry signal covariance (no fixed templates)
   if (input.allow_dynamic_objectives) {
     const double cur_unc = 0.5 * err_fast_ema_ + 0.5 * out.epistemic_uncertainty;
     bool has_open_dyn = false;
@@ -1403,80 +1429,205 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       has_open_dyn = true;
       ++dobj.steps_active;
       dobj.uncertainty_after = cur_unc;
-      if (dobj.steps_active >= 20 || cur_unc < dobj.uncertainty_before * 0.85) {
+      dobj.mse_sum_window += pre_mse;
+      dobj.mse_after_window =
+          (dobj.steps_active == 1) ? pre_mse : (0.35 * pre_mse + 0.65 * dobj.mse_after_window);
+      const bool early_resolved =
+          (dobj.steps_active >= 6) && (cur_unc < dobj.uncertainty_before * 0.85) &&
+          (dobj.mse_after_window < dobj.mse_before_window * 0.85);
+      if (dobj.steps_active >= 16 || early_resolved) {
         dobj.resolved = true;
-        dobj.effective = (dobj.uncertainty_after < dobj.uncertainty_before * 0.92);
+        const double mse_drop = dobj.mse_before_window - dobj.mse_after_window;
+        const double unc_drop = dobj.uncertainty_before - dobj.uncertainty_after;
+        dobj.effective =
+            (mse_drop > 0.03 * std::max(0.05, dobj.mse_before_window)) ||
+            (unc_drop > 0.06 * std::max(0.05, dobj.uncertainty_before));
+
+        // Update counterfactual objective experience memory for future transfer
+        const std::array<double, 6> wvec{dobj.w_residual, dobj.w_info_gain, dobj.w_causal_unc,
+                                         dobj.w_stagnation, dobj.w_rep_failure, dobj.w_contradiction};
+        double nw = 0.0;
+        for (double v : wvec) nw += v * v;
+        nw = std::sqrt(std::max(1e-12, nw));
+        int best_idx = -1;
+        double best_cos = -1.0;
+        for (std::size_t ei = 0; ei < objective_experience_memory_.size(); ++ei) {
+          const auto& e = objective_experience_memory_[ei];
+          double ne = 0.0, dot = 0.0;
+          for (int k = 0; k < 6; ++k) {
+            ne += e.sig_weights[k] * e.sig_weights[k];
+            dot += e.sig_weights[k] * wvec[k];
+          }
+          const double cs = dot / (nw * std::sqrt(std::max(1e-12, ne)));
+          if (cs > best_cos) {
+            best_cos = cs;
+            best_idx = static_cast<int>(ei);
+          }
+        }
+        const double outcome = dobj.effective ? 1.0 : 0.0;
+        if (best_idx >= 0 && best_cos > 0.88) {
+          auto& e = objective_experience_memory_[static_cast<std::size_t>(best_idx)];
+          e.eff_ema = 0.70 * e.eff_ema + 0.30 * outcome;
+          ++e.uses;
+          if (dobj.effective) {
+            e.lr_scale = 0.7 * e.lr_scale + 0.3 * dobj.prof_lr_scale;
+            e.replay_boost = 0.7 * e.replay_boost + 0.3 * dobj.prof_replay_boost;
+            e.hyp_urgency = 0.7 * e.hyp_urgency + 0.3 * dobj.prof_hyp_urgency;
+            e.explore_scale = 0.7 * e.explore_scale + 0.3 * dobj.prof_explore_scale;
+          } else {
+            // Shift ineffective objective away from noisy exploration toward replay & hypothesis revision
+            e.explore_scale = std::max(1.0, e.explore_scale * 0.85);
+            e.replay_boost = std::min(0.85, e.replay_boost + 0.12);
+            e.hyp_urgency = std::min(0.70, e.hyp_urgency + 0.10);
+          }
+        } else if (objective_experience_memory_.size() < 24) {
+          ObjectiveExpEntry ne;
+          ne.sig_weights = wvec;
+          ne.lr_scale = dobj.prof_lr_scale;
+          ne.replay_boost = dobj.prof_replay_boost;
+          ne.hyp_urgency = dobj.prof_hyp_urgency;
+          ne.explore_scale = dobj.prof_explore_scale;
+          ne.eff_ema = outcome;
+          ne.uses = 1;
+          objective_experience_memory_.push_back(ne);
+        }
       }
     }
+
     if (!has_open_dyn && input.enable_plasticity && dynamic_objectives_.size() < 48) {
-      if (stalled_subgoals_.size() > last_seen_stalled_count_) {
+      const bool stall_evt = (stalled_subgoals_.size() > last_seen_stalled_count_);
+      const bool rev_evt = (active_hyp_.revisions_count > last_seen_hyp_revs_);
+      const bool rep_evt = (out.rep_recon_error > 0.22 && rep_encoder_.active_dim() < rep_encoder_.max_dim());
+      const bool kl_evt = (ep_kl > 0.50);
+      const bool plat_evt = (stagnation_streak_ >= 10 || pre_mse > err_slow_ema_ * 1.35);
+      const double max_sig = std::max({sig_res, sig_cu, sig_st, sig_rf, sig_ct});
+
+      if (stall_evt || rev_evt || rep_evt || kl_evt || plat_evt ||
+          (max_sig > 0.45 && obj_signal_hist_.size() >= 6)) {
         last_seen_stalled_count_ = stalled_subgoals_.size();
-        DynamicObjective dobj;
-        dobj.id = dynamic_objectives_.size();
-        dobj.label = "BypassFailureRegion(n=" + std::to_string(stalled_subgoals_.size()) + ")";
-        dobj.rationale = "Previous plan stalled or incurred severe penalty; find alternate route";
-        dobj.trigger_condition = "stalled_subgoals increased";
-        dobj.w_stagnation = 0.70;
-        dobj.w_causal_unc = 0.45;
-        dobj.w_info_gain = 0.30;
-        dobj.priority_info_gain = 0.60;
-        dobj.uncertainty_before = cur_unc;
-        dobj.created_step = step_count_;
-        dynamic_objectives_.push_back(std::move(dobj));
-      } else if (active_hyp_.revisions_count > last_seen_hyp_revs_) {
         last_seen_hyp_revs_ = active_hyp_.revisions_count;
+
+        const std::array<double, 6> cur_sig{sig_res, sig_ig, sig_cu, sig_st, sig_rf, sig_ct};
+        std::array<double, 6> attr_scores{};
+        // Compute data-driven signal attribution: current intensity + empirical positive covariance with MSE
+        double mean_mse = 0.0;
+        std::array<double, 6> mean_s{};
+        const std::size_t H = obj_signal_hist_.size();
+        if (H >= 4) {
+          for (const auto& sm : obj_signal_hist_) {
+            mean_mse += sm.mse;
+            mean_s[0] += sm.res; mean_s[1] += sm.ig; mean_s[2] += sm.cu;
+            mean_s[3] += sm.st; mean_s[4] += sm.rf; mean_s[5] += sm.ct;
+          }
+          mean_mse /= static_cast<double>(H);
+          for (int k = 0; k < 6; ++k) mean_s[k] /= static_cast<double>(H);
+        }
+        double var_m = 0.0;
+        std::array<double, 6> var_s{}, cov_s{};
+        if (H >= 4) {
+          for (const auto& sm : obj_signal_hist_) {
+            const double dm = sm.mse - mean_mse;
+            var_m += dm * dm;
+            const double vals[6] = {sm.res, sm.ig, sm.cu, sm.st, sm.rf, sm.ct};
+            for (int k = 0; k < 6; ++k) {
+              const double ds = vals[k] - mean_s[k];
+              var_s[k] += ds * ds;
+              cov_s[k] += ds * dm;
+            }
+          }
+        }
+        double total_attr = 0.0;
+        for (int k = 0; k < 6; ++k) {
+          double pos_corr = 0.0;
+          if (H >= 4 && var_m > 1e-10 && var_s[k] > 1e-10) {
+            pos_corr = std::max(0.0, cov_s[k] / std::sqrt(var_m * var_s[k]));
+          }
+          attr_scores[k] = 0.68 * cur_sig[k] + 0.32 * pos_corr;
+          if (attr_scores[k] < 0.08) attr_scores[k] = 0.0;
+          total_attr += attr_scores[k];
+        }
+        if (total_attr < 1e-6) {
+          attr_scores[0] = 0.80;
+          attr_scores[3] = 0.40;
+          total_attr = 1.20;
+        }
+        // Normalize weights vector to total budget ~1.60
+        const double scale = 1.60 / total_attr;
+        std::array<double, 6> w{};
+        for (int k = 0; k < 6; ++k) w[k] = attr_scores[k] * scale;
+
+        // Pick top-2 dominant signals dynamically for honest telemetry label
+        static constexpr const char* kSigNames[6] = {
+            "Residual", "InfoGain", "CausalUnc", "Stagnation", "RepFail", "Contradiction"};
+        int top1 = 0, top2 = 1;
+        for (int k = 0; k < 6; ++k) {
+          if (w[k] >= w[top1]) {
+            top2 = top1;
+            top1 = k;
+          } else if (k != top1 && w[k] > w[top2]) {
+            top2 = k;
+          }
+        }
+
         DynamicObjective dobj;
         dobj.id = dynamic_objectives_.size();
-        dobj.label = "ValidateRevisedLaw(rev=" + std::to_string(active_hyp_.revisions_count) + ")";
-        dobj.rationale = "Hypothesis structure revised; verify out-of-sample residual drop";
-        dobj.trigger_condition = "revisions_count increased";
-        dobj.w_contradiction = 0.65;
-        dobj.w_residual = 0.55;
-        dobj.w_info_gain = 0.40;
-        dobj.priority_info_gain = std::clamp(std::abs(out.scalar_error), 0.1, 2.0);
+        dobj.label = std::string("AttrObj(") + kSigNames[top1] + "+" + kSigNames[top2] + "@" +
+                     std::to_string(step_count_) + ")";
+        dobj.rationale = std::string("Data-attributed epistemic focus weighted by signal intensities & MSE covariance (top=") +
+                         kSigNames[top1] + ":" + std::to_string(w[top1]) + "," + kSigNames[top2] + ":" +
+                         std::to_string(w[top2]) + ")";
+        dobj.trigger_condition = stall_evt ? "path_stall"
+                                 : rev_evt ? "law_revision"
+                                 : rep_evt ? "rep_recon>0.22"
+                                 : kl_evt  ? "ep_kl>0.50"
+                                           : "residual_anomaly";
+        dobj.w_residual = w[0];
+        dobj.w_info_gain = w[1];
+        dobj.w_causal_unc = w[2];
+        dobj.w_stagnation = w[3];
+        dobj.w_rep_failure = w[4];
+        dobj.w_contradiction = w[5];
+        dobj.priority_info_gain = std::clamp(0.4 * sig_res + 0.4 * sig_cu + 0.2 * sig_ct, 0.1, 2.0);
         dobj.uncertainty_before = cur_unc;
+        dobj.mse_before_window = std::max(err_fast_ema_, pre_mse);
+        dobj.mse_after_window = pre_mse;
         dobj.created_step = step_count_;
-        dynamic_objectives_.push_back(std::move(dobj));
-      } else if (out.rep_recon_error > 0.22 && rep_encoder_.active_dim() < rep_encoder_.max_dim()) {
-        DynamicObjective dobj;
-        dobj.id = dynamic_objectives_.size();
-        dobj.label = "ExpandLatentSubspace(dim=" + std::to_string(rep_encoder_.active_dim()) + ")";
-        dobj.rationale = "Reconstruction error indicates missing latent factors";
-        dobj.trigger_condition = "recon_err>0.22 & dim<max";
-        dobj.w_rep_failure = 0.80;
-        dobj.w_residual = 0.45;
-        dobj.w_info_gain = 0.35;
-        dobj.priority_info_gain = out.rep_recon_error;
-        dobj.uncertainty_before = cur_unc;
-        dobj.created_step = step_count_;
-        dynamic_objectives_.push_back(std::move(dobj));
-      } else if (ep_kl > 0.50) {
-        DynamicObjective dobj;
-        dobj.id = dynamic_objectives_.size();
-        dobj.label = "ReduceTransitionEntropy(nodes=" +
-                     std::to_string(world_model_.graph_node_count()) + ")";
-        dobj.rationale = "High prior-posterior KL divergence indicates unmapped dynamics";
-        dobj.trigger_condition = "ep_kl>0.50";
-        dobj.w_causal_unc = 0.80;
-        dobj.w_info_gain = 0.45;
-        dobj.w_stagnation = 0.20;
-        dobj.priority_info_gain = std::tanh(ep_kl);
-        dobj.uncertainty_before = cur_unc;
-        dobj.created_step = step_count_;
-        dynamic_objectives_.push_back(std::move(dobj));
-      } else if (stagnation_streak_ >= 10 || pre_mse > err_slow_ema_ * 1.45) {
-        DynamicObjective dobj;
-        dobj.id = dynamic_objectives_.size();
-        dobj.label = "BreakResidualPlateau(err=" + std::to_string(err_fast_ema_) + ")";
-        dobj.rationale = "Residual error plateaued or spiked relative to baseline EMA";
-        dobj.trigger_condition = "stagnation>=10 | pre_mse>1.45*slow_ema";
-        dobj.w_residual = 0.75;
-        dobj.w_stagnation = 0.65;
-        dobj.w_contradiction = out.hypothesis_falsified ? 0.60 : 0.20;
-        dobj.w_rep_failure = 0.30;
-        dobj.priority_info_gain = std::tanh(pre_mse);
-        dobj.uncertainty_before = cur_unc;
-        dobj.created_step = step_count_;
+
+        // Query experience memory for matching computational policy profile, else synthesize causally from weights
+        double nw = 0.0;
+        for (int k = 0; k < 6; ++k) nw += w[k] * w[k];
+        nw = std::sqrt(std::max(1e-12, nw));
+        int match_ei = -1;
+        double match_cos = 0.0;
+        for (std::size_t ei = 0; ei < objective_experience_memory_.size(); ++ei) {
+          const auto& e = objective_experience_memory_[ei];
+          double ne = 0.0, dot = 0.0;
+          for (int k = 0; k < 6; ++k) {
+            ne += e.sig_weights[k] * e.sig_weights[k];
+            dot += e.sig_weights[k] * w[k];
+          }
+          const double cs = dot / (nw * std::sqrt(std::max(1e-12, ne)));
+          if (cs > match_cos) {
+            match_cos = cs;
+            match_ei = static_cast<int>(ei);
+          }
+        }
+        if (match_ei >= 0 && match_cos > 0.85 &&
+            objective_experience_memory_[static_cast<std::size_t>(match_ei)].eff_ema >= 0.35) {
+          const auto& e = objective_experience_memory_[static_cast<std::size_t>(match_ei)];
+          dobj.prof_lr_scale = e.lr_scale;
+          dobj.prof_replay_boost = e.replay_boost;
+          dobj.prof_hyp_urgency = e.hyp_urgency;
+          dobj.prof_explore_scale = e.explore_scale;
+        } else {
+          dobj.prof_lr_scale = 1.0 + 0.24 * std::clamp(w[0] + 0.5 * w[4] + 0.3 * w[1], 0.0, 1.0);
+          dobj.prof_replay_boost = 0.28 * std::clamp(w[0] + w[5] + 0.4 * w[1], 0.0, 1.2);
+          dobj.prof_hyp_urgency = 0.48 * std::clamp(w[5] + 0.65 * w[0], 0.0, 1.0);
+          // Avoid injecting random exploration jitter when contradiction/residual tracking dominates
+          const bool pure_unc_stall = (w[2] + w[3]) > (w[0] + w[5] + 0.15);
+          dobj.prof_explore_scale =
+              pure_unc_stall ? (1.0 + 0.15 * std::clamp(w[2] + w[3], 0.0, 1.0)) : 1.0;
+        }
         dynamic_objectives_.push_back(std::move(dobj));
       }
     }
@@ -1600,24 +1751,62 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
 
     auto advance_waypoint = [&]() {
       const double direct_goal_risk =
-          world_model_.estimate_segment_risk(input.observation, input.goal_obs, 9);
+          world_model_.estimate_segment_risk(input.observation, input.goal_obs, 17);
+      if (!world_model_.has_mode_transition_between(input.observation, input.goal_obs) &&
+          direct_goal_risk < 0.15) {
+        planned_waypoints_.clear();
+        planned_waypoint_is_switch_.clear();
+        waypoint_cursor_ = 0;
+        has_active_subgoal_ = false;
+        active_subgoal_is_switch_ = false;
+        has_prev_subgoal_dist_ = false;
+        subgoal_stagnation_steps_ = 0;
+        subgoal_active_steps_ = 0;
+        return false;
+      }
+
+      // Conservative local visibility shortcutting (at most 2 hops ahead, low risk, nearby)
+      // so sparse hazard maps never skip topology detours around unseen barriers.
+      std::size_t switch_limit = planned_waypoints_.size();
+      for (std::size_t k = waypoint_cursor_; k < planned_waypoints_.size(); ++k) {
+        const bool sw = (k < planned_waypoint_is_switch_.size()) && planned_waypoint_is_switch_[k];
+        if (sw && world_model_.has_mode_transition_between(input.observation, planned_waypoints_[k])) {
+          switch_limit = k;
+          break;
+        }
+      }
+      const std::size_t local_limit = std::min(switch_limit, waypoint_cursor_ + 3);
+      for (std::size_t k = local_limit; k-- > waypoint_cursor_;) {
+        const auto& cand = planned_waypoints_[k];
+        const double d_cand = spatial_dist(input.observation, cand);
+        if (!world_model_.has_mode_transition_between(input.observation, cand) &&
+            world_model_.estimate_segment_risk(input.observation, cand, 9) < 0.08 &&
+            d_cand > 0.30 && d_cand < 0.90) {
+          waypoint_cursor_ = k + 1;
+          active_subgoal_ = cand;
+          active_subgoal_is_switch_ = false;
+          has_active_subgoal_ = true;
+          has_prev_subgoal_dist_ = false;
+          subgoal_stagnation_steps_ = 0;
+          subgoal_active_steps_ = 0;
+          return true;
+        }
+      }
+
       while (waypoint_cursor_ < planned_waypoints_.size()) {
         const auto& cand = planned_waypoints_[waypoint_cursor_];
         const bool is_sw = (waypoint_cursor_ < planned_waypoint_is_switch_.size()) &&
                            planned_waypoint_is_switch_[waypoint_cursor_];
         ++waypoint_cursor_;
-        // Skip a mode-switch waypoint if the agent is already in the target mode
         if (is_sw && !world_model_.has_mode_transition_between(input.observation, cand)) {
           continue;
         }
-        // Once past any required mode switch (or if direct path to goal is empirically clear),
-        // drop unnecessary intermediate waypoints and head straight to final_goal.
-        if (!is_sw && direct_goal_risk < 0.25 && !world_model_.has_mode_transition_between(input.observation, cand)) {
+        if (!is_sw && direct_goal_risk < 0.22 &&
+            !world_model_.has_mode_transition_between(input.observation, cand)) {
           continue;
         }
         const double d_sp = spatial_dist(input.observation, cand);
-        // Always stop at mode-switch waypoints or sufficiently far detour waypoints
-        if ((is_sw && !mode_flipped) || d_sp > 0.45) {
+        if ((is_sw && !mode_flipped) || d_sp > 0.35) {
           active_subgoal_ = cand;
           active_subgoal_is_switch_ = is_sw;
           has_active_subgoal_ = true;
@@ -1704,24 +1893,29 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       const bool reached_sub =
           (active_subgoal_is_switch_ && (mode_flipped || already_in_target_mode)) ||
           passed_intermediate ||
-          (norm_dist < 0.36 && sub_dist_now < 0.65) ||
-          (sub_dist_now < 0.45 && !active_subgoal_is_switch_);
+          (norm_dist < 0.38 && sub_dist_now < 0.65) ||
+          (sub_dist_now < 0.50 && !active_subgoal_is_switch_);
       const bool failed_sub = (subgoal_stagnation_steps_ >= 4) ||
                               (sharp_neg_reward && !active_subgoal_is_switch_ && subgoal_active_steps_ >= 1) ||
                               (sharp_neg_reward && subgoal_active_steps_ >= 2) ||
-                              (subgoal_active_steps_ >= 12);
+                              (subgoal_active_steps_ >= 22);
 
       if (reached_sub) {
         // Reached intermediate subgoal (or triggered causal mode transition) -> advance queue!
         advance_waypoint();
         goal_stagnation_steps_ = 0;
       } else if (failed_sub) {
-        if (stalled_subgoals_.size() < 12) {
+        if (sharp_neg_reward) {
+          if (stalled_subgoals_.size() < 16) {
+            stalled_subgoals_.push_back(input.observation);
+          }
+          // Only blacklist the target subgoal if the hazard occurred right near it
+          if (spatial_dist(input.observation, active_subgoal_) < 0.55 &&
+              stalled_subgoals_.size() < 16) {
+            stalled_subgoals_.push_back(active_subgoal_);
+          }
+        } else if (stalled_subgoals_.size() < 16) {
           stalled_subgoals_.push_back(active_subgoal_);
-        }
-        // Also blacklist the painful observation region itself when failure came from sharp penalty
-        if (sharp_neg_reward && stalled_subgoals_.size() < 12) {
-          stalled_subgoals_.push_back(input.observation);
         }
         planned_waypoints_.clear();
         planned_waypoint_is_switch_.clear();
@@ -1768,6 +1962,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           (new_goal_episode || goal_stagnation_steps_ >= 4 || sharp_neg_reward);
       if (should_replan) {
         ++subgoal_replans_;
+        bool graph_said_direct_clear = false;
         // First query deterministic domain-agnostic Episodic Transition Topology Graph (multi-route Dijkstra)
         const auto gpath = world_model_.plan_graph_waypoints(
             input.observation, input.goal_obs, stalled_subgoals_, 0.42);
@@ -1802,9 +1997,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
               }
             }
           }
-          // Only bypass graph plan if direct path to goal is already hazard-free
+          // Only bypass graph plan if direct path to goal is truly hazard-free
           if (switch_idx < gpath.waypoints.size() ||
-              world_model_.estimate_segment_risk(input.observation, input.goal_obs, 9) >= 0.8) {
+              world_model_.estimate_segment_risk(input.observation, input.goal_obs, 17) >= 0.25) {
             if (advance_waypoint()) {
               goal_stagnation_steps_ = 0;
             }
@@ -1812,9 +2007,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             planned_waypoints_.clear();
             planned_waypoint_is_switch_.clear();
             waypoint_cursor_ = 0;
+            graph_said_direct_clear = true;
           }
         }
-        if (!has_active_subgoal_) {
+        if (!has_active_subgoal_ && !graph_said_direct_clear) {
           const auto sub_res = plan_autonomous_subgoals(
               input.observation, input.goal_obs, 9, input.action_min, input.action_max, input.dt);
           if (sub_res.subgoal_used) {
@@ -1843,11 +2039,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             }
           }
         }
-        const bool tracking_graph_wp = has_active_subgoal_ && !active_subgoal_is_switch_;
-        const bool use_emp_haz = tracking_graph_wp && world_model_.has_hazard_samples();
+        const bool use_emp_haz = !active_subgoal_is_switch_ && world_model_.has_hazard_samples();
         const std::size_t min_h = near_clear_goal ? 4
                                                   : (use_emp_haz
-                                                         ? 6
+                                                         ? 7
                                                          : (input.allow_autonomous_subgoals
                                                                 ? (has_active_subgoal_ ? 8 : 10)
                                                                 : 5));
@@ -1855,10 +2050,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             near_clear_goal
                 ? 4
                 : (use_emp_haz
-                       ? 6
+                       ? 7
                        : std::clamp<std::size_t>(static_cast<std::size_t>(4 + 6.0 * g_sim), min_h, 11));
         const std::size_t n_cand = input.allow_autonomous_subgoals ? 72 : 64;
-        const double rew_w = use_emp_haz ? 0.02 : 1.0;
+        const double rew_w = use_emp_haz ? 0.30 : 1.0;
         const auto plan = world_model_.plan_cem_toward_goal(
             cleaned_tgt, near_clear_goal ? 7.5 : (use_emp_haz ? 6.5 : 5.5), h_steps, n_cand,
             10, 4, input.action_min, input.action_max, input.dt, nullptr, nullptr, rew_w, use_emp_haz);
@@ -2230,18 +2425,20 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   constexpr double kTerminalWeight = 6.0;
   const std::size_t total_horizon = horizon_per_stage * 2;
 
+  const bool has_haz = world_model_.has_hazard_samples();
+  const double sim_rew_w = has_haz ? 0.35 : 1.0;
   simulation::LatentWorldModel wm_direct = world_model_;
   wm_direct.observe_initial(current_obs);
   math::Vector direct_end;
   const auto direct_plan = wm_direct.plan_cem_toward_goal(
       final_goal, kGoalWeight, total_horizon, 72, 10, 4, action_min, action_max, dt,
-      nullptr, &direct_end);
+      nullptr, &direct_end, sim_rew_w, has_haz);
   double direct_env_rew = 0.0;
   wm_direct.observe_initial(current_obs);
   wm_direct.imagine_observation(direct_plan, dt, &direct_env_rew);
   const double direct_risk = world_model_.estimate_segment_risk(current_obs, final_goal, 9);
   const double direct_total =
-      direct_env_rew - kTerminalWeight * sq_dist(direct_end, final_goal) - 1.5 * direct_risk;
+      direct_env_rew - kTerminalWeight * sq_dist(direct_end, final_goal) - 3.5 * direct_risk;
 
   SubgoalPlanResult best;
   best.chosen_subgoal = final_goal;
@@ -2255,7 +2452,8 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     simulation::LatentWorldModel wm1 = world_model_;
     wm1.observe_initial(current_obs);
     const auto leg1 = wm1.plan_cem_toward_goal(wp, kGoalWeight, horizon_per_stage, cand, elite,
-                                               iters, action_min, action_max, dt, nullptr, nullptr);
+                                               iters, action_min, action_max, dt, nullptr, nullptr,
+                                               sim_rew_w, has_haz);
     double r1 = 0.0;
     simulation::LatentWorldModel wm2 = wm1;
     wm2.observe_initial(current_obs);
@@ -2264,13 +2462,13 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     math::Vector leg2_end;
     const auto leg2 = wm2.plan_cem_toward_goal(final_goal, kGoalWeight, horizon_per_stage, cand,
                                                elite, iters, action_min, action_max, dt, nullptr,
-                                               &leg2_end);
+                                               &leg2_end, sim_rew_w, has_haz);
     double r2 = 0.0;
     wm2.imagine_observation(leg2, dt, &r2);
     out_first_act = leg1.empty() ? math::Vector(cfg_.action_dim, 0.0) : leg1[0];
     const double seg_risk = world_model_.estimate_segment_risk(current_obs, wp, 7) +
                             world_model_.estimate_segment_risk(wp, final_goal, 7);
-    return r1 + r2 - kTerminalWeight * sq_dist(leg2_end, final_goal) - 1.5 * seg_risk;
+    return r1 + r2 - kTerminalWeight * sq_dist(leg2_end, final_goal) - 3.5 * seg_risk;
   };
 
   // Query domain-agnostic Episodic Transition Topology Graph BEFORE stochastic CEM search!

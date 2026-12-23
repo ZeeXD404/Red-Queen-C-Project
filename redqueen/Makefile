@@ -15,6 +15,7 @@ CORE_SRCS := \
 	src/memory/associative_memory.cpp \
 	src/reasoning/vsa_reasoning.cpp \
 	src/reasoning/math_processor.cpp \
+	src/reasoning/mechanism_synthesizer.cpp \
 	src/control/cognitive_controller.cpp \
 	src/simulation/world_model.cpp \
 	src/engine/red_queen_agent.cpp
@@ -25,9 +26,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite sanitize test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab open_ended_eval discovery_suite
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab open_ended_eval discovery_suite invention_lab
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -91,6 +92,10 @@ $(BIN_DIR)/open_ended_discovery_suite: experiments/open_ended_discovery_suite.cp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/invention_and_emergence_lab: experiments/invention_and_emergence_lab.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -135,6 +140,9 @@ open_ended_eval: $(BIN_DIR)/open_ended_eval
 
 discovery_suite: $(BIN_DIR)/open_ended_discovery_suite
 	./$(BIN_DIR)/open_ended_discovery_suite
+
+invention_lab: $(BIN_DIR)/invention_and_emergence_lab
+	./$(BIN_DIR)/invention_and_emergence_lab
 
 sanitize:
 	@mkdir -p $(BIN_DIR)

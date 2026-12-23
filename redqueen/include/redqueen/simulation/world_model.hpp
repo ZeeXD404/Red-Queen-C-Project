@@ -237,6 +237,10 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   math::Vector online_prior_innov_;
   math::Vector online_prior_innov_sq_;
   bool has_online_prior_innov_ = false;
+  std::size_t rls_feat_dim_ = 0;
+  math::Matrix rls_W_;
+  math::Matrix rls_P_;
+  std::size_t rls_updates_ = 0;
   std::vector<TransitionNode> graph_nodes_;
   std::vector<TransitionEdge> graph_edges_;
   std::vector<std::vector<std::size_t>> graph_adj_;

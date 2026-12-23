@@ -71,6 +71,11 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   online_prior_innov_ = math::Vector(cfg_.obs_dim, 0.0);
   online_prior_innov_sq_ = math::Vector(cfg_.obs_dim, 0.0);
   has_online_prior_innov_ = false;
+  rls_feat_dim_ = 1 + cfg_.obs_dim + cfg_.action_dim;
+  rls_W_ = math::Matrix(cfg_.obs_dim, rls_feat_dim_, 0.0);
+  rls_P_ = math::Matrix(rls_feat_dim_, rls_feat_dim_, 0.0);
+  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 5.0;
+  rls_updates_ = 0;
 }
 
 void LatentWorldModel::reset_state() {
@@ -82,6 +87,10 @@ void LatentWorldModel::reset_state() {
   online_prior_innov_.zero();
   online_prior_innov_sq_.zero();
   has_online_prior_innov_ = false;
+  rls_W_.zero();
+  rls_P_.zero();
+  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 5.0;
+  rls_updates_ = 0;
 }
 
 math::Vector LatentWorldModel::current_latent() const {
@@ -160,6 +169,10 @@ void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
   online_prior_innov_.zero();
   online_prior_innov_sq_.zero();
   has_online_prior_innov_ = false;
+  rls_W_.zero();
+  rls_P_.zero();
+  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 0.25;
+  rls_updates_ = 0;
 }
 
 void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vector& obs, double dt) {
@@ -188,6 +201,55 @@ void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vect
     online_prior_innov_sq_[k] = 0.68 * online_prior_innov_sq_[k] + 0.32 * (innov * innov);
   }
   has_online_prior_innov_ = true;
+
+  // Online RLS residual dynamics corrector (forgetting factor lambda = 0.94 + L2 shrinkage) for non-stationary shifts
+  if (has_last_sensed_obs_ && last_sensed_obs_.size() == cfg_.obs_dim &&
+      rls_feat_dim_ == 1 + cfg_.obs_dim + cfg_.action_dim) {
+    std::vector<double> phi(rls_feat_dim_, 0.0);
+    phi[0] = 1.0;
+    for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {
+      phi[1 + i] = std::tanh(last_sensed_obs_[i]);
+    }
+    for (std::size_t i = 0; i < cfg_.action_dim; ++i) {
+      phi[1 + cfg_.obs_dim + i] = prev_action[i];
+    }
+    constexpr double kLam = 0.94;
+    std::vector<double> Pphi(rls_feat_dim_, 0.0);
+    double denom = kLam;
+    for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
+      double s = 0.0;
+      for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+        s += rls_P_(i, j) * phi[j];
+      }
+      Pphi[i] = s;
+      denom += phi[i] * s;
+    }
+    denom = std::max(1e-6, denom);
+    const double inv_denom = 1.0 / denom;
+    for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+      if (is_mode_dimension(k)) continue;
+      const double target_res = std::clamp(obs[k] - obs_prior[k], -0.45, 0.45);
+      double pred_res = 0.0;
+      double* w_row = rls_W_.row_ptr(k);
+      for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+        pred_res += w_row[j] * phi[j];
+      }
+      const double e_k = std::clamp(target_res - pred_res, -0.45, 0.45);
+      for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+        w_row[j] = std::clamp(0.985 * w_row[j] + (Pphi[j] * inv_denom) * e_k, -0.80, 0.80);
+      }
+    }
+    const double inv_lam = 1.0 / kLam;
+    for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
+      const double ki = Pphi[i] * inv_denom;
+      for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+        const double upd = (rls_P_(i, j) - ki * Pphi[j]) * inv_lam;
+        rls_P_(i, j) = std::clamp(upd, -2.0, 2.0);
+      }
+      rls_P_(i, i) = std::max(1e-4, rls_P_(i, i));
+    }
+    ++rls_updates_;
+  }
 
   math::Vector mu_post, std_post;
   compute_posterior(h_, obs, mu_post, std_post);
@@ -932,6 +994,7 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
 
   math::Vector dim_w(cfg_.obs_dim, 1.0);
   math::Vector innov_corr_vec(cfg_.obs_dim, 0.0);
+  math::Vector innov_snr_vec(cfg_.obs_dim, 0.0);
   for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
     if (is_mode_dimension(k)) {
       const double span_d = obs_max_[k] - obs_min_[k];
@@ -948,15 +1011,27 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
         const double m2 = m * m;
         const double var = std::max(0.0, online_prior_innov_sq_[k] - m2);
         const double snr_w = m2 / (m2 + var + 0.025);
+        innov_snr_vec[k] = snr_w;
         innov_corr_vec[k] = 0.58 * snr_w * m;
       }
     }
   }
 
+  const bool use_rls =
+      (rls_updates_ >= rls_feat_dim_ + 4 && rls_feat_dim_ == 1 + cfg_.obs_dim + D);
+  std::vector<double> phi_sim(rls_feat_dim_, 0.0);
+  math::Vector sim_obs(cfg_.obs_dim, 0.0);
+
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
       std::copy(h_.span().begin(), h_.span().end(), h_sim.span().begin());
       std::copy(z_.span().begin(), z_.span().end(), z_sim.span().begin());
+      if (has_last_sensed_obs_ && last_sensed_obs_.size() == cfg_.obs_dim) {
+        std::copy(last_sensed_obs_.span().begin(), last_sensed_obs_.span().end(),
+                  sim_obs.span().begin());
+      } else {
+        sim_obs.zero();
+      }
       double score = 0.0;
       double step_disc = 1.0;
 
@@ -975,10 +1050,29 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
 
         double r_hat = 0.0;
         decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
+        if (use_rls) {
+          phi_sim[0] = 1.0;
+          for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {
+            phi_sim[1 + i] = std::tanh(sim_obs[i]);
+          }
+          for (std::size_t i = 0; i < D; ++i) {
+            phi_sim[1 + cfg_.obs_dim + i] = pop[c].actions[t][i];
+          }
+        }
         double dist_sq = 0.0;
         math::Vector anchored_obs(cfg_.obs_dim, 0.0);
         for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
-          const double anchored_k = obs_hat[k] + obs_offset[k] + innov_corr_vec[k];
+          double dyn_corr = innov_corr_vec[k];
+          if (use_rls && !is_mode_dimension(k) && innov_snr_vec[k] > 0.15) {
+            const double* w_row = rls_W_.row_ptr(k);
+            double rls_step = 0.0;
+            for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+              rls_step += w_row[j] * phi_sim[j];
+            }
+            rls_step = std::clamp(rls_step, -0.22, 0.22);
+            dyn_corr += 0.50 * innov_snr_vec[k] * rls_step;
+          }
+          const double anchored_k = obs_hat[k] + obs_offset[k] + dyn_corr;
           anchored_obs[k] = is_mode_dimension(k) ? obs_hat[k] : anchored_k;
           if (dim_w[k] <= 0.0) continue;
           const double diff = anchored_k - goal_obs[k];
@@ -987,11 +1081,12 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
         const double emp_haz =
             (use_empirical_hazard && !hazard_samples_.empty()) ? estimate_point_risk(anchored_obs)
                                                                : 0.0;
-        score += step_disc * (reward_weight * r_hat - 3.0 * emp_haz - goal_weight * dist_sq);
+        std::copy(anchored_obs.span().begin(), anchored_obs.span().end(), sim_obs.span().begin());
+        score += step_disc * (reward_weight * r_hat - 3.4 * emp_haz - goal_weight * dist_sq);
         step_disc *= 0.94;
       }
       for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
-        pop[c].final_obs[k] = obs_hat[k] + obs_offset[k] + innov_corr_vec[k];
+        pop[c].final_obs[k] = sim_obs[k];
       }
       pop[c].score = score;
       if (score > best_overall) {
@@ -1487,17 +1582,23 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
 
         const double mr = e.mean_rew();
         const double step_rew_cost = -std::clamp(mr, -25.0, 5.0) * 0.65;
+        const double edge_eff_rew =
+            (e.count >= 4) ? (0.75 * mr + 0.25 * e.min_rew) : e.min_rew;
         const double edge_haz_pen =
-            (e.min_rew < haz_thresh) ? std::min(32.0, (rew_mean_ - e.min_rew) * 1.45) : 0.0;
+            (edge_eff_rew < haz_thresh) ? std::min(32.0, (rew_mean_ - edge_eff_rew) * 1.45) : 0.0;
+        const double node_eff_rew =
+            (graph_nodes_[v].visits >= 4)
+                ? (0.75 * graph_nodes_[v].mean_rew() + 0.25 * graph_nodes_[v].min_rew)
+                : graph_nodes_[v].min_rew;
         const double node_haz_pen =
-            (graph_nodes_[v].min_rew < haz_thresh)
-                ? std::min(24.0, (rew_mean_ - graph_nodes_[v].min_rew) * 0.95)
+            (node_eff_rew < haz_thresh)
+                ? std::min(24.0, (rew_mean_ - node_eff_rew) * 0.95)
                 : 0.0;
         const double seg_risk =
             e.is_mode_switch ? 0.0
                              : estimate_segment_risk(graph_nodes_[u].centroid,
                                                      graph_nodes_[v].centroid, 5);
-        const double seg_pen = std::min(20.0, 1.8 * seg_risk);
+        const double seg_pen = std::min(16.0, 1.4 * seg_risk);
         const double stall_pen = (!e.is_mode_switch && e.mean_disp() < 0.06) ? 4.5 : 0.0;
         const double avoid_pen = is_avoided(v) ? 35.0 : 0.0;
         const double alt_pen = (!penalized_edges.empty() && penalized_edges[ei]) ? 18.0 : 0.0;
@@ -1511,14 +1612,54 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
           pq.push({dist[v], v});
         }
       }
+
+      // Metric-continuity bridge: between safe visited nodes in the SAME continuous mode within
+      // short local distance, permit verified hazard-free continuous traversal even if sparse
+      // exploration did not record that exact directed edge yet.
+      const double u_eff_rew =
+          (graph_nodes_[u].visits >= 4)
+              ? (0.75 * graph_nodes_[u].mean_rew() + 0.25 * graph_nodes_[u].min_rew)
+              : graph_nodes_[u].min_rew;
+      if (u_eff_rew >= haz_thresh &&
+          graph_nodes_[u].stall_cnt * 2 <= std::max<std::size_t>(1, graph_nodes_[u].out_steps)) {
+        for (std::size_t v = 0; v < N; ++v) {
+          if (v == u || graph_nodes_[v].visits == 0) continue;
+          const double v_eff_rew =
+              (graph_nodes_[v].visits >= 4)
+                  ? (0.75 * graph_nodes_[v].mean_rew() + 0.25 * graph_nodes_[v].min_rew)
+                  : graph_nodes_[v].min_rew;
+          if (v_eff_rew < haz_thresh ||
+              modes_differ(graph_nodes_[u].centroid, graph_nodes_[v].centroid)) {
+            continue;
+          }
+          const double d_uv = continuous_dist(graph_nodes_[u].centroid, graph_nodes_[v].centroid, true);
+          if (d_uv > 0.72 || d_uv < 1e-4) continue;
+          const double seg_r =
+              estimate_segment_risk(graph_nodes_[u].centroid, graph_nodes_[v].centroid, 7);
+          if (seg_r > 0.45) continue;
+          const double mr_v = graph_nodes_[v].mean_rew();
+          const double step_rew_cost = -std::clamp(mr_v, -25.0, 5.0) * 0.65;
+          const double avoid_pen = is_avoided(v) ? 35.0 : 0.0;
+          const double cost = 1.4 + 1.5 * d_uv + std::max(0.0, step_rew_cost) +
+                              1.8 * seg_r + avoid_pen;
+          if (d_u + cost < dist[v]) {
+            dist[v] = d_u + cost;
+            parent[v] = u;
+            parent_edge[v] = graph_edges_.size();
+            pq.push({dist[v], v});
+          }
+        }
+      }
     }
 
     std::size_t best_goal = N;
     out_best_total = kInf;
+    const double start_gd = goal_dist_fn(graph_nodes_[start_id].centroid);
     for (std::size_t i = 0; i < N; ++i) {
-      if (!std::isfinite(dist[i])) continue;
+      if (i == start_id || !std::isfinite(dist[i])) continue;
       const double gd = goal_dist_fn(graph_nodes_[i].centroid);
-      const double total = dist[i] + 10.0 * gd;
+      if (gd >= start_gd - 0.05) continue;
+      const double total = dist[i] + 22.0 * gd;
       if (total < out_best_total) {
         out_best_total = total;
         best_goal = i;
@@ -1540,13 +1681,19 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
     // Compute unpenalized empirical risk+distance score for fair multi-plan comparison
     double raw_risk = 0.0;
     double raw_rew_cost = 0.0;
-    for (std::size_t ei : out_edges) {
-      const auto& e = graph_edges_[ei];
-      raw_rew_cost += std::max(0.25, 1.0 - std::clamp(e.mean_rew(), -25.0, 5.0) * 0.65);
-      if (!e.is_mode_switch) {
-        raw_risk += estimate_segment_risk(graph_nodes_[e.from].centroid,
-                                          graph_nodes_[e.to].centroid, 5);
-        if (e.min_rew < haz_thresh) raw_risk += std::min(10.0, rew_mean_ - e.min_rew);
+    for (std::size_t k = 0; k < out_edges.size(); ++k) {
+      const std::size_t ei = out_edges[k];
+      if (ei < graph_edges_.size()) {
+        const auto& e = graph_edges_[ei];
+        raw_rew_cost += std::max(0.25, 1.0 - std::clamp(e.mean_rew(), -25.0, 5.0) * 0.65);
+        if (!e.is_mode_switch) {
+          raw_risk += estimate_segment_risk(graph_nodes_[e.from].centroid,
+                                            graph_nodes_[e.to].centroid, 5);
+          if (e.min_rew < haz_thresh) raw_risk += std::min(10.0, rew_mean_ - e.min_rew);
+        }
+      } else {
+        const std::size_t to_n = out_nodes[k];
+        raw_rew_cost += 1.6 + std::max(0.0, -std::clamp(graph_nodes_[to_n].mean_rew(), -25.0, 5.0) * 0.65);
       }
     }
     out_risk_score = raw_rew_cost + 2.0 * raw_risk + 10.0 * goal_dist_fn(graph_nodes_[best_goal].centroid);
@@ -1572,6 +1719,7 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
     std::size_t worst_k = edges1.size() / 2;
     double worst_r = -1.0;
     for (std::size_t k = 0; k < edges1.size(); ++k) {
+      if (edges1[k] >= graph_edges_.size()) continue;
       const auto& e = graph_edges_[edges1[k]];
       if (e.is_mode_switch) continue;
       const double er = estimate_segment_risk(graph_nodes_[e.from].centroid,
@@ -1582,7 +1730,7 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
         worst_k = k;
       }
     }
-    if (worst_r > 0.5) {
+    if (worst_r > 0.5 && edges1[worst_k] < graph_edges_.size()) {
       pen[edges1[worst_k]] = true;
       if (run_dijkstra(pen, total2, nodes2, edges2, score2) && score2 + 0.25 < score1) {
         chosen_nodes = &nodes2;
@@ -1595,7 +1743,14 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
   res.found = true;
   res.path_cost = chosen_cost;
   for (std::size_t k = 0; k < chosen_nodes->size(); ++k) {
-    const auto& e = graph_edges_[(*chosen_edges)[k]];
+    const std::size_t ei = (*chosen_edges)[k];
+    if (ei >= graph_edges_.size()) {
+      res.waypoints.push_back(graph_nodes_[(*chosen_nodes)[k]].centroid);
+      res.first_actions.push_back(math::Vector(cfg_.action_dim, 0.0));
+      res.is_switch_target.push_back(false);
+      continue;
+    }
+    const auto& e = graph_edges_[ei];
     const bool sw = e.is_mode_switch;
     if (sw) res.contains_mode_switch = true;
     // Use de-biased interior centroid of the mode-switch cluster when available

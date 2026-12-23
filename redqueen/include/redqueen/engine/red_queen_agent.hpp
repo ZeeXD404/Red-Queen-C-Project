@@ -103,6 +103,13 @@ struct DynamicObjective {
   double composite_score = 0.0;
   double uncertainty_before = 0.0;
   double uncertainty_after = 0.0;
+  double mse_before_window = 0.0;
+  double mse_sum_window = 0.0;
+  double mse_after_window = 0.0;
+  double prof_lr_scale = 1.0;
+  double prof_replay_boost = 0.0;
+  double prof_hyp_urgency = 0.0;
+  double prof_explore_scale = 1.0;
   std::uint64_t created_step = 0;
   std::size_t steps_active = 0;
   std::size_t action_impact_count = 0;
@@ -472,7 +479,27 @@ class RedQueenAgent {
   std::size_t max_auto_raw_expansions_ = 4;
 
   // Open-Ended Dynamic Objectives, Control Channels & Mechanism Discovery Lifecycle Records
+  struct TelemetrySample {
+    double res = 0.0;
+    double ig = 0.0;
+    double cu = 0.0;
+    double st = 0.0;
+    double rf = 0.0;
+    double ct = 0.0;
+    double mse = 0.0;
+  };
+  struct ObjectiveExpEntry {
+    std::array<double, 6> sig_weights{};
+    double lr_scale = 1.0;
+    double replay_boost = 0.0;
+    double hyp_urgency = 0.0;
+    double explore_scale = 1.0;
+    double eff_ema = 0.5;
+    std::size_t uses = 0;
+  };
   std::vector<DynamicObjective> dynamic_objectives_;
+  std::vector<TelemetrySample> obj_signal_hist_;
+  std::vector<ObjectiveExpEntry> objective_experience_memory_;
   std::size_t last_seen_stalled_count_ = 0;
   std::size_t last_seen_hyp_revs_ = 0;
   std::size_t stagnation_streak_ = 0;

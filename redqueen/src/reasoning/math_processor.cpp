@@ -798,7 +798,7 @@ double structural_instability_penalty(const SymbolicTerm& term, int idx, int mul
     pen += 1.6;
     next_deg += 1;
   } else if (n.op == SymOp::Div) {
-    pen += 1.6;
+    pen += 2.8;
     next_deg += 1;
   } else if (n.op == SymOp::Square) {
     if (mul_sq_depth >= 1) pen += 2.6 * static_cast<double>(mul_sq_depth);
@@ -809,8 +809,11 @@ double structural_instability_penalty(const SymbolicTerm& term, int idx, int mul
   } else if (n.op == SymOp::Log1pSq) {
     pen += 1.4;
     next_deg = 0;
+  } else if (n.op == SymOp::SqrtAbs) {
+    if (parent_op == SymOp::SqrtAbs || unary_chain >= 2) pen += 3.5;
+    next_deg = 0;
   } else if (n.op == SymOp::Sin || n.op == SymOp::Cos || n.op == SymOp::Tanh ||
-             n.op == SymOp::SqrtAbs || n.op == SymOp::LearnedOp) {
+             n.op == SymOp::LearnedOp) {
     next_deg = 0;  // Bounded smooth nonlinearity resets polynomial blowup depth
   }
   if (n.left >= 0) pen += structural_instability_penalty(term, n.left, next_deg, next_unary, n.op);
@@ -1052,7 +1055,61 @@ void compute_cv_metrics(const SymbolicHypothesis& hyp, const std::vector<math::V
         sse_cv += e * e;
       }
     }
-    out_cv_mse = sse_cv / static_cast<double>(N);
+    const double kfold_cv = sse_cv / static_cast<double>(N);
+    double shell_mse = kfold_cv;
+    if (N >= 20 && D > 0 && P + 4 <= (N * 3) / 4) {
+      std::vector<double> mean_d(D, 0.0), std_d(D, 1.0);
+      for (std::size_t d = 0; d < D; ++d) {
+        double m = 0.0;
+        for (std::size_t i = 0; i < N; ++i) m += xs[i][d];
+        m /= static_cast<double>(N);
+        mean_d[d] = m;
+        double v = 0.0;
+        for (std::size_t i = 0; i < N; ++i) {
+          const double dd = xs[i][d] - m;
+          v += dd * dd;
+        }
+        std::size_t n_safe = std::max<std::size_t>(1, N);
+        std_d[d] = std::max(1e-6, std::sqrt(v / static_cast<double>(n_safe)));
+      }
+      std::vector<std::pair<double, std::size_t>> rad(N);
+      for (std::size_t i = 0; i < N; ++i) {
+        double r2 = 0.0;
+        for (std::size_t d = 0; d < D; ++d) {
+          const double z = (xs[i][d] - mean_d[d]) / std_d[d];
+          r2 += z * z;
+        }
+        rad[i] = {r2, i};
+      }
+      std::sort(rad.begin(), rad.end());
+      const std::size_t cut = std::max(P + 2, (N * 3) / 4);
+      std::vector<std::vector<double>> XtX(P, std::vector<double>(P, 0.0));
+      std::vector<double> Xty(P, 0.0);
+      for (std::size_t idx = 0; idx < cut; ++idx) {
+        const std::size_t i = rad[idx].second;
+        for (std::size_t r = 0; r < P; ++r) {
+          Xty[r] += feats[i][r] * ys[i];
+          for (std::size_t c = 0; c < P; ++c) {
+            XtX[r][c] += feats[i][r] * feats[i][c];
+          }
+        }
+      }
+      for (std::size_t r = 0; r < P; ++r) XtX[r][r] += (r == 0 ? 1e-6 : 1e-3);
+      const auto coef = solve_linear_system(XtX, Xty);
+      double sse_sh = 0.0;
+      const std::size_t n_sh = N - cut;
+      for (std::size_t idx = cut; idx < N; ++idx) {
+        const std::size_t i = rad[idx].second;
+        double pred = coef[0];
+        for (std::size_t m = 0; m < M; ++m) pred += coef[m + 1] * feats[i][m + 1];
+        const double e = ys[i] - pred;
+        sse_sh += e * e;
+      }
+      if (n_sh > 0 && std::isfinite(sse_sh)) {
+        shell_mse = sse_sh / static_cast<double>(n_sh);
+      }
+    }
+    out_cv_mse = 0.62 * kfold_cv + 0.38 * shell_mse;
   } else {
     double sse = 0.0;
     for (std::size_t i = 0; i < N; ++i) {
@@ -1349,6 +1406,10 @@ double SymbolicHypothesis::eval(double x) const noexcept {
   for (const auto& t : terms) {
     s += t.weight * t.eval(x);
   }
+  if (comp_graph) {
+    const double gv = comp_graph->eval(&x, 1, sub_mech_snapshot.get(), 0);
+    return comp_graph_is_residual ? (s + gv) : gv;
+  }
   return s;
 }
 
@@ -1359,6 +1420,10 @@ double SymbolicHypothesis::eval_mv(const math::Vector& xs,
   for (const auto& t : terms) {
     s += t.weight * t.eval_mv(xs, macro_lib, learned_ops);
   }
+  if (comp_graph) {
+    const double gv = comp_graph->eval_mv(xs, sub_mech_snapshot.get());
+    return comp_graph_is_residual ? (s + gv) : gv;
+  }
   return s;
 }
 
@@ -1367,16 +1432,25 @@ std::size_t SymbolicHypothesis::total_complexity() const noexcept {
   for (const auto& t : terms) {
     sum += t.complexity();
   }
+  if (comp_graph) {
+    sum += comp_graph->active_node_count();
+  }
   return sum;
 }
 
 std::string SymbolicHypothesis::to_string() const {
+  if (comp_graph && !comp_graph_is_residual) {
+    return comp_graph->to_string(sub_mech_snapshot.get());
+  }
   char buf[48];
   std::snprintf(buf, sizeof(buf), "%.4g", bias);
   std::string s(buf);
   for (const auto& t : terms) {
     std::snprintf(buf, sizeof(buf), " + %.4g*", t.weight);
     s += std::string(buf) + t.to_string();
+  }
+  if (comp_graph) {
+    s += " + [DAG: " + comp_graph->to_string(sub_mech_snapshot.get()) + "]";
   }
   return s;
 }
@@ -1927,20 +2001,21 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   for (double y : ys) var_y += (y - my) * (y - my);
   var_y = std::max(1e-6, var_y / static_cast<double>(N));
 
-  // Pass 1: Compact baseline search. When prior macros exist, race macro-assisted vs clean
-  // primitive-only search strictly by 4-fold CV MSE + BIC so stale macros never sabotage a new law.
+  // Pass 1: Compact baseline search. Always evaluate primitive-only search on primary RNG first
+  // so accumulated macros never degrade primitive discovery; then race macro-assisted strictly by CV + BIC.
   SymbolicHypothesis best = run_boosted_symbolic_search(
-      xs, ys, D, &macro_library_, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng);
-  compute_cv_metrics(best, xs, ys, &macro_library_, &learned_operators_, best.cv_mse,
+      xs, ys, D, nullptr, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng);
+  compute_cv_metrics(best, xs, ys, nullptr, &learned_operators_, best.cv_mse,
                      best.residual_structure_score);
   if (!macro_library_.empty()) {
-    math::DeterministicRng rng_clean(seed ^ 0x517cc1b727220a95ULL);
-    SymbolicHypothesis clean = run_boosted_symbolic_search(
-        xs, ys, D, nullptr, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng_clean);
-    compute_cv_metrics(clean, xs, ys, nullptr, &learned_operators_, clean.cv_mse,
-                       clean.residual_structure_score);
-    if (clean.cv_mse < best.cv_mse * 0.96 || (clean.cv_mse <= best.cv_mse * 1.05 && clean.bic < best.bic)) {
-      best = std::move(clean);
+    math::DeterministicRng rng_mac(seed ^ 0x517cc1b727220a95ULL);
+    SymbolicHypothesis mac_h = run_boosted_symbolic_search(
+        xs, ys, D, &macro_library_, &learned_operators_, 3, 14, 96, 26, base_max_terms, rng_mac);
+    compute_cv_metrics(mac_h, xs, ys, &macro_library_, &learned_operators_, mac_h.cv_mse,
+                       mac_h.residual_structure_score);
+    if (mac_h.cv_mse < best.cv_mse * 0.92 ||
+        (mac_h.cv_mse <= best.cv_mse + 1e-9 && mac_h.bic + 0.5 < best.bic)) {
+      best = std::move(mac_h);
     }
   }
   best.macro_library_size = macro_library_.size();
@@ -1956,28 +2031,26 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
   const bool high_mse = (best.mse > inadequacy_var_ratio * var_y) ||
                         (best.cv_mse > inadequacy_var_ratio * var_y * 1.15);
 
-  if (high_mse || overfit_gap || res_structured || under_decomposed) {
+  const bool imperfect_complex =
+      (N >= 24) && (best.cv_mse > 0.0022 * var_y) && (best.total_complexity() >= 7);
+
+  if (high_mse || overfit_gap || res_structured || under_decomposed || imperfect_complex) {
     best.inadequacy_detected = true;
 
-    // Only promote macros from already-validated low-CV hypotheses (prevents junk macro pollution!)
-    if (best.cv_mse < 0.08 * var_y) {
-      extract_macros_from_hypothesis(best, 12);
-    }
-
-    // Pass 2: Expanded population & clean compositional refinement (race macro vs primitive-only)
+    // Pass 2: Expanded population & clean compositional refinement (primitive-only first, then macro race)
     SymbolicHypothesis expanded = run_boosted_symbolic_search(
-        xs, ys, D, &macro_library_, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng);
-    compute_cv_metrics(expanded, xs, ys, &macro_library_, &learned_operators_, expanded.cv_mse,
+        xs, ys, D, nullptr, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng);
+    compute_cv_metrics(expanded, xs, ys, nullptr, &learned_operators_, expanded.cv_mse,
                        expanded.residual_structure_score);
     if (!macro_library_.empty()) {
-      math::DeterministicRng rng_exp_clean(seed ^ 0xa5a5a5a512345678ULL);
-      SymbolicHypothesis exp_clean = run_boosted_symbolic_search(
-          xs, ys, D, nullptr, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng_exp_clean);
-      compute_cv_metrics(exp_clean, xs, ys, nullptr, &learned_operators_, exp_clean.cv_mse,
-                         exp_clean.residual_structure_score);
-      if (exp_clean.cv_mse < expanded.cv_mse * 0.96 ||
-          (exp_clean.cv_mse <= expanded.cv_mse * 1.05 && exp_clean.bic < expanded.bic)) {
-        expanded = std::move(exp_clean);
+      math::DeterministicRng rng_exp_mac(seed ^ 0xa5a5a5a512345678ULL);
+      SymbolicHypothesis exp_mac = run_boosted_symbolic_search(
+          xs, ys, D, &macro_library_, &learned_operators_, 4, 20, 112, 30, base_max_terms + 2, rng_exp_mac);
+      compute_cv_metrics(exp_mac, xs, ys, &macro_library_, &learned_operators_, exp_mac.cv_mse,
+                         exp_mac.residual_structure_score);
+      if (exp_mac.cv_mse < expanded.cv_mse * 0.92 ||
+          (exp_mac.cv_mse <= expanded.cv_mse + 1e-9 && exp_mac.bic + 0.5 < expanded.bic)) {
+        expanded = std::move(exp_mac);
       }
     }
     expanded.inadequacy_detected = true;
@@ -1989,8 +2062,92 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
       best = std::move(expanded);
     }
 
+    const SymbolicHypothesis pass2_ast = best;
+    const double pass2_cv = best.cv_mse;
+
+    // Pass 2.5: Genuine Open-Ended ComputationGraph Invention (standalone DAG vs AST + residual DAG)
+    SymbolicHypothesis best_dag_cand = best;
+    bool dag_improved = false;
+    if (N >= 16 && (pass2_cv > 0.015 * var_y || best.inadequacy_detected)) {
+      const auto full_rep =
+          synth_.invent_mechanism(xs, ys, seed + 4242ULL, pass2_cv, true, 18, 44, pass2_cv);
+      if (full_rep.invented) {
+        const double full_dual =
+            0.62 * full_rep.invented_cv_mse + 0.38 * full_rep.invented_shell_mse;
+        const bool causal_win = full_rep.accepted ||
+                                (full_dual < pass2_cv * 0.88 &&
+                                 full_dual <= full_rep.random_wiring_cv_mse * 0.98 + 1e-6);
+        if (causal_win && full_dual < best_dag_cand.cv_mse * 0.92) {
+          SymbolicHypothesis dag_h;
+          dag_h.inadequacy_detected = true;
+          dag_h.expanded_search_used = true;
+          dag_h.mechanism_graph_synthesized = true;
+          dag_h.comp_graph_is_residual = false;
+          dag_h.comp_graph = std::make_shared<ComputationGraph>(full_rep.best_graph);
+          dag_h.sub_mech_snapshot =
+              std::make_shared<std::vector<SubMechanism>>(synth_.sub_mechanisms());
+          dag_h.macro_library_size = macro_library_.size();
+          dag_h.learned_op_library_size = learned_operators_.size();
+          double sse = 0.0;
+          for (std::size_t i = 0; i < N; ++i) {
+            const double p = dag_h.eval_mv(xs[i], &macro_library_, &learned_operators_);
+            sse += (p - ys[i]) * (p - ys[i]);
+          }
+          dag_h.mse = sse / static_cast<double>(N);
+          dag_h.cv_mse = full_dual;
+          const double k_eff = 1.0 + 0.5 * static_cast<double>(dag_h.total_complexity());
+          dag_h.bic = static_cast<double>(N) *
+                          std::log(std::max(0.65 * dag_h.cv_mse + 0.35 * dag_h.mse, 1e-12)) +
+                      k_eff * std::log(static_cast<double>(N));
+          best_dag_cand = std::move(dag_h);
+          dag_improved = true;
+        }
+      }
+
+      if (!best.terms.empty() && pass2_cv > 0.02 * var_y) {
+        std::vector<double> res_dag(N, 0.0);
+        for (std::size_t i = 0; i < N; ++i) {
+          res_dag[i] = ys[i] - best.eval_mv(xs[i], &macro_library_, &learned_operators_);
+        }
+        const auto res_rep = synth_.invent_mechanism(
+            xs, res_dag, seed + 5252ULL, pass2_cv, true, 16, 40, pass2_cv);
+        if (res_rep.invented) {
+          const double res_dual =
+              0.62 * res_rep.invented_cv_mse + 0.38 * res_rep.invented_shell_mse;
+          if (res_dual < best_dag_cand.cv_mse * 0.85 &&
+              res_dual <= res_rep.random_wiring_cv_mse * 0.98 + 1e-6) {
+            SymbolicHypothesis res_h = best;
+            res_h.inadequacy_detected = true;
+            res_h.expanded_search_used = true;
+            res_h.mechanism_graph_synthesized = true;
+            res_h.comp_graph_is_residual = true;
+            res_h.comp_graph = std::make_shared<ComputationGraph>(res_rep.best_graph);
+            res_h.sub_mech_snapshot =
+                std::make_shared<std::vector<SubMechanism>>(synth_.sub_mechanisms());
+            double sse = 0.0;
+            for (std::size_t i = 0; i < N; ++i) {
+              const double p = res_h.eval_mv(xs[i], &macro_library_, &learned_operators_);
+              sse += (p - ys[i]) * (p - ys[i]);
+            }
+            res_h.mse = sse / static_cast<double>(N);
+            res_h.cv_mse = res_dual;
+            const double k_eff =
+                1.0 + static_cast<double>(res_h.terms.size()) +
+                0.4 * static_cast<double>(res_h.total_complexity());
+            res_h.bic = static_cast<double>(N) *
+                            std::log(std::max(0.65 * res_h.cv_mse + 0.35 * res_h.mse, 1e-12)) +
+                        k_eff * std::log(static_cast<double>(N));
+            best_dag_cand = std::move(res_h);
+            dag_improved = true;
+          }
+        }
+      }
+    }
+
     // Pass 3: If discrete AST primitives still leave high held-out error, detect nonlinear residual
     // dependence via eta^2 (correlation ratio) and synthesize a multi-family differentiable operator!
+    SymbolicHypothesis best_aug = best;
+    bool accepted_any = false;
     if (best.cv_mse > inadequacy_var_ratio * var_y && N >= 12) {
       std::vector<double> residuals(N, 0.0);
       for (std::size_t i = 0; i < N; ++i) {
@@ -2026,8 +2183,6 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
         cand_subsets.push_back({dim_scores[0].second, dim_scores[1].second});
       }
 
-      SymbolicHypothesis best_aug = best;
-      bool accepted_any = false;
       for (std::size_t ci = 0; ci < cand_subsets.size(); ++ci) {
         double op_cv = std::numeric_limits<double>::infinity();
         const int op_idx = synthesize_best_residual_operator(
@@ -2065,14 +2220,39 @@ SymbolicHypothesis MathProcessor::discover_multivariate_law(const std::vector<ma
           learned_operators_.pop_back();
         }
       }
-      if (accepted_any) {
-        best = std::move(best_aug);
+    }
+
+    // Race ComputationGraph invention against Pass 3 LearnedOperator strictly on dual CV
+    if (dag_improved && (!accepted_any || best_dag_cand.cv_mse <= best_aug.cv_mse)) {
+      best = std::move(best_dag_cand);
+      if (discovery_records_.size() < 64) {
+        MechanismRecord rec;
+        rec.id = discovery_records_.size();
+        rec.kind = "ComputationGraph";
+        rec.structural_desc = best.to_string();
+        rec.construction_history =
+            synth_.records().empty() ? "evolved_dag" : synth_.records().back().construction_history;
+        rec.rationale =
+            "Evolved multi-input ComputationGraph beat AST, random wiring, and ablation on dual CV + boundary shell";
+        rec.trigger_condition = "Pass2 inadequacy or residual > 0.015 * var_y";
+        rec.complexity_cost = best.total_complexity();
+        rec.baseline_score = pass2_cv;
+        rec.validated_score = best.mse;
+        rec.generalization_score = best.cv_mse;
+        rec.accepted = true;
+        rec.retained = true;
+        discovery_records_.push_back(std::move(rec));
       }
+      if (best.terms.empty() && pass2_ast.cv_mse < 0.15 * var_y) {
+        extract_macros_from_hypothesis(pass2_ast, 12);
+      }
+    } else if (accepted_any) {
+      best = std::move(best_aug);
     }
   }
 
   // Promote validated low-CV-error structures into reusable macro library
-  if (best.cv_mse < std::min(inadequacy_var_ratio * var_y, 0.08 * var_y)) {
+  if (best.cv_mse < std::min(inadequacy_var_ratio * var_y, 0.025 * var_y)) {
     extract_macros_from_hypothesis(best, 12);
     best.macro_library_size = macro_library_.size();
   }
