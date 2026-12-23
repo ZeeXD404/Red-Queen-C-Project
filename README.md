@@ -1,5 +1,10 @@
 # PROYEK RED QUEEN
 
+
+
+![Uploading 1000245843.png…]()
+
+
 **Sistem Kognitif Buatan Non-Transformer Berbasis C++20 yang Terinspirasi Prinsip Komputasi Otak Manusia**
 
 PROYEK RED QUEEN adalah arsitektur kecerdasan komputasional mandiri yang dibangun sepenuhnya dari awal dalam **C++20 native** (`-Wall -Wextra -Wpedantic -Werror -mavx2 -mfma`) tanpa menggunakan model bahasa besar (LLM), tanpa arsitektur Transformer (*scaled dot-product self-attention*), dan tanpa templat respons statis.
