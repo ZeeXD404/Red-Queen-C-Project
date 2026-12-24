@@ -3,8 +3,8 @@
   "honest_scope": "Non-Transformer C++20 cognitive integration; excludes open-ended natural language understanding",
   "fingerprint": {
     "suite": "stage11_cognitive_audit",
-    "source_hash": "790cb9b488fc550e (50 files)",
-    "binary_hash": "2866f5f9dbef7625",
+    "source_hash": "0cb10e4301ea9566 (57 files)",
+    "binary_hash": "64be9105b58c539f",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -13,7 +13,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-24T11:47:17Z",
+    "timestamp_utc": "2026-12-24T15:45:47Z",
     "config": "RedQueenConfig per-experiment defaults",
     "params": "primary=202611, rerun=202611, alt=202612, experiments=8",
     "seeds": [202611, 202612]
@@ -25,7 +25,7 @@
   "memory_summary": {
     "tracked_live_bytes": 0,
     "tracked_peak_bytes": 6694592,
-    "os_vm_rss_kb": 19444
+    "os_vm_rss_kb": 19976
   },
   "experiments": [
     {
@@ -36,9 +36,9 @@
       "baseline_metric": 0.250000,
       "ablation_metric": 0.000000,
       "unseen_score": 0.007458,
-      "compute_ms": 81.637974,
+      "compute_ms": 76.849732,
       "peak_tracked_bytes": 765888,
-      "os_vm_rss_kb": 7552,
+      "os_vm_rss_kb": 8192,
       "passed": true,
       "notes": "purity=1, minted_concepts=4, vsa_vocab=5, unseen_mse=0.00745837"
     },
@@ -50,9 +50,9 @@
       "baseline_metric": 0.033897,
       "ablation_metric": 0.020758,
       "unseen_score": 6.000000,
-      "compute_ms": 412.533060,
+      "compute_ms": 523.624241,
       "peak_tracked_bytes": 1368768,
-      "os_vm_rss_kb": 8516,
+      "os_vm_rss_kb": 9052,
       "passed": true,
       "notes": "falsif=2, rev=6, rev_frac=0, p1_sym=true, p2_sym=true, auto_mse=0.000400141, poly_only_mse=0.0207581, nn_mse=0.0338969, last_law=-0.1294 + 1.168*sin((tanh(x) * sqrt(|-3.355|)))"
     },
@@ -64,9 +64,9 @@
       "baseline_metric": -41.432396,
       "ablation_metric": -42.709459,
       "unseen_score": 0.013187,
-      "compute_ms": 9895.966883,
+      "compute_ms": 12689.855683,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11652,
+      "os_vm_rss_kb": 12184,
       "passed": true,
       "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.25294,-1.4), subgoal_ret=-9.26769 (hits=0, dist=0.013187), greedy_ret=-41.4324 (hits=4), no_sub_ret=-42.7095"
     },
@@ -78,9 +78,9 @@
       "baseline_metric": 0.362136,
       "ablation_metric": 1.000000,
       "unseen_score": 1.000000,
-      "compute_ms": 14.420848,
+      "compute_ms": 13.350335,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11200,
+      "os_vm_rss_kb": 11732,
       "passed": true,
       "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.0064895, ode_scratch_mse=0.362136, gain_ratio=55.8034"
     },
@@ -92,9 +92,9 @@
       "baseline_metric": 0.352206,
       "ablation_metric": 0.543485,
       "unseen_score": 0.988095,
-      "compute_ms": 1664.226698,
+      "compute_ms": 2033.855236,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11200,
+      "os_vm_rss_kb": 11732,
       "passed": true,
       "notes": "meta_util=0.585949, fast_util=0.543485, heavy_util=0.177236, rand_util=0.352206, fast_on_fam=1, fast_on_nov=0.0119048"
     },
@@ -106,9 +106,9 @@
       "baseline_metric": 0.479167,
       "ablation_metric": 0.864869,
       "unseen_score": 0.998011,
-      "compute_ms": 269.788991,
+      "compute_ms": 306.458545,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11200,
+      "os_vm_rss_kb": 11732,
       "passed": true,
       "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.998011, fr=0.0247396, full_mse=0.027525, abl_mse=0.864869"
     },
@@ -120,9 +120,9 @@
       "baseline_metric": 0.526046,
       "ablation_metric": 41.000000,
       "unseen_score": 413.000000,
-      "compute_ms": 153.861544,
+      "compute_ms": 216.140185,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11200,
+      "os_vm_rss_kb": 11732,
       "passed": true,
       "notes": "ss_unseen_next_mse=0.00722114, frozen_mse=0.526046, ss_steps=413, unsupervised_concepts=41"
     },
@@ -134,9 +134,9 @@
       "baseline_metric": -351.309433,
       "ablation_metric": -258.918457,
       "unseen_score": 0.683265,
-      "compute_ms": 10185.593275,
+      "compute_ms": 13352.651216,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 17816,
+      "os_vm_rss_kb": 18348,
       "passed": true,
       "notes": "pad=(-0.707572,-1.05125), invented_sub=(-0.723793,-1.07622), rq_ret=-25.7726 (latch=1, dist=0.683265), greedy_ret=-351.309 (latch=0), no_sub_ret=-258.918 (latch=0)"
     }
@@ -150,9 +150,9 @@
       "baseline_metric": 0.250000,
       "ablation_metric": 0.000000,
       "unseen_score": 0.010581,
-      "compute_ms": 69.690414,
+      "compute_ms": 98.757681,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "purity=1, minted_concepts=5, vsa_vocab=6, unseen_mse=0.0105805"
     },
@@ -164,9 +164,9 @@
       "baseline_metric": 0.055489,
       "ablation_metric": 0.030241,
       "unseen_score": 5.000000,
-      "compute_ms": 357.810965,
+      "compute_ms": 475.180482,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "falsif=2, rev=5, rev_frac=0.00444444, p1_sym=true, p2_sym=true, auto_mse=0.00272789, poly_only_mse=0.030241, nn_mse=0.055489, last_law=-0.03287 + 1.729*sin((x * (0.7869 + cos(x))))"
     },
@@ -178,9 +178,9 @@
       "baseline_metric": -41.863462,
       "ablation_metric": -37.192662,
       "unseen_score": 0.009350,
-      "compute_ms": 9618.609650,
+      "compute_ms": 12278.802299,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "true_gap=(-0.0364413,1.20884), invented_sub=(0.0457528,1.4), subgoal_ret=-12.2595 (hits=0, dist=0.00934954), greedy_ret=-41.8635 (hits=4), no_sub_ret=-37.1927"
     },
@@ -192,9 +192,9 @@
       "baseline_metric": 0.614556,
       "ablation_metric": 1.000000,
       "unseen_score": 1.000000,
-      "compute_ms": 14.135980,
+      "compute_ms": 18.453823,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.00718336, ode_scratch_mse=0.614556, gain_ratio=85.5528"
     },
@@ -206,9 +206,9 @@
       "baseline_metric": 0.438204,
       "ablation_metric": 0.547340,
       "unseen_score": 1.000000,
-      "compute_ms": 1871.582087,
+      "compute_ms": 2391.931447,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "meta_util=0.679181, fast_util=0.54734, heavy_util=0.305248, rand_util=0.438204, fast_on_fam=1, fast_on_nov=0"
     },
@@ -220,9 +220,9 @@
       "baseline_metric": 0.479167,
       "ablation_metric": 1.059786,
       "unseen_score": 0.999063,
-      "compute_ms": 233.052452,
+      "compute_ms": 343.093730,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.999063, fr=0.014974, full_mse=0.0254724, abl_mse=1.05979"
     },
@@ -234,9 +234,9 @@
       "baseline_metric": 0.104836,
       "ablation_metric": 46.000000,
       "unseen_score": 413.000000,
-      "compute_ms": 150.671208,
+      "compute_ms": 225.637461,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "ss_unseen_next_mse=0.00183113, frozen_mse=0.104836, ss_steps=413, unsupervised_concepts=46"
     },
@@ -248,9 +248,9 @@
       "baseline_metric": -351.309433,
       "ablation_metric": -15.855107,
       "unseen_score": 0.593844,
-      "compute_ms": 10205.324800,
+      "compute_ms": 12854.612298,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19444,
+      "os_vm_rss_kb": 19976,
       "passed": true,
       "notes": "pad=(-0.813551,0.900447), invented_sub=(-0.806676,0.951077), rq_ret=-15.9841 (latch=1, dist=0.593844), greedy_ret=-351.309 (latch=0), no_sub_ret=-15.8551 (latch=1)"
     }

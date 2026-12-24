@@ -20,6 +20,10 @@
 #include <utility>
 #include <vector>
 
+namespace redqueen::diag {
+class DiagnosticSession;
+}
+
 namespace redqueen::engine {
 
 struct RedQueenConfig {
@@ -351,17 +355,32 @@ class RedQueenAgent {
   void expand_representation_channels(std::size_t extra_channels);
 
   neural::PredictiveCodingNetwork& predictive_net() noexcept { return pc_net_; }
+  const neural::PredictiveCodingNetwork& predictive_net() const noexcept { return pc_net_; }
   neural::ContinuousTimeModel& cfc_core() noexcept { return cfc_core_; }
+  const neural::ContinuousTimeModel& cfc_core() const noexcept { return cfc_core_; }
   neural::EpropRecurrentNetwork& eprop_core() noexcept { return eprop_core_; }
+  const neural::EpropRecurrentNetwork& eprop_core() const noexcept { return eprop_core_; }
   memory::WorkingMemory& working_memory() noexcept { return working_memory_; }
+  const memory::WorkingMemory& working_memory() const noexcept { return working_memory_; }
   memory::ComplementaryLearningSystem& ltm() noexcept { return cls_; }
+  const memory::ComplementaryLearningSystem& ltm() const noexcept { return cls_; }
   reasoning::VsaReasoningEngine& vsa() noexcept { return vsa_; }
+  const reasoning::VsaReasoningEngine& vsa() const noexcept { return vsa_; }
   reasoning::MathProcessor& math_proc() noexcept { return math_proc_; }
+  const reasoning::MathProcessor& math_proc() const noexcept { return math_proc_; }
   simulation::LatentWorldModel& world_model() noexcept { return world_model_; }
+  const simulation::LatentWorldModel& world_model() const noexcept { return world_model_; }
   control::PbwmController& controller() noexcept { return controller_; }
+  const control::PbwmController& controller() const noexcept { return controller_; }
   control::SelfEvaluator& self_eval() noexcept { return self_eval_; }
+  const control::SelfEvaluator& self_eval() const noexcept { return self_eval_; }
   const RedQueenConfig& config() const noexcept { return cfg_; }
   std::uint64_t step_count() const noexcept { return step_count_; }
+
+  // Optional non-owning diagnostic session (zero behavior/RNG impact when null or OFF).
+  void attach_diagnostics(diag::DiagnosticSession* diag) noexcept { diag_ = diag; }
+  void detach_diagnostics() noexcept { diag_ = nullptr; }
+  diag::DiagnosticSession* diagnostics() const noexcept { return diag_; }
 
  private:
   std::size_t match_or_form_concept(const math::Vector& obs, const math::Vector& latent,
@@ -506,6 +525,7 @@ class RedQueenAgent {
   std::size_t steps_since_channel_expand_ = 0;
   double prev_err_fast_for_obj_ = 0.25;
   std::vector<AgentMechanismRecord> mechanism_records_;
+  diag::DiagnosticSession* diag_ = nullptr;
 };
 
 }  // namespace redqueen::engine

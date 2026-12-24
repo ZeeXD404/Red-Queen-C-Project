@@ -1,6 +1,8 @@
 #include "redqueen/engine/red_queen_agent.hpp"
 
 #include "redqueen/core/profiler.hpp"
+#include "redqueen/diag/diagnostics.hpp"
+#include "redqueen/diag/state_inspector.hpp"
 #include "redqueen/math/linalg.hpp"
 
 #include <algorithm>
@@ -255,6 +257,11 @@ void RedQueenAgent::reset_subgoal_state() {
 
 math::Vector RedQueenAgent::project_vector_to_vsa(const math::Vector& v) const {
   if (v.size() != cfg_.obs_dim) {
+    RQ_DIAG_ERROR(diag_, diag::ErrorCategory::DimensionMismatch, diag::Subsystem::Reasoning,
+                  "v.size() == " + std::to_string(cfg_.obs_dim),
+                  "v.size() == " + std::to_string(v.size()),
+                  "{\"fn\":\"project_vector_to_vsa\"}",
+                  std::vector<std::string>{"Caller passed vector with wrong observation dimension"});
     throw std::invalid_argument("RedQueenAgent::project_vector_to_vsa dimension mismatch");
   }
   math::Vector out(cfg_.vsa_dim, 0.0);
@@ -591,8 +598,17 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
                                                    double base_lr,
                                                    bool enable_plasticity) {
   if (observation.size() != cfg_.obs_dim || target.size() != cfg_.target_dim) {
+    RQ_DIAG_ERROR(diag_, diag::ErrorCategory::DimensionMismatch, diag::Subsystem::Input,
+                  "obs=" + std::to_string(cfg_.obs_dim) + ",tgt=" + std::to_string(cfg_.target_dim),
+                  "obs=" + std::to_string(observation.size()) + ",tgt=" + std::to_string(target.size()),
+                  "{\"fn\":\"cognitive_step\"}",
+                  std::vector<std::string>{"Caller passed observation or target dimension mismatch"});
     throw std::invalid_argument("RedQueenAgent::cognitive_step dimension mismatch");
   }
+
+  diag::ScopedTrace root_span(diag_, diag::Subsystem::Core, diag::DiagLevel::INFO,
+                              diag::EventCategory::Execution, "agent.cognitive_step",
+                              "step=" + std::to_string(step_count_ + 1));
 
   core::Stopwatch sw;
   ++step_count_;
@@ -692,16 +708,64 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
   res.tracked_live_bytes = mem.tracked_live_bytes;
   res.os_vm_rss_kb = mem.os_vm_rss_kb;
   res.within_budget = (mem.tracked_live_bytes <= cfg_.budget.max_ram_bytes);
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::LearningUpdate)) {
+    diag::LearningOpRecord lop;
+    lop.module_name = "cognitive_step";
+    lop.param_group = "pc+eprop+cfc+cls";
+    lop.learning_rate = enable_plasticity ? res.plasticity.learning_rate : 0.0;
+    lop.pred_error_before = pre_mse;
+    lop.pred_error_after = post_mse;
+    lop.rep_dim_before = rep_encoder_.active_dim();
+    lop.rep_dim_after = rep_encoder_.active_dim();
+    diag_->record_learning_op(lop, diag::DiagLevel::DEBUG);
+  }
+  if (root_span.active()) {
+    root_span.set_output_ref("mse=" + std::to_string(post_mse));
+  }
   return res;
 }
 
 DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input) {
   if (input.observation.size() != cfg_.obs_dim) {
+    RQ_DIAG_ERROR(diag_, diag::ErrorCategory::DimensionMismatch, diag::Subsystem::Input,
+                  "obs_dim=" + std::to_string(cfg_.obs_dim),
+                  "obs_dim=" + std::to_string(input.observation.size()),
+                  "{\"fn\":\"deliberate_step\"}",
+                  std::vector<std::string>{"Caller supplied observation vector of wrong size"});
     throw std::invalid_argument("RedQueenAgent::deliberate_step observation dimension mismatch");
   }
   const bool has_ext_target = !input.target.empty();
   if (has_ext_target && input.target.size() != cfg_.target_dim) {
+    RQ_DIAG_ERROR(diag_, diag::ErrorCategory::DimensionMismatch, diag::Subsystem::Input,
+                  "target_dim=" + std::to_string(cfg_.target_dim),
+                  "target_dim=" + std::to_string(input.target.size()),
+                  "{\"fn\":\"deliberate_step\"}",
+                  std::vector<std::string>{"Caller supplied target vector of wrong size"});
     throw std::invalid_argument("RedQueenAgent::deliberate_step target dimension mismatch");
+  }
+
+  diag::ScopedTrace root_span(diag_, diag::Subsystem::Core, diag::DiagLevel::INFO,
+                              diag::EventCategory::Execution, "agent.deliberate_step",
+                              "step=" + std::to_string(step_count_ + 1));
+  const bool capture_step_delta =
+      diag_ && diag_->config().record_state_deltas &&
+      diag_->is_enabled(diag::Subsystem::Core, diag::DiagLevel::DEBUG,
+                        diag::EventCategory::StateTransition);
+  const diag::CognitiveStateSnapshot pre_snap =
+      capture_step_delta ? diag::CognitiveStateInspector::capture(*this, step_count_)
+                         : diag::CognitiveStateSnapshot{};
+
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Input, diag::DiagLevel::TRACE,
+                                 diag::EventCategory::Execution)) {
+    std::string in_pl = "{\"obs_dim\":" + std::to_string(input.observation.size()) +
+                        ",\"has_target\":" + (has_ext_target ? "true" : "false") +
+                        ",\"has_goal\":" + (!input.goal_obs.empty() ? "true" : "false") +
+                        ",\"dt\":" + std::to_string(input.dt) +
+                        ",\"plasticity\":" + (input.enable_plasticity ? "true" : "false") + "}";
+    diag_->emit_event(diag::DiagLevel::TRACE, diag::Subsystem::Input, diag::EventCategory::Execution,
+                      "input.received", "OK", "obs", "validated", in_pl, "",
+                      diag::EvidenceOrigin::Observed);
   }
 
   core::Stopwatch sw;
@@ -841,6 +905,19 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.concept_minted = concept_minted;
   out.concept_similarity = concept_sim;
   out.used_vsa_binding = vsa_bound;
+
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Memory, diag::DiagLevel::TRACE,
+                                 diag::EventCategory::MemoryOp)) {
+    diag::MemoryOpRecord mop;
+    mop.op_kind = concept_minted ? "CREATE" : "RETRIEVE";
+    mop.store_name = "concepts+dam";
+    mop.slot_or_id = "concept_" + std::to_string(out.active_concept_id);
+    mop.key_norm = math::l2_norm(input.observation.span());
+    mop.similarity = concept_sim;
+    mop.salience_after = out.dam_familiarity;
+    mop.trigger_op = concept_minted ? "novelty_below_resonance" : "resonance_match";
+    diag_->record_memory_op(mop, diag::DiagLevel::TRACE);
+  }
 
   // 4) Preliminary prediction (neural vs active multivariate/symbolic hypothesis) & SelfEvaluator
   math::Vector initial_pred = neural_pred;
@@ -1024,6 +1101,18 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (rep_out.grew) {
       controller_.on_representation_dim_grown(rep_out.changed_dim_idx);
     }
+    if (diag_ && (rep_out.grew || rep_out.pruned) &&
+        diag_->is_enabled(diag::Subsystem::Representation, diag::DiagLevel::DEBUG,
+                          diag::EventCategory::StateTransition)) {
+      std::string rpl = "{\"active_dim\":" + std::to_string(rep_out.active_dim) +
+                        ",\"grew\":" + (rep_out.grew ? "true" : "false") +
+                        ",\"pruned\":" + (rep_out.pruned ? "true" : "false") +
+                        ",\"recon_err\":" + std::to_string(rep_out.recon_error) + "}";
+      diag_->emit_event(diag::DiagLevel::DEBUG, diag::Subsystem::Representation,
+                        diag::EventCategory::StateTransition, "representation.resized", "OK",
+                        "raw_telemetry", "dim=" + std::to_string(rep_out.active_dim), rpl, "",
+                        diag::EvidenceOrigin::Computed);
+    }
   } else {
     meta_feat = rep_encoder_.encode(raw_telemetry);
     rep_aliasing = rep_encoder_.aliasing_ema();
@@ -1119,6 +1208,34 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.strategy_library_size = controller_.strategy_library().size();
   out.chosen_strategy = input.force_strategy ? input.forced_strategy
                                              : gains_to_dominant_summary(pol_dec.gains);
+
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Metacognition, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::Decision)) {
+    static constexpr const char* kGainNames[6] = {"g_mem", "g_pred", "g_sim",
+                                                  "g_hyp", "g_replay", "g_explore"};
+    diag::DecisionTraceRecord dtr;
+    dtr.selection_criterion = input.force_strategy ? "forced_strategy" : "continuous_actor_critic_gains";
+    dtr.prediction_inputs_json = "{\"pre_mse\":" + std::to_string(pre_mse) +
+                                 ",\"dam_fam\":" + std::to_string(out.dam_familiarity) +
+                                 ",\"ep_unc\":" + std::to_string(out.epistemic_uncertainty) + "}";
+    double best_gain = -1.0;
+    std::size_t best_idx = 0;
+    for (std::size_t k = 0; k < pol_dec.gains.size(); ++k) {
+      const std::string lbl = (k < 6) ? kGainNames[k] : ("dyn_ch_" + std::to_string(k));
+      dtr.candidate_labels.push_back(lbl);
+      dtr.candidate_scores.push_back(pol_dec.gains[k]);
+      dtr.candidate_constraints_ok.push_back(pol_dec.gains[k] >= 0.0 && pol_dec.gains[k] <= 1.0);
+      dtr.rejected_reasons.push_back("");
+      if (pol_dec.gains[k] > best_gain) {
+        best_gain = pol_dec.gains[k];
+        best_idx = k;
+      }
+    }
+    dtr.selected_index = best_idx;
+    dtr.selected_label = (best_idx < dtr.candidate_labels.size()) ? dtr.candidate_labels[best_idx] : "none";
+    dtr.confidence = std::clamp(best_gain, 0.0, 1.0);
+    diag_->record_decision(diag::Subsystem::Metacognition, dtr, diag::DiagLevel::DEBUG);
+  }
 
   const double g_mem = pol_dec.gains[0];
   const double g_pred = pol_dec.gains[1];
@@ -1232,6 +1349,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           rec.accepted = true;
           rec.retained = true;
           mechanism_records_.push_back(std::move(rec));
+        }
+        if (diag_ && diag_->is_enabled(diag::Subsystem::MechanismSynthesis, diag::DiagLevel::INFO,
+                                       diag::EventCategory::StateTransition)) {
+          diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::MechanismSynthesis,
+                            diag::EventCategory::StateTransition, "mechanism.operator_spawned", "OK",
+                            obj.rationale, "ops=" + std::to_string(cognitive_graph_.operator_count()),
+                            "{\"kind\":\"TopologyOperator\",\"err_slow\":" + std::to_string(err_slow_ema_) + "}",
+                            "", diag::EvidenceOrigin::Computed);
         }
       }
     } else if (obj.kind == LearningObjectiveKind::CompressRedundantTopology &&
@@ -1694,6 +1819,17 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         math::axpy(1.0, tr.span(), vsa_kb_.span());
         has_vsa_kb_ = true;
         out.used_vsa_binding = true;
+      }
+      if (diag_ && diag_->is_enabled(diag::Subsystem::Hypothesis, diag::DiagLevel::INFO,
+                                     diag::EventCategory::StateTransition)) {
+        diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Hypothesis,
+                          diag::EventCategory::StateTransition, "hypothesis.revised", "OK",
+                          "obs_buf=" + std::to_string(hyp_obs_.size()), active_hyp_.formula_summary(),
+                          "{\"rolling_mse\":" + std::to_string(active_hyp_.rolling_mse) +
+                              ",\"bic\":" + std::to_string(active_hyp_.bic) +
+                              ",\"inadequacy\":" + (out.hypothesis_inadequacy_detected ? "true" : "false") +
+                              ",\"revisions\":" + std::to_string(active_hyp_.revisions_count) + "}",
+                          "", diag::EvidenceOrigin::Computed);
       }
     }
   }
@@ -2243,19 +2379,92 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.base_cycle.tracked_live_bytes = mem.tracked_live_bytes;
   out.base_cycle.os_vm_rss_kb = mem.os_vm_rss_kb;
   out.base_cycle.within_budget = (mem.tracked_live_bytes <= cfg_.budget.max_ram_bytes);
+
+  if (diag_) {
+    if (out.hypothesis_falsified &&
+        diag_->is_enabled(diag::Subsystem::SelfCorrection, diag::DiagLevel::INFO,
+                          diag::EventCategory::StateTransition)) {
+      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::SelfCorrection,
+                        diag::EventCategory::StateTransition, "hypothesis.falsified", "WARN",
+                        "scalar_err=" + std::to_string(out.scalar_error), "NeuralPredictive",
+                        "{\"ref_err\":" + std::to_string(hyp_err_ema_) + "}", "",
+                        diag::EvidenceOrigin::Observed);
+    }
+    if (diag_->is_enabled(diag::Subsystem::Prediction, diag::DiagLevel::DEBUG,
+                          diag::EventCategory::Execution)) {
+      std::string ppl = "{\"pre_mse\":" + std::to_string(pre_mse) +
+                        ",\"post_mse\":" + std::to_string(post_mse) +
+                        ",\"w_pc\":" + std::to_string(w_pc) +
+                        ",\"w_sp\":" + std::to_string(w_sp) +
+                        ",\"w_cf\":" + std::to_string(w_cf) +
+                        ",\"utility\":" + std::to_string(utility) + "}";
+      diag_->emit_event(diag::DiagLevel::DEBUG, diag::Subsystem::Prediction,
+                        diag::EventCategory::Execution, "prediction.fused", "OK",
+                        "3way_neural", "mse=" + std::to_string(post_mse), ppl, "",
+                        diag::EvidenceOrigin::Computed);
+    }
+    if (has_ext_target && input.enable_plasticity &&
+        diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
+                          diag::EventCategory::LearningUpdate)) {
+      diag::LearningOpRecord lop;
+      lop.module_name = "deliberate_step";
+      lop.param_group = "pc+eprop+cfc+cls+ctrl";
+      lop.learning_rate = out.base_cycle.plasticity.learning_rate;
+      lop.pred_error_before = pre_mse;
+      lop.pred_error_after = post_mse;
+      lop.rep_dim_before = pre_snap.rep_active_dim;
+      lop.rep_dim_after = out.active_rep_dim;
+      diag_->record_learning_op(lop, diag::DiagLevel::DEBUG);
+    }
+    if (diag_->is_enabled(diag::Subsystem::GoalManagement, diag::DiagLevel::DEBUG,
+                          diag::EventCategory::Decision)) {
+      std::string gpl = "{\"objective_kind\":" + std::to_string(static_cast<int>(obj.kind)) +
+                        ",\"urgency\":" + std::to_string(obj.urgency) +
+                        ",\"lp\":" + std::to_string(obj.learning_progress) +
+                        ",\"dyn_objectives\":" + std::to_string(dynamic_objectives_.size()) + "}";
+      diag_->emit_event(diag::DiagLevel::DEBUG, diag::Subsystem::GoalManagement,
+                        diag::EventCategory::Decision, "objective.active", "OK",
+                        obj.rationale, "kind=" + std::to_string(static_cast<int>(obj.kind)),
+                        gpl, "", diag::EvidenceOrigin::Computed);
+    }
+    if (capture_step_delta) {
+      const auto post_snap = diag::CognitiveStateInspector::capture(*this, step_count_);
+      const auto diff = diag::CognitiveStateInspector::diff(pre_snap, post_snap);
+      if (root_span.active()) {
+        root_span.set_state_delta(diag::CognitiveStateInspector::diff_to_json(diff));
+      }
+    }
+    if (root_span.active()) {
+      root_span.set_output_ref("mse=" + std::to_string(post_mse) +
+                               ",strat=" + std::to_string(static_cast<int>(out.chosen_strategy)));
+    }
+  }
   return out;
 }
 
 double RedQueenAgent::consolidate(std::size_t num_replays, double lr) {
-  return cls_.consolidate_replay(num_replays, lr);
+  diag::ScopedTrace span(diag_, diag::Subsystem::Memory, diag::DiagLevel::INFO,
+                         diag::EventCategory::MemoryOp, "memory.consolidate",
+                         "replays=" + std::to_string(num_replays));
+  const double res = cls_.consolidate_replay(num_replays, lr);
+  if (span.active()) {
+    span.set_output_ref("replay_loss=" + std::to_string(res));
+  }
+  return res;
 }
 
 bool RedQueenAgent::solve_math(const std::string& expr, double& out_result) {
+  diag::ScopedTrace span(diag_, diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                         diag::EventCategory::Execution, "reasoning.solve_math", expr);
   const bool ok = math_proc_.evaluate_expression(expr, out_result);
   if (ok) {
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
     wm_vec[0] = std::tanh(out_result * 0.01);
     working_memory_.write_slot(working_memory_.select_eviction_slot(), wm_vec, 0.9, 0.8, ++step_count_);
+  }
+  if (span.active()) {
+    span.set_status(ok ? "OK" : "FAIL");
+    span.set_output_ref(ok ? std::to_string(out_result) : "parse_or_eval_error");
   }
   return ok;
 }
@@ -2263,7 +2472,14 @@ bool RedQueenAgent::solve_math(const std::string& expr, double& out_result) {
 reasoning::PolynomialHypothesis RedQueenAgent::discover_law(const std::vector<double>& xs,
                                                             const std::vector<double>& ys,
                                                             std::size_t max_degree) {
-  return math_proc_.discover_polynomial_law(xs, ys, max_degree);
+  diag::ScopedTrace span(diag_, diag::Subsystem::Hypothesis, diag::DiagLevel::INFO,
+                         diag::EventCategory::Execution, "hypothesis.discover_law",
+                         "n=" + std::to_string(xs.size()) + ",max_deg=" + std::to_string(max_degree));
+  const auto hyp = math_proc_.discover_polynomial_law(xs, ys, max_degree);
+  if (span.active()) {
+    span.set_output_ref("deg=" + std::to_string(hyp.degree) + ",mse=" + std::to_string(hyp.mse));
+  }
+  return hyp;
 }
 
 void RedQueenAgent::register_relation(const std::string& subj, const std::string& rel,
@@ -2271,6 +2487,12 @@ void RedQueenAgent::register_relation(const std::string& subj, const std::string
   const math::Vector fact = vsa_.encode_relation(subj, rel, obj);
   math::axpy(1.0, fact.span(), vsa_kb_.span());
   has_vsa_kb_ = true;
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::TRACE,
+                                 diag::EventCategory::MemoryOp)) {
+    diag_->emit_event(diag::DiagLevel::TRACE, diag::Subsystem::Reasoning,
+                      diag::EventCategory::MemoryOp, "vsa.register_relation", "OK",
+                      subj + ":" + rel, obj, "", "", diag::EvidenceOrigin::Observed);
+  }
 }
 
 std::vector<reasoning::CleanupResult> RedQueenAgent::query_relation(const std::string& subj,
@@ -2323,8 +2545,15 @@ std::vector<math::Vector> RedQueenAgent::imagine_plan(const math::Vector& curren
                                                       double act_min,
                                                       double act_max,
                                                       double dt) {
+  diag::ScopedTrace span(diag_, diag::Subsystem::Planning, diag::DiagLevel::DEBUG,
+                         diag::EventCategory::Execution, "planning.imagine_plan",
+                         "h=" + std::to_string(horizon) + ",cand=" + std::to_string(candidates));
   world_model_.observe_initial(current_obs);
-  return world_model_.plan_cem(horizon, candidates, elites, iters, act_min, act_max, dt);
+  const auto plan = world_model_.plan_cem(horizon, candidates, elites, iters, act_min, act_max, dt);
+  if (span.active()) {
+    span.set_output_ref("steps=" + std::to_string(plan.size()));
+  }
+  return plan;
 }
 
 SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
@@ -2403,8 +2632,16 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     std::size_t horizon_per_stage, double action_min, double action_max, double dt,
     const math::Vector& subgoal_min_in, const math::Vector& subgoal_max_in) {
   if (current_obs.size() != cfg_.obs_dim || final_goal.size() != cfg_.obs_dim) {
+    RQ_DIAG_ERROR(diag_, diag::ErrorCategory::DimensionMismatch, diag::Subsystem::Planning,
+                  "obs_dim=" + std::to_string(cfg_.obs_dim),
+                  "cur=" + std::to_string(current_obs.size()) + ",goal=" + std::to_string(final_goal.size()),
+                  "{\"fn\":\"plan_autonomous_subgoals\"}",
+                  std::vector<std::string>{"Caller passed observation or goal with wrong dimension"});
     throw std::invalid_argument("RedQueenAgent::plan_autonomous_subgoals dimension mismatch");
   }
+  diag::ScopedTrace plan_span(diag_, diag::Subsystem::Planning, diag::DiagLevel::DEBUG,
+                              diag::EventCategory::Execution, "planning.autonomous_subgoals",
+                              "h_stage=" + std::to_string(horizon_per_stage));
 
   // Derive bounds automatically from learned manifold history whenever caller supplies empty bounds!
   math::Vector eff_min(cfg_.obs_dim, -1.5);
@@ -2692,6 +2929,30 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   math::axpy(1.0, bound.span(), vsa_kb_.span());
   has_vsa_kb_ = true;
 
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Planning, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::Decision)) {
+    diag::DecisionTraceRecord dtr;
+    dtr.selection_criterion = "imagined_total_score_vs_direct_cem";
+    dtr.candidate_labels.push_back("direct_goal");
+    dtr.candidate_scores.push_back(direct_total);
+    dtr.candidate_constraints_ok.push_back(true);
+    dtr.rejected_reasons.push_back(best.subgoal_used ? "lower_imagined_score" : "");
+    dtr.candidate_labels.push_back("best_autonomous_subgoal");
+    dtr.candidate_scores.push_back(best.imagined_total_score);
+    dtr.candidate_constraints_ok.push_back(true);
+    dtr.rejected_reasons.push_back(best.subgoal_used ? "" : "did_not_beat_direct");
+    dtr.selected_index = best.subgoal_used ? 1 : 0;
+    dtr.selected_label = best.subgoal_used ? "best_autonomous_subgoal" : "direct_goal";
+    dtr.confidence = 1.0 / (1.0 + std::exp(-(best.imagined_total_score - direct_total)));
+    dtr.has_outcome = true;
+    dtr.outcome_score = best.imagined_total_score;
+    dtr.prediction_inputs_json = "{\"direct_risk\":" + std::to_string(direct_risk) +
+                                 ",\"graph_seeds\":" + std::to_string(graph_seeds.size()) + "}";
+    diag_->record_decision(diag::Subsystem::Planning, dtr, diag::DiagLevel::DEBUG);
+  }
+  if (plan_span.active()) {
+    plan_span.set_output_ref(best.subgoal_used ? "subgoal_used" : "direct");
+  }
   return best;
 }
 

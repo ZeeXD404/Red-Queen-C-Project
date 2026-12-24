@@ -18,6 +18,9 @@ CORE_SRCS := \
 	src/reasoning/mechanism_synthesizer.cpp \
 	src/control/cognitive_controller.cpp \
 	src/simulation/world_model.cpp \
+	src/diag/diagnostics.cpp \
+	src/diag/state_inspector.cpp \
+	src/diag/replay.cpp \
 	src/engine/red_queen_agent.cpp
 
 STAGE1_CORE_SRCS := src/math/linalg.cpp
@@ -26,9 +29,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab sanitize test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests reengineering_lab open_ended_eval discovery_suite invention_lab
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -71,6 +74,10 @@ $(BIN_DIR)/test_stage8_integration: tests/test_stage8_integration.cpp $(CORE_OBJ
 $(BIN_DIR)/test_v2_adaptive: tests/test_v2_adaptive.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_diagnostics: tests/test_diagnostics.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -pthread $< $(CORE_OBJS) -o $@ $(LDFLAGS) -pthread
 
 $(BIN_DIR)/red_queen_lab: experiments/red_queen_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
@@ -129,6 +136,9 @@ stage11: $(BIN_DIR)/stage11_cognitive_audit
 v2_tests: $(BIN_DIR)/test_v2_adaptive
 	./$(BIN_DIR)/test_v2_adaptive
 
+diag_tests: $(BIN_DIR)/test_diagnostics
+	./$(BIN_DIR)/test_diagnostics
+
 reengineering_lab: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab
 
@@ -149,7 +159,7 @@ sanitize:
 	$(CXX) -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
 	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/test_v2_adaptive_san
 
-test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests stage7 stage11
+test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)
