@@ -497,7 +497,6 @@ SuiteResult run_test_e() {
         std::vector<math::Vector> acts, obs_seq;
         std::vector<double> rews;
         for (int t = 0; t < 16; ++t) {
-          const math::Vector prev = mk_vec({x, y, vx, vy});
           const double ax = rng.uniform(-1.0, 1.0);
           const double ay = rng.uniform(-1.0, 1.0);
           double rw = 0.0; bool hz = false;
@@ -507,7 +506,6 @@ SuiteResult run_test_e() {
           acts.push_back(act);
           obs_seq.push_back(nxt);
           rews.push_back(rw);
-          ag.world_model().record_transition(prev, act, nxt, rw);
         }
         ag.world_model().learn_trajectory(init_obs, acts, obs_seq, rews, dt, 0.015);
       }

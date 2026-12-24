@@ -1,0 +1,28 @@
+{
+  "iteration": 2,
+  "baseline_dir": "redqueen/logs/iter2_baseline",
+  "baseline_fingerprints": {
+    "impl_headers_makefile": "25a1b962dcef924d",
+    "tests_experiments_scripts": "17670e8fb24163a1",
+    "docs": "54a1ca742cff452b",
+    "internal_source_hash": "0cb10e4301ea9566"
+  },
+  "post_change_fingerprints": {
+    "impl_headers_makefile": "86c966ca98914b39",
+    "tests_experiments_scripts": "eb63285851841603",
+    "internal_source_hash": "aecf5cfabb09a656"
+  },
+  "checks": {
+    "warnings_count": 0,
+    "domain_hints_grep": "CLEAN",
+    "scalar_mno_avx2": "SCALAR_OK",
+    "asan_ubsan": "PASS (test_stage8_san, test_v2_adaptive_san, test_diagnostics_san; live_bytes=0)",
+    "test_diagnostics": "26/26 PASS (state_hash=2a213a44459d608d)",
+    "red_queen_lab": "10/10 PASS (ExactBitIdentical=true)",
+    "stage11_cognitive_audit": "8/8 PASS (ExactBitIdentical=true)",
+    "open_ended_eval": "4/4 PASS",
+    "reengineering_lab_full": "7/7 PASS (exp_g latch_rate=1.000, pass_rate=0.95, seed=114 fail)",
+    "invention_lab": "3/4 PASS (exp4 L3 honestly FAIL: mse_a_ret=1.55564)",
+    "open_ended_discovery_suite": "4/5 PASS (test_e honestly FAIL: 2/5 after removing duplicate record_transition)"
+  }
+}

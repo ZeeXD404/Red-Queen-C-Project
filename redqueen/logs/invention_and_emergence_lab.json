@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "invention_and_emergence_lab",
-    "source_hash": "790cb9b488fc550e (50 files)",
-    "binary_hash": "5bd095c2eacf497d",
+    "source_hash": "aecf5cfabb09a656 (58 files)",
+    "binary_hash": "7b92437bb5a0a9e7",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,17 +11,17 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-24T11:47:25Z",
+    "timestamp_utc": "2026-12-24T16:45:05Z",
     "config": "MechanismSynthesizer+SubMechanism+DynamicObjective+RedQueenAgent",
     "params": "seeds=5_per_task, mechanism_invention_3tasks, continual_t1_t2_t3, shifting_constraints, 3level_emergence",
     "seeds": [11000, 14000, 16000, 19000]
   },
   "summary": {
-    "passed": 4,
+    "passed": 3,
     "total": 4,
-    "total_compute_ms": 8125.79,
+    "total_compute_ms": 7730.75,
     "peak_tracked_kb": 3404.06,
-    "vm_rss_kb": 10380,
+    "vm_rss_kb": 11924,
     "live_bytes": 0
   },
   "experiments": [
@@ -39,7 +39,7 @@
       "baseline_mean": 0.736008,
       "ablation_mean": 0.299693,
       "control_mean": 0.562045,
-      "compute_ms": 1174.24,
+      "compute_ms": 1060.81,
       "detail": "full_ood=0.349266, cv=0.120728, shell_ood=0.146484, no_gate_ood=0.299693, rand_cv=0.562045, lin_ood=0.736008, poly1d_ood=0.741827, gates=7, fanout=24, submech_reuses=0"
     },
     {
@@ -56,7 +56,7 @@
       "baseline_mean": 0.0980196,
       "ablation_mean": 0.0980196,
       "control_mean": 0,
-      "compute_ms": 809.946,
+      "compute_ms": 771.097,
       "detail": "t3_continual=0.0615804 vs t3_fresh_abl=0.0980196, t1_retention_drift_max=0, total_submechs=15, t3_submech_reuses=7"
     },
     {
@@ -73,7 +73,7 @@
       "baseline_mean": 0.168228,
       "ablation_mean": 0.168228,
       "control_mean": 12.6,
-      "compute_ms": 3037.91,
+      "compute_ms": 2904.37,
       "detail": "tail_mse_on=0.141183 vs no_dyn_obj_abl=0.168228, resolved_objs=12.6 (effective=9.4)"
     },
     {
@@ -81,16 +81,16 @@
       "level": "L1_L2_L3_Combined",
       "metric": "level_pass_fraction",
       "cases": 5,
-      "pass_rate": 0.8,
-      "passed": true,
-      "mean": 0.933333,
+      "pass_rate": 0,
+      "passed": false,
+      "mean": 0.6,
       "stddev": 0.149071,
-      "ci95_lo": 0.802667,
-      "ci95_hi": 1.064,
+      "ci95_lo": 0.469333,
+      "ci95_hi": 0.730667,
       "baseline_mean": 0.0538798,
       "ablation_mean": 1.55564,
       "control_mean": 10.8,
-      "compute_ms": 3103.7,
+      "compute_ms": 2994.47,
       "detail": "L1_adapt_mse=0.0538798, L2_dyn_objs=10.8, L3_taskA_retention_mse=1.55564 (note: L3 measures post-TaskB probe without replay consolidation)"
     }
   ]

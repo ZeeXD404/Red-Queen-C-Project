@@ -615,7 +615,7 @@ ExpResult run_three_level_emergence(std::vector<CurveRow>& curves) {
       y_a_ret.push_back(y);
     }
     const double mse_a_ret = eval_mse_vec(p_a_ret, y_a_ret);
-    const bool l3_ok = std::isfinite(mse_a_ret) && (mse_b_adapt < 0.85);
+    const bool l3_ok = std::isfinite(mse_a_ret) && (mse_a_ret < 0.65) && (mse_b_adapt < 0.85);
 
     const double s1 = l1_ok ? 1.0 : 0.0;
     const double s2 = l2_ok ? 1.0 : 0.0;

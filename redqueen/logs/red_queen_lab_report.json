@@ -12,8 +12,8 @@
   "memory_summary": {
     "tracked_live_bytes": 0,
     "tracked_peak_bytes": 655552,
-    "os_vm_rss_kb": 9172,
-    "os_vm_hwm_kb": 9284
+    "os_vm_rss_kb": 8352,
+    "os_vm_hwm_kb": 8376
   },
   "categories": [
     {
@@ -27,9 +27,9 @@
       "prediction_error": 0.015856928,
       "unseen_generalization": 0.00025144215,
       "ablation_metric": 51.103165,
-      "compute_ms": 0.155962,
+      "compute_ms": 0.128288,
       "peak_tracked_bytes": 0,
-      "os_vm_rss_kb": 7592,
+      "os_vm_rss_kb": 6764,
       "passed": true,
       "notes": "BIC selected deg=2, sqrt(5) err=0.000000"
     },
@@ -44,9 +44,9 @@
       "prediction_error": 0.13771147,
       "unseen_generalization": 0.018964448,
       "ablation_metric": 0.058135678,
-      "compute_ms": 251.10811,
+      "compute_ms": 176.53143,
       "peak_tracked_bytes": 11072,
-      "os_vm_rss_kb": 7636,
+      "os_vm_rss_kb": 6788,
       "passed": true,
       "notes": "Unseen MSE PC=0.018964 vs T_inf=0 Abl=0.058136"
     },
@@ -61,9 +61,9 @@
       "prediction_error": 0,
       "unseen_generalization": 1,
       "ablation_metric": 0,
-      "compute_ms": 14.160174,
+      "compute_ms": 10.677905,
       "peak_tracked_bytes": 207360,
-      "os_vm_rss_kb": 7824,
+      "os_vm_rss_kb": 6976,
       "passed": true,
       "notes": "K=80 recall: DAM(p=8)=1.000000 vs Hopfield(p=2)=0.000000"
     },
@@ -77,12 +77,12 @@
       "final_metric": 0.0029694028,
       "prediction_error": 0.054492227,
       "unseen_generalization": 0.0029694028,
-      "ablation_metric": 8.4156332,
-      "compute_ms": 678.12298,
+      "ablation_metric": 8.2618269,
+      "compute_ms": 524.46573,
       "peak_tracked_bytes": 207360,
-      "os_vm_rss_kb": 7828,
+      "os_vm_rss_kb": 7004,
       "passed": true,
-      "notes": "CfC unseen Duffing MSE=0.002969, speedup=8.415633x"
+      "notes": "CfC unseen Duffing MSE=0.002969, speedup=8.261827x"
     },
     {
       "id": "cat_05_abstract_problem_solving",
@@ -95,9 +95,9 @@
       "prediction_error": 0,
       "unseen_generalization": 1,
       "ablation_metric": 0.5,
-      "compute_ms": 4.716211,
+      "compute_ms": 3.229019,
       "peak_tracked_bytes": 207360,
-      "os_vm_rss_kb": 8056,
+      "os_vm_rss_kb": 7232,
       "passed": true,
       "notes": "VSA='Peso', 1-2-AX acc=1.000000"
     },
@@ -112,9 +112,9 @@
       "prediction_error": 0.14488007,
       "unseen_generalization": 0.038191158,
       "ablation_metric": 1.5097779,
-      "compute_ms": 3066.2994,
+      "compute_ms": 2346.5986,
       "peak_tracked_bytes": 241792,
-      "os_vm_rss_kb": 8608,
+      "os_vm_rss_kb": 7788,
       "passed": true,
       "notes": "CEM ret=-6.333676 (dist=0.038191) vs Random ret=-21.457355"
     },
@@ -129,9 +129,9 @@
       "prediction_error": 0.033333333,
       "unseen_generalization": 0.96666667,
       "ablation_metric": 0.6,
-      "compute_ms": 1352.6988,
+      "compute_ms": 1267.6891,
       "peak_tracked_bytes": 241920,
-      "os_vm_rss_kb": 8500,
+      "os_vm_rss_kb": 7680,
       "passed": true,
       "notes": "ALIF unseen cue acc=0.966667 vs LIF(beta=0)=0.600000"
     },
@@ -146,9 +146,9 @@
       "prediction_error": 0.061648146,
       "unseen_generalization": 0.0038004939,
       "ablation_metric": 0.33680256,
-      "compute_ms": 308.92474,
+      "compute_ms": 211.25088,
       "peak_tracked_bytes": 655552,
-      "os_vm_rss_kb": 9100,
+      "os_vm_rss_kb": 8240,
       "passed": true,
       "notes": "Shift MSE Frozen=0.336803 -> Adaptive=0.003800"
     },
@@ -163,9 +163,9 @@
       "prediction_error": 0.032951859,
       "unseen_generalization": 0.0017661904,
       "ablation_metric": 0.14751531,
-      "compute_ms": 121.34334,
+      "compute_ms": 82.090019,
       "peak_tracked_bytes": 655552,
-      "os_vm_rss_kb": 9100,
+      "os_vm_rss_kb": 8376,
       "passed": true,
       "notes": "TaskA after TaskB: ReplayMSE=0.000405 vs NoReplay=0.147515"
     },
@@ -180,9 +180,9 @@
       "prediction_error": 0.17678684,
       "unseen_generalization": 0.17678684,
       "ablation_metric": 1.8170808,
-      "compute_ms": 3444.5353,
+      "compute_ms": 2571.0567,
       "peak_tracked_bytes": 655552,
-      "os_vm_rss_kb": 9284,
+      "os_vm_rss_kb": 8352,
       "passed": true,
       "notes": "OOD v0!=0, dt=0.30, damp=0.80: CEM dist=0.176787 vs Random=1.817081"
     }

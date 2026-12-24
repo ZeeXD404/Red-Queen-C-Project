@@ -3,8 +3,8 @@
   "honest_scope": "Non-Transformer C++20 cognitive integration; excludes open-ended natural language understanding",
   "fingerprint": {
     "suite": "stage11_cognitive_audit",
-    "source_hash": "0cb10e4301ea9566 (57 files)",
-    "binary_hash": "64be9105b58c539f",
+    "source_hash": "aecf5cfabb09a656 (58 files)",
+    "binary_hash": "0b2b08142ef18ab8",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -13,7 +13,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-24T15:45:47Z",
+    "timestamp_utc": "2026-12-24T16:43:53Z",
     "config": "RedQueenConfig per-experiment defaults",
     "params": "primary=202611, rerun=202611, alt=202612, experiments=8",
     "seeds": [202611, 202612]
@@ -25,7 +25,7 @@
   "memory_summary": {
     "tracked_live_bytes": 0,
     "tracked_peak_bytes": 6694592,
-    "os_vm_rss_kb": 19976
+    "os_vm_rss_kb": 19952
   },
   "experiments": [
     {
@@ -36,9 +36,9 @@
       "baseline_metric": 0.250000,
       "ablation_metric": 0.000000,
       "unseen_score": 0.007458,
-      "compute_ms": 76.849732,
+      "compute_ms": 71.315894,
       "peak_tracked_bytes": 765888,
-      "os_vm_rss_kb": 8192,
+      "os_vm_rss_kb": 8168,
       "passed": true,
       "notes": "purity=1, minted_concepts=4, vsa_vocab=5, unseen_mse=0.00745837"
     },
@@ -50,9 +50,9 @@
       "baseline_metric": 0.033897,
       "ablation_metric": 0.020758,
       "unseen_score": 6.000000,
-      "compute_ms": 523.624241,
+      "compute_ms": 403.969794,
       "peak_tracked_bytes": 1368768,
-      "os_vm_rss_kb": 9052,
+      "os_vm_rss_kb": 9028,
       "passed": true,
       "notes": "falsif=2, rev=6, rev_frac=0, p1_sym=true, p2_sym=true, auto_mse=0.000400141, poly_only_mse=0.0207581, nn_mse=0.0338969, last_law=-0.1294 + 1.168*sin((tanh(x) * sqrt(|-3.355|)))"
     },
@@ -60,15 +60,15 @@
       "id": "exp_11_3_goal_directed_planning",
       "pillar": "Goal-Directed Cognition",
       "condition": "Zero candidate waypoints; autonomous CEM subgoal around continuous gap",
-      "primary_metric": -9.267691,
+      "primary_metric": -9.580132,
       "baseline_metric": -41.432396,
-      "ablation_metric": -42.709459,
-      "unseen_score": 0.013187,
-      "compute_ms": 12689.855683,
+      "ablation_metric": -42.825596,
+      "unseen_score": 0.057845,
+      "compute_ms": 9735.758362,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 12184,
+      "os_vm_rss_kb": 12156,
       "passed": true,
-      "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.25294,-1.4), subgoal_ret=-9.26769 (hits=0, dist=0.013187), greedy_ret=-41.4324 (hits=4), no_sub_ret=-42.7095"
+      "notes": "true_gap=(0.0994306,-1.15773), invented_sub=(0.25294,-1.4), subgoal_ret=-9.58013 (hits=0, dist=0.0578449), greedy_ret=-41.4324 (hits=4), no_sub_ret=-42.8256"
     },
     {
       "id": "exp_11_4_cross_domain_generalization",
@@ -78,9 +78,9 @@
       "baseline_metric": 0.362136,
       "ablation_metric": 1.000000,
       "unseen_score": 1.000000,
-      "compute_ms": 13.350335,
+      "compute_ms": 13.188640,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11732,
+      "os_vm_rss_kb": 11704,
       "passed": true,
       "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.0064895, ode_scratch_mse=0.362136, gain_ratio=55.8034"
     },
@@ -92,9 +92,9 @@
       "baseline_metric": 0.352206,
       "ablation_metric": 0.543485,
       "unseen_score": 0.988095,
-      "compute_ms": 2033.855236,
+      "compute_ms": 1573.022374,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11732,
+      "os_vm_rss_kb": 11704,
       "passed": true,
       "notes": "meta_util=0.585949, fast_util=0.543485, heavy_util=0.177236, rand_util=0.352206, fast_on_fam=1, fast_on_nov=0.0119048"
     },
@@ -106,9 +106,9 @@
       "baseline_metric": 0.479167,
       "ablation_metric": 0.864869,
       "unseen_score": 0.998011,
-      "compute_ms": 306.458545,
+      "compute_ms": 275.371198,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11732,
+      "os_vm_rss_kb": 11704,
       "passed": true,
       "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.998011, fr=0.0247396, full_mse=0.027525, abl_mse=0.864869"
     },
@@ -120,9 +120,9 @@
       "baseline_metric": 0.526046,
       "ablation_metric": 41.000000,
       "unseen_score": 413.000000,
-      "compute_ms": 216.140185,
+      "compute_ms": 176.624379,
       "peak_tracked_bytes": 2076992,
-      "os_vm_rss_kb": 11732,
+      "os_vm_rss_kb": 11704,
       "passed": true,
       "notes": "ss_unseen_next_mse=0.00722114, frozen_mse=0.526046, ss_steps=413, unsupervised_concepts=41"
     },
@@ -130,15 +130,15 @@
       "id": "exp_11_8_unforeseen_strategy",
       "pillar": "Unforeseen Problem Solving",
       "condition": "Uncoded coupled Latch+Wall world (0 reward hint on pad, neutral goal[4]=0.5)",
-      "primary_metric": -25.772635,
+      "primary_metric": -11.095036,
       "baseline_metric": -351.309433,
-      "ablation_metric": -258.918457,
-      "unseen_score": 0.683265,
-      "compute_ms": 13352.651216,
+      "ablation_metric": -344.819753,
+      "unseen_score": 0.130788,
+      "compute_ms": 9675.068113,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 18348,
+      "os_vm_rss_kb": 18344,
       "passed": true,
-      "notes": "pad=(-0.707572,-1.05125), invented_sub=(-0.723793,-1.07622), rq_ret=-25.7726 (latch=1, dist=0.683265), greedy_ret=-351.309 (latch=0), no_sub_ret=-258.918 (latch=0)"
+      "notes": "pad=(-0.707572,-1.05125), invented_sub=(-0.723793,-1.07622), rq_ret=-11.095 (latch=1, dist=0.130788), greedy_ret=-351.309 (latch=0), no_sub_ret=-344.82 (latch=0)"
     }
   ],
   "multi_seed_experiments": [
@@ -150,9 +150,9 @@
       "baseline_metric": 0.250000,
       "ablation_metric": 0.000000,
       "unseen_score": 0.010581,
-      "compute_ms": 98.757681,
+      "compute_ms": 71.012725,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "purity=1, minted_concepts=5, vsa_vocab=6, unseen_mse=0.0105805"
     },
@@ -164,9 +164,9 @@
       "baseline_metric": 0.055489,
       "ablation_metric": 0.030241,
       "unseen_score": 5.000000,
-      "compute_ms": 475.180482,
+      "compute_ms": 356.380708,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "falsif=2, rev=5, rev_frac=0.00444444, p1_sym=true, p2_sym=true, auto_mse=0.00272789, poly_only_mse=0.030241, nn_mse=0.055489, last_law=-0.03287 + 1.729*sin((x * (0.7869 + cos(x))))"
     },
@@ -174,15 +174,15 @@
       "id": "exp_11_3_goal_directed_planning",
       "pillar": "Goal-Directed Cognition",
       "condition": "Zero candidate waypoints; autonomous CEM subgoal around continuous gap",
-      "primary_metric": -12.259462,
+      "primary_metric": -12.399767,
       "baseline_metric": -41.863462,
-      "ablation_metric": -37.192662,
-      "unseen_score": 0.009350,
-      "compute_ms": 12278.802299,
+      "ablation_metric": -37.188052,
+      "unseen_score": 0.099954,
+      "compute_ms": 9596.961477,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
-      "notes": "true_gap=(-0.0364413,1.20884), invented_sub=(0.0457528,1.4), subgoal_ret=-12.2595 (hits=0, dist=0.00934954), greedy_ret=-41.8635 (hits=4), no_sub_ret=-37.1927"
+      "notes": "true_gap=(-0.0364413,1.20884), invented_sub=(0.0457528,1.4), subgoal_ret=-12.3998 (hits=0, dist=0.0999542), greedy_ret=-41.8635 (hits=4), no_sub_ret=-37.1881"
     },
     {
       "id": "exp_11_4_cross_domain_generalization",
@@ -192,9 +192,9 @@
       "baseline_metric": 0.614556,
       "ablation_metric": 1.000000,
       "unseen_score": 1.000000,
-      "compute_ms": 18.453823,
+      "compute_ms": 14.577974,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "vsa_zero_shot_acc=1, ode_transfer_mse=0.00718336, ode_scratch_mse=0.614556, gain_ratio=85.5528"
     },
@@ -206,9 +206,9 @@
       "baseline_metric": 0.438204,
       "ablation_metric": 0.547340,
       "unseen_score": 1.000000,
-      "compute_ms": 2391.931447,
+      "compute_ms": 1844.765671,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "meta_util=0.679181, fast_util=0.54734, heavy_util=0.305248, rand_util=0.438204, fast_on_fam=1, fast_on_nov=0"
     },
@@ -220,9 +220,9 @@
       "baseline_metric": 0.479167,
       "ablation_metric": 1.059786,
       "unseen_score": 0.999063,
-      "compute_ms": 343.093730,
+      "compute_ms": 249.331133,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "spiking_acc=1, no_spike_abl_acc=0.479167, w_spike=0.999063, fr=0.014974, full_mse=0.0254724, abl_mse=1.05979"
     },
@@ -234,9 +234,9 @@
       "baseline_metric": 0.104836,
       "ablation_metric": 46.000000,
       "unseen_score": 413.000000,
-      "compute_ms": 225.637461,
+      "compute_ms": 153.722333,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
       "notes": "ss_unseen_next_mse=0.00183113, frozen_mse=0.104836, ss_steps=413, unsupervised_concepts=46"
     },
@@ -244,15 +244,15 @@
       "id": "exp_11_8_unforeseen_strategy",
       "pillar": "Unforeseen Problem Solving",
       "condition": "Uncoded coupled Latch+Wall world (0 reward hint on pad, neutral goal[4]=0.5)",
-      "primary_metric": -15.984135,
+      "primary_metric": -11.603707,
       "baseline_metric": -351.309433,
-      "ablation_metric": -15.855107,
-      "unseen_score": 0.593844,
-      "compute_ms": 12854.612298,
+      "ablation_metric": -338.292420,
+      "unseen_score": 0.113435,
+      "compute_ms": 10219.185575,
       "peak_tracked_bytes": 6694592,
-      "os_vm_rss_kb": 19976,
+      "os_vm_rss_kb": 19952,
       "passed": true,
-      "notes": "pad=(-0.813551,0.900447), invented_sub=(-0.806676,0.951077), rq_ret=-15.9841 (latch=1, dist=0.593844), greedy_ret=-351.309 (latch=0), no_sub_ret=-15.8551 (latch=1)"
+      "notes": "pad=(-0.813551,0.900447), invented_sub=(-0.806676,0.951077), rq_ret=-11.6037 (latch=1, dist=0.113435), greedy_ret=-351.309 (latch=0), no_sub_ret=-338.292 (latch=0)"
     }
   ]
 }

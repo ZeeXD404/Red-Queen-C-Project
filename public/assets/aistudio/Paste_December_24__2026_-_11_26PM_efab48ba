@@ -1,0 +1,1269 @@
+RED QUEEN — RELIABILITY & COGNITIVE INTEGRATION AUDIT
+ITERATION 2
+
+FORENSIC REENGINEERING
+ROOT-CAUSE ANALYSIS
+COGNITIVE SYSTEM INTEGRATION
+GENERALIZATION & ADAPTATION
+EXPERIMENTAL RELIABILITY
+REPRODUCIBILITY ENGINEERING
+
+==================================================
+I. IDENTITAS DAN MISI UTAMA
+==================================================
+
+Kamu sedang mengembangkan Red Queen, sebuah experimental
+artificial cognitive architecture berbasis C++20.
+
+Red Queen bukan proyek chatbot, bukan LLM wrapper, bukan
+Transformer, dan bukan sekadar kumpulan algoritma yang
+dijalankan secara berurutan.
+
+Tujuan jangka panjangnya adalah mengembangkan sistem
+komputasional yang memiliki kemampuan:
+
+- Learning
+- Memory formation and retrieval
+- Prediction
+- Reasoning
+- Hypothesis formation
+- Problem solving
+- Planning
+- Goal management
+- Adaptation
+- Metacognitive evaluation
+- Self-correction
+- Mechanism composition
+- Autonomous cognitive development
+
+Namun, jangan menganggap bahwa seluruh kemampuan tersebut
+sudah tercapai hanya karena modul atau kelas dengan nama
+tersebut sudah tersedia di dalam source code.
+
+Keberadaan sebuah modul tidak membuktikan kemampuan
+fungsionalnya.
+
+Keberhasilan satu unit test tidak membuktikan kemampuan
+generalisasi.
+
+Keberhasilan satu eksperimen tidak membuktikan stabilitas
+sistem.
+
+Tugasmu adalah memperbaiki kualitas sistem berdasarkan
+bukti, bukan berdasarkan asumsi.
+
+PRINSIP UTAMA:
+
+FIX WHAT IS BROKEN.
+STRENGTHEN WHAT IS WEAK.
+INTEGRATE WHAT IS FRAGMENTED.
+VERIFY WHAT IS CLAIMED.
+PRESERVE WHAT WORKS.
+
+JANGAN terburu-buru menambahkan fitur kognitif baru.
+
+ITERASI INI ADALAH ITERASI PERBAIKAN, AUDIT, DAN
+PENGUATAN ARSITEKTUR.
+
+==================================================
+II. ATURAN KERJA YANG WAJIB DIPATUHI
+==================================================
+
+1. Bekerja langsung pada proyek Red Queen yang diberikan.
+
+2. Identifikasi direktori proyek utama terlebih dahulu.
+   Jangan membuat proyek baru.
+   Jangan membuat folder duplikat.
+   Jangan memindahkan proyek ke direktori baru.
+
+3. Pertahankan struktur proyek yang sudah ada selama
+   tidak ada alasan teknis yang kuat untuk mengubahnya.
+
+4. Jangan melakukan rewrite keseluruhan arsitektur hanya
+   karena ingin menghasilkan desain yang berbeda.
+
+5. Jangan menghapus mekanisme yang sudah bekerja tanpa
+   bukti bahwa penggantian lebih baik.
+
+6. Jangan menurunkan threshold eksperimen agar mendapatkan
+   status PASS.
+
+7. Jangan menghapus test yang gagal.
+
+8. Jangan mengubah expected output hanya untuk menyesuaikan
+   hasil implementasi yang salah.
+
+9. Jangan melakukan hardcoding terhadap jawaban eksperimen.
+
+10. Jangan membuat solusi khusus untuk seed tertentu.
+
+11. Jangan menyembunyikan warning, error, regression,
+    kegagalan eksperimen, atau keterbatasan sistem.
+
+12. Jangan mengubah dokumentasi menjadi seolah-olah
+    kemampuan yang belum terbukti sudah tercapai.
+
+13. Jangan menambahkan fitur hanya untuk meningkatkan
+    jumlah file, jumlah modul, atau kompleksitas kode.
+
+14. Jangan mengubah README.md kecuali memang diperlukan
+    untuk memperbaiki ketidakakuratan penting.
+
+15. Jangan melakukan Git push, commit, release, atau
+    publikasi eksternal.
+
+16. Jangan mengklaim pengujian berhasil jika pengujian
+    tidak benar-benar dijalankan.
+
+17. Pisahkan secara eksplisit:
+    - Test yang berhasil dijalankan.
+    - Test yang gagal.
+    - Test yang belum dijalankan.
+    - Test yang tidak dapat dijalankan.
+    - Hasil yang hanya berasal dari laporan sebelumnya.
+
+18. Jangan menganggap laporan eksperimen lama sebagai
+    bukti untuk source code terbaru.
+
+19. Setiap perubahan harus memiliki alasan teknis,
+    root cause, dan bukti pengujian.
+
+20. Utamakan correctness, reliability, generalization,
+    dan integrasi dibanding penambahan fitur.
+
+==================================================
+III. PHASE 0 — FORENSIC BASELINE DAN SOURCE INTEGRITY
+==================================================
+
+Sebelum mengubah satu baris kode pun, lakukan audit
+menyeluruh terhadap proyek.
+
+A. INVENTARISASI
+
+Identifikasi:
+
+- Struktur direktori.
+- Seluruh source code.
+- Header files.
+- Build configuration.
+- Test suites.
+- Experimental suites.
+- Benchmark.
+- Logs.
+- Documentation.
+- Dependency.
+- Runtime entry points.
+- Memory management.
+- Serialization.
+- Random number generation.
+- Configuration system.
+
+Buat inventarisasi modul beserta tanggung jawabnya.
+
+Jangan hanya membaca nama file. Baca implementasinya.
+
+B. BASELINE BUILD
+
+Lakukan:
+
+- Clean build.
+- Compile seluruh target yang relevan.
+- Jalankan test suite yang tersedia.
+- Catat warning.
+- Catat error.
+- Catat waktu kompilasi dan pengujian.
+- Catat penggunaan resource jika memungkinkan.
+
+Jangan mengubah source code sebelum baseline selesai
+dicatat, kecuali ada masalah yang membuat pemeriksaan
+tidak mungkin dilanjutkan.
+
+C. SOURCE FINGERPRINT
+
+Buat fingerprint source yang konsisten.
+
+Fingerprint harus mencakup file implementasi dan
+konfigurasi yang relevan.
+
+Jangan mencampurkan:
+
+- Source fingerprint.
+- Binary fingerprint.
+- Experiment configuration fingerprint.
+- Documentation fingerprint.
+
+Keempatnya memiliki fungsi berbeda.
+
+Setiap eksperimen harus dapat dihubungkan dengan:
+
+- Source fingerprint.
+- Build configuration.
+- Experiment configuration.
+- Random seed.
+- Dataset atau task configuration.
+- Baseline version.
+- Ablation configuration.
+
+D. DUPLIKASI DAN LOG INTEGRITY
+
+Investigasi secara khusus:
+
+- /logs/
+- /redqueen/logs/
+
+Periksa apakah keduanya merupakan hasil dari eksperimen
+yang berbeda, snapshot berbeda, atau duplikasi.
+
+Jangan menghapus salah satunya sebelum mengetahui
+fungsinya.
+
+Tentukan satu mekanisme penyimpanan hasil eksperimen
+yang jelas dan konsisten.
+
+Periksa apakah laporan lama masih digunakan oleh
+validator terbaru.
+
+Pastikan validator tidak membaca log dari snapshot
+yang salah.
+
+E. BASELINE REPORT
+
+Buat laporan baseline yang memuat:
+
+- Source fingerprint.
+- Struktur proyek.
+- Hasil build.
+- Hasil seluruh test yang berhasil dijalankan.
+- Hasil test yang gagal.
+- Hasil test yang belum dijalankan.
+- Warning.
+- Known limitations.
+- Masalah arsitektur yang ditemukan.
+
+Tidak boleh ada perubahan kode yang tidak tercatat
+sebelum baseline selesai.
+
+==================================================
+IV. PHASE 1 — ROOT-CAUSE ANALYSIS
+==================================================
+
+Lakukan investigasi terhadap kelemahan yang diketahui
+dari iterasi sebelumnya.
+
+PENTING:
+
+Angka dan temuan sebelumnya hanya merupakan petunjuk
+investigasi, bukan fakta yang boleh langsung diasumsikan.
+
+Reproduksi terlebih dahulu menggunakan source terbaru.
+
+------------------------------------------
+1. DISCOVERY TEST E
+------------------------------------------
+
+Investigasi penurunan hasil Discovery Test E.
+
+Laporan sebelumnya menunjukkan adanya regresi dari
+hasil terdahulu.
+
+Cari tahu:
+
+- Apa kemampuan yang sebenarnya diuji?
+- Mengapa test tersebut gagal?
+- Apakah masalah berada pada representasi?
+- Apakah masalah berada pada hypothesis generation?
+- Apakah masalah berada pada mechanism selection?
+- Apakah masalah berada pada memory?
+- Apakah masalah berada pada generalization?
+- Apakah ada interaksi antarsubsistem yang menyebabkan
+  kegagalan?
+- Apakah hasil dipengaruhi seed?
+- Apakah eksperimen terlalu mudah atau terlalu spesifik?
+
+Lakukan root-cause analysis berdasarkan source dan
+perilaku aktual.
+
+Jangan memperbaiki test dengan mengurangi tingkat
+kesulitannya.
+
+------------------------------------------
+2. EXP_G GENERALIZATION
+------------------------------------------
+
+Investigasi kegagalan atau inkonsistensi exp_g.
+
+Periksa:
+
+- Apakah representasi terlalu terikat pada training data?
+- Apakah mekanisme yang ditemukan benar-benar dapat
+  digunakan pada kondisi baru?
+- Apakah sistem mengalami overfitting?
+- Apakah sistem terlalu bergantung pada pola tertentu?
+- Apakah mekanisme yang dipilih stabil pada seed berbeda?
+- Apakah evaluasi OOD benar-benar berbeda dari distribusi
+  training?
+- Apakah hasil dapat direproduksi?
+
+Lakukan pengujian dengan variasi distribusi, bukan hanya
+mengulang contoh yang sama.
+
+------------------------------------------
+3. CONTINUAL LEARNING DAN CATASTROPHIC FORGETTING
+------------------------------------------
+
+Audit proses pembelajaran berkelanjutan.
+
+Uji apakah Red Queen dapat:
+
+- Mempelajari task baru.
+- Mempertahankan pengetahuan task lama.
+- Menggunakan pengetahuan lama untuk task baru.
+- Mengintegrasikan pengalaman baru.
+- Memperbaiki pengetahuan yang salah.
+- Menghindari interferensi berlebihan.
+- Menghindari catastrophic forgetting.
+
+Lakukan pengujian dengan:
+
+A. Sequential learning.
+B. Interleaved learning.
+C. Replay enabled.
+D. Replay disabled.
+E. Memory consolidation enabled.
+F. Memory consolidation disabled.
+
+Bandingkan hasilnya.
+
+Jangan hanya melaporkan performa task terbaru.
+
+Ukur retensi task sebelumnya setelah setiap tahap
+pembelajaran.
+
+Identifikasi penyebab forgetting pada level mekanisme.
+
+Jika replay diperlukan, audit apakah replay merupakan
+bagian alami dari arsitektur atau hanya solusi eksternal
+yang menutupi kelemahan learning mechanism.
+
+------------------------------------------
+4. DYNAMIC OBJECTIVE DAN AUTONOMOUS SUBGOALS
+------------------------------------------
+
+Audit pembentukan tujuan dan subtujuan.
+
+Pastikan bahwa:
+
+- Subgoal berasal dari kondisi masalah.
+- Subgoal memiliki hubungan kausal dengan tujuan utama.
+- Sistem dapat mengevaluasi apakah subgoal masih relevan.
+- Sistem dapat membatalkan subgoal yang tidak berguna.
+- Sistem dapat memperbarui prioritas tujuan.
+- Sistem tidak menghasilkan subgoal berlebihan.
+- Sistem tidak mengulang tujuan yang sudah tercapai.
+- Sistem dapat mendeteksi konflik tujuan.
+
+Uji melalui ablation.
+
+Bandingkan:
+
+- Dynamic objective enabled.
+- Dynamic objective disabled.
+- Autonomous subgoal enabled.
+- Autonomous subgoal disabled.
+
+Ukur kontribusi aktual setiap mekanisme.
+
+Jangan mempertahankan mekanisme hanya karena namanya
+terlihat canggih.
+
+------------------------------------------
+5. DAG DAN MECHANISM SYNTHESIZER
+------------------------------------------
+
+Audit kualitas mechanism synthesis.
+
+Periksa apakah DAG yang dihasilkan benar-benar
+memberikan nilai tambah dibanding baseline sederhana.
+
+Bandingkan:
+
+- Full DAG.
+- DAG without gating.
+- Random wiring.
+- Fixed baseline mechanism.
+- Parameter-only optimization.
+- Composition-based mechanism.
+
+Ukur:
+
+- Training performance.
+- Validation performance.
+- OOD performance.
+- Complexity.
+- Generalization.
+- Stability.
+- Reusability.
+- Computational cost.
+
+Jika full DAG lebih buruk daripada ablation tertentu,
+cari penyebabnya.
+
+Periksa kemungkinan:
+
+- Overfitting.
+- Redundant nodes.
+- Poor operator selection.
+- Unstable gradients.
+- Excessive complexity.
+- Bad submechanism selection.
+- Weak regularization.
+- Incorrect validation procedure.
+
+Jangan menganggap DAG yang lebih kompleks selalu
+lebih cerdas.
+
+==================================================
+V. PHASE 2 — COGNITIVE INTEGRATION AUDIT
+==================================================
+
+Ini merupakan salah satu prioritas paling penting.
+
+Red Queen memiliki sejumlah subsistem kognitif.
+Namun keberadaan subsistem secara terpisah belum
+membuktikan adanya integrasi kognitif.
+
+Audit hubungan antarsubsistem.
+
+------------------------------------------
+A. LEARNING ↔ MEMORY
+------------------------------------------
+
+Periksa apakah learning benar-benar mengubah representasi
+atau pengetahuan yang tersimpan.
+
+Uji:
+
+- Apakah pengalaman baru memperbarui memory?
+- Apakah memory memengaruhi pembelajaran berikutnya?
+- Apakah pengalaman yang relevan lebih mudah dipanggil?
+- Apakah informasi yang tidak relevan dapat diabaikan?
+- Apakah sistem dapat memperbaiki memory yang keliru?
+- Apakah memory memiliki mekanisme konsolidasi?
+- Apakah memory dapat digunakan lintas task?
+
+Cari hubungan kausal, bukan sekadar pemanggilan fungsi.
+
+------------------------------------------
+B. MEMORY ↔ REASONING
+------------------------------------------
+
+Uji apakah reasoning menggunakan pengetahuan dari memory.
+
+Periksa:
+
+- Retrieval relevance.
+- Context-dependent retrieval.
+- Memory interference.
+- Contradictory memories.
+- Confidence of retrieved information.
+- Multi-step memory utilization.
+
+Sistem tidak boleh sekadar mengambil memory pertama
+yang cocok secara permukaan.
+
+------------------------------------------
+C. REASONING ↔ PREDICTION
+------------------------------------------
+
+Periksa apakah hasil reasoning memengaruhi prediksi.
+
+Uji apakah:
+
+- Sistem membentuk prediksi berdasarkan representasi.
+- Prediksi dibandingkan dengan hasil aktual.
+- Prediction error memengaruhi model.
+- Sistem memperbaiki prediksi berikutnya.
+- Sistem dapat membedakan ketidakpastian dari kesalahan.
+
+------------------------------------------
+D. PREDICTION ↔ LEARNING
+------------------------------------------
+
+Audit penggunaan prediction error.
+
+Periksa:
+
+- Apakah prediction error dihitung dengan benar?
+- Apakah error memiliki kontribusi terhadap pembaruan?
+- Apakah sistem dapat mendeteksi perubahan distribusi?
+- Apakah adaptasi terlalu lambat?
+- Apakah adaptasi terlalu agresif?
+- Apakah model mengalami instability setelah perubahan?
+
+------------------------------------------
+E. REASONING ↔ PLANNING
+------------------------------------------
+
+Uji apakah reasoning benar-benar memengaruhi rencana.
+
+Periksa:
+
+- Apakah sistem mengevaluasi beberapa alternatif?
+- Apakah sistem mempertimbangkan konsekuensi?
+- Apakah sistem dapat mengubah rencana ketika prediksi salah?
+- Apakah sistem dapat menghindari tindakan yang tidak
+  memenuhi constraint?
+- Apakah sistem dapat mengidentifikasi jalan buntu?
+
+------------------------------------------
+F. METACOGNITION ↔ SELF-CORRECTION
+------------------------------------------
+
+Audit kemampuan sistem mengevaluasi prosesnya sendiri.
+
+Uji:
+
+- Apakah sistem dapat mendeteksi kesalahan?
+- Apakah sistem mengetahui kapan confidence rendah?
+- Apakah sistem dapat membedakan ketidaktahuan dari
+  prediksi yang salah?
+- Apakah sistem dapat mengubah strategi setelah gagal?
+- Apakah perubahan strategi meningkatkan performa?
+- Apakah self-correction dapat memperburuk hasil?
+
+Jangan menganggap adanya confidence score sebagai
+bukti metacognition.
+
+Ukur apakah evaluasi internal benar-benar mengubah
+keputusan dan menghasilkan peningkatan yang dapat
+direproduksi.
+
+------------------------------------------
+G. END-TO-END COGNITIVE INTEGRATION
+------------------------------------------
+
+Buat eksperimen yang memerlukan beberapa subsistem
+bekerja secara bersamaan.
+
+Contoh skenario:
+
+1. Sistem menerima task yang belum pernah dihadapi.
+2. Sistem membangun representasi masalah.
+3. Sistem mencari pengalaman relevan di memory.
+4. Sistem membentuk hipotesis.
+5. Sistem memprediksi konsekuensi.
+6. Sistem memilih strategi.
+7. Sistem membentuk subgoal.
+8. Sistem menjalankan proses penyelesaian.
+9. Sistem membandingkan hasil aktual dengan prediksi.
+10. Sistem mengevaluasi kesalahan.
+11. Sistem memperbarui memory dan model.
+12. Sistem mencoba kembali dengan strategi yang diperbaiki.
+
+Pastikan alur tersebut benar-benar terjadi dalam
+implementasi.
+
+Jangan membuat simulasi yang hanya mencetak urutan
+nama modul.
+
+Gunakan instrumentation untuk membuktikan hubungan
+kausal antarproses.
+
+==================================================
+VI. PHASE 3 — GENERALIZATION DAN ADAPTATION
+==================================================
+
+Tujuan fase ini adalah meningkatkan kemampuan Red Queen
+menghadapi kondisi yang tidak identik dengan pengalaman
+training.
+
+A. DISTRIBUTION SHIFT
+
+Uji:
+
+- Small distribution shift.
+- Moderate distribution shift.
+- Severe distribution shift.
+- Abrupt environmental change.
+- Gradual environmental change.
+
+Ukur kemampuan adaptasi dan stabilitas.
+
+B. OUT-OF-DISTRIBUTION GENERALIZATION
+
+Pisahkan training, validation, dan test secara ketat.
+
+Jangan sampai data evaluasi masuk ke training.
+
+Uji:
+
+- Unseen combinations.
+- Unseen task structures.
+- Unseen input configurations.
+- Unseen environmental conditions.
+- Unseen problem boundaries.
+- Compositional generalization.
+
+C. TRANSFER LEARNING
+
+Periksa apakah mekanisme yang dipelajari pada task
+sebelumnya dapat membantu task baru.
+
+Bandingkan dengan:
+
+- Fresh system.
+- Existing system without transfer.
+- Existing system with transfer.
+- Random mechanism baseline.
+
+D. ADAPTATION QUALITY
+
+Ukur:
+
+- Adaptation speed.
+- Final performance.
+- Stability.
+- Retention.
+- Recovery after failure.
+- Computational cost.
+
+Jangan hanya mengejar performa akhir.
+
+Sistem yang cepat beradaptasi tetapi menghancurkan
+pengetahuan lama belum dapat disebut sistem adaptif
+yang andal.
+
+==================================================
+VII. PHASE 4 — MATHEMATICAL DAN ALGORITHMIC AUDIT
+==================================================
+
+Audit implementasi matematis di seluruh arsitektur.
+
+Periksa:
+
+1. Numerical stability.
+2. Gradient correctness.
+3. Optimization convergence.
+4. Loss function validity.
+5. Statistical validity.
+6. Probability calibration.
+7. Prediction error computation.
+8. Memory scoring.
+9. Similarity metrics.
+10. Confidence estimation.
+11. Objective evaluation.
+12. Mechanism selection.
+13. Pruning.
+14. Deduplication.
+15. Resource allocation.
+
+Cari:
+
+- Pembagian dengan nilai mendekati nol.
+- Overflow.
+- Underflow.
+- NaN.
+- Inf.
+- Gradient explosion.
+- Gradient vanishing.
+- Invalid normalization.
+- Incorrect boundary conditions.
+- Data leakage.
+- Incorrect statistical aggregation.
+
+Untuk setiap masalah:
+
+- Tunjukkan lokasi implementasi.
+- Jelaskan penyebab.
+- Jelaskan dampaknya.
+- Perbaiki jika memang terbukti salah.
+- Tambahkan regression test.
+
+Jangan melakukan optimasi matematis tanpa menjelaskan
+alasan dan dampaknya terhadap perilaku sistem.
+
+==================================================
+VIII. PHASE 5 — ARCHITECTURAL CONSTRAINT AUDIT
+==================================================
+
+Audit batas-batas yang masih membatasi perkembangan
+Red Queen.
+
+Jangan menghapus seluruh batas secara membabi buta.
+
+Bedakan:
+
+A. RESOURCE CONSTRAINTS
+
+Contoh:
+- Memory capacity.
+- Compute budget.
+- Execution time.
+- Numerical precision.
+- Storage limits.
+
+Batas seperti ini dapat dibutuhkan untuk stabilitas.
+
+B. COGNITIVE DESIGN CONSTRAINTS
+
+Contoh:
+- Fixed representational dimensions.
+- Fixed operator families.
+- Fixed strategy families.
+- Fixed cognitive pathways.
+- Fixed objective generation.
+- Fixed reasoning structures.
+- Fixed mechanism construction rules.
+
+Batas jenis ini perlu dievaluasi apakah menghalangi
+adaptasi dan perkembangan sistem.
+
+Audit secara khusus:
+
+1. CompOp dan primitive operation families.
+2. DAG topology.
+3. MechanismSynthesizer.
+4. Submechanism library.
+5. Representation expansion.
+6. Cognitive hubs.
+7. Strategy selection.
+8. Goal generation.
+9. Memory architecture.
+10. Planning architecture.
+
+Untuk setiap constraint, jawab:
+
+- Mengapa batas tersebut ada?
+- Apakah batas tersebut diperlukan?
+- Apakah batas tersebut merupakan keputusan desain?
+- Apakah batas tersebut menghambat kemampuan sistem?
+- Apakah sistem dapat mengadaptasinya?
+- Apa risiko jika batas dihapus?
+- Apakah ada alternatif yang lebih fleksibel?
+
+Jangan langsung melakukan open-ended primitive invention
+pada iterasi ini.
+
+Fokus dahulu mengidentifikasi dan memperbaiki constraint
+yang menghambat reliability dan integrasi.
+
+==================================================
+IX. PHASE 6 — MEMORY DAN KNOWLEDGE QUALITY
+==================================================
+
+Audit seluruh mekanisme memory.
+
+Periksa apakah Red Queen memiliki pembedaan yang jelas
+antara:
+
+- Short-term memory.
+- Working memory.
+- Long-term memory.
+- Episodic memory.
+- Learned representations.
+- Mechanism memory.
+- Experience history.
+
+Jangan mengasumsikan semua kategori tersebut sudah
+diimplementasikan dengan benar.
+
+Uji:
+
+1. Memory encoding.
+2. Memory retrieval.
+3. Memory consolidation.
+4. Memory updating.
+5. Memory decay.
+6. Memory interference.
+7. Memory correction.
+8. Memory reuse.
+9. Memory transfer.
+10. Memory retention.
+
+Evaluasi apakah sistem mampu:
+
+- Menyimpan informasi penting.
+- Mengambil informasi relevan.
+- Menghindari retrieval yang keliru.
+- Memperbarui pengetahuan lama.
+- Mempertahankan pengetahuan berguna.
+- Menggunakan pengalaman dalam masalah baru.
+
+Tambahkan eksperimen memory yang dapat membedakan
+retrieval berbasis relevansi dari retrieval berbasis
+kecocokan sederhana.
+
+==================================================
+X. PHASE 7 — MECHANISM QUALITY DAN REUSABILITY
+==================================================
+
+Audit seluruh mekanisme yang dihasilkan atau disusun
+oleh Red Queen.
+
+Jangan mengukur kualitas hanya berdasarkan training loss.
+
+Setiap mekanisme harus dievaluasi berdasarkan:
+
+- Functional correctness.
+- Generalization.
+- Robustness.
+- Complexity.
+- Computational efficiency.
+- Reusability.
+- Transfer capability.
+- Stability.
+- Interpretability.
+
+Periksa apakah mekanisme yang dihasilkan:
+
+1. Benar-benar menyelesaikan masalah.
+2. Dapat digunakan kembali pada masalah lain.
+3. Memiliki kontribusi dibanding baseline.
+4. Tidak hanya menghafal training examples.
+5. Tidak sekadar mereplikasi mekanisme yang sudah ada.
+6. Tidak menghasilkan kompleksitas tanpa manfaat.
+7. Tidak menjadi tidak stabil setelah komposisi.
+
+Buat pengujian untuk membedakan:
+
+- Parameter adaptation.
+- Existing operator composition.
+- Structural modification.
+- New reusable mechanism.
+- Genuine primitive invention.
+
+Jangan menyebut komposisi operator sebagai penciptaan
+primitive baru.
+
+Gunakan definisi yang ketat dan dapat diuji.
+
+==================================================
+XI. PHASE 8 — SOFTWARE RELIABILITY DAN RESOURCE SAFETY
+==================================================
+
+Lakukan audit engineering terhadap seluruh proyek.
+
+Periksa:
+
+- Memory leaks.
+- Use-after-free.
+- Double free.
+- Buffer overflow.
+- Out-of-bounds access.
+- Undefined behavior.
+- Data races.
+- Invalid pointer ownership.
+- Incorrect copy/move semantics.
+- Resource exhaustion.
+- Serialization corruption.
+- State corruption.
+- Error propagation.
+
+Jalankan jika lingkungan mendukung:
+
+- AddressSanitizer.
+- UndefinedBehaviorSanitizer.
+- ThreadSanitizer jika relevan.
+- Leak detection.
+- Debug build.
+- Release build.
+
+Pastikan:
+
+- live_bytes konsisten.
+- Tidak ada memory leak yang tidak dijelaskan.
+- Hasil build debug dan release konsisten secara semantik.
+- Tidak ada state corruption.
+- Error dapat ditangani tanpa merusak keseluruhan sistem.
+
+Tambahkan stress test.
+
+Jangan menganggap live_bytes=0 saja cukup untuk
+membuktikan seluruh aspek memory safety.
+
+==================================================
+XII. PHASE 9 — EXPERIMENTAL VALIDATION
+==================================================
+
+Semua perbaikan harus dibuktikan melalui eksperimen.
+
+A. MULTI-SEED TESTING
+
+Gunakan beberapa seed independen.
+
+Minimal 10 seed untuk eksperimen yang memungkinkan.
+
+Jangan hanya melaporkan hasil terbaik.
+
+Laporkan:
+
+- Mean.
+- Median.
+- Standard deviation.
+- Minimum.
+- Maximum.
+- Pass rate.
+- Failure cases.
+
+B. BASELINE COMPARISON
+
+Setiap klaim peningkatan harus dibandingkan dengan
+baseline yang relevan.
+
+C. ABLATION STUDY
+
+Matikan satu mekanisme pada satu waktu.
+
+Pastikan dapat diketahui kontribusi masing-masing
+komponen.
+
+D. REGRESSION TEST
+
+Pastikan perbaikan tidak merusak kemampuan yang
+sebelumnya sudah bekerja.
+
+E. GENERALIZATION TEST
+
+Gunakan task yang berbeda dari training.
+
+F. REPRODUCIBILITY TEST
+
+Jalankan ulang eksperimen menggunakan konfigurasi
+dan seed yang sama.
+
+Pastikan hasil dapat direproduksi sesuai tingkat
+determinisme implementasi.
+
+G. FAILURE ANALYSIS
+
+Setiap kegagalan harus dicatat.
+
+Jangan menghapus kegagalan dari laporan akhir.
+
+Jika eksperimen belum mencapai target, nyatakan
+belum berhasil.
+
+==================================================
+XIII. PHASE 10 — TARGET VALIDATION MATRIX
+==================================================
+
+Buat matriks evaluasi yang mencakup:
+
+1. Learning reliability.
+2. Memory reliability.
+3. Prediction reliability.
+4. Reasoning reliability.
+5. Planning reliability.
+6. Hypothesis discovery.
+7. Autonomous subgoals.
+8. Continual learning.
+9. Catastrophic forgetting.
+10. OOD generalization.
+11. Transfer learning.
+12. Mechanism synthesis.
+13. Mechanism reusability.
+14. Metacognitive evaluation.
+15. Self-correction.
+16. Cognitive integration.
+17. Numerical stability.
+18. Memory safety.
+19. Computational efficiency.
+20. Reproducibility.
+
+Untuk setiap kategori sertakan:
+
+- Existing implementation.
+- Relevant source files.
+- Test name.
+- Baseline.
+- Evaluation metric.
+- Result.
+- Failure condition.
+- Root cause.
+- Repair status.
+- Evidence.
+
+Gunakan status:
+
+PASS
+PARTIAL
+FAIL
+NOT TESTED
+NOT APPLICABLE
+
+Jangan menggunakan PASS jika hanya ada implementasi
+tanpa pengujian fungsional.
+
+==================================================
+XIV. PHASE 11 — PRIORITIZED REENGINEERING
+==================================================
+
+Setelah seluruh audit dan root-cause analysis selesai,
+buat daftar perbaikan berdasarkan prioritas.
+
+PRIORITAS P0 — CRITICAL
+
+- Memory safety.
+- Undefined behavior.
+- Data corruption.
+- Experiment integrity.
+- Incorrect mathematical implementation.
+- Reproducibility failures.
+- Severe regression.
+
+PRIORITAS P1 — HIGH
+
+- Cognitive integration.
+- Continual learning.
+- Catastrophic forgetting.
+- Generalization failures.
+- Prediction reliability.
+- Reasoning and planning failures.
+- Memory retrieval quality.
+
+PRIORITAS P2 — MEDIUM
+
+- Mechanism quality.
+- Mechanism reusability.
+- Computational efficiency.
+- Adaptive representation.
+- Strategy selection.
+- Objective management.
+
+PRIORITAS P3 — FUTURE DEVELOPMENT
+
+- Open-ended primitive discovery.
+- Autonomous mechanism invention.
+- New cognitive structures.
+- More advanced self-directed development.
+
+Kerjakan P0 terlebih dahulu.
+
+Lanjutkan ke P1 jika P0 sudah ditangani atau jika
+perbaikan P1 dapat dilakukan tanpa memperburuk P0.
+
+Jangan mengerjakan P3 hanya karena terlihat menarik.
+
+Setiap perubahan harus disertai:
+
+1. Problem statement.
+2. Root cause.
+3. Source location.
+4. Technical explanation.
+5. Implementation change.
+6. Regression test.
+7. Experimental result.
+8. Side effect analysis.
+
+==================================================
+XV. PHASE 12 — FINAL INDEPENDENT AUDIT
+==================================================
+
+Setelah seluruh perbaikan selesai:
+
+1. Jalankan clean build.
+2. Jalankan seluruh test suite.
+3. Jalankan regression tests.
+4. Jalankan eksperimen yang terdampak.
+5. Jalankan multi-seed evaluation.
+6. Jalankan ablation.
+7. Jalankan sanitizer yang tersedia.
+8. Verifikasi source fingerprint.
+9. Verifikasi log integrity.
+10. Verifikasi dokumentasi.
+11. Pastikan tidak ada test yang sengaja dihapus.
+12. Pastikan tidak ada threshold yang diturunkan.
+13. Pastikan tidak ada hasil eksperimen yang dimanipulasi.
+
+Lakukan audit akhir terhadap seluruh perubahan.
+
+Pastikan perbaikan tidak menciptakan masalah baru
+yang lebih serius daripada masalah sebelumnya.
+
+==================================================
+XVI. DELIVERABLE WAJIB
+==================================================
+
+Hasil akhir harus mencakup:
+
+A. SOURCE CODE
+
+Seluruh perbaikan yang benar-benar diperlukan dan
+sudah diimplementasikan.
+
+B. FORENSIC AUDIT REPORT
+
+Lokasi:
+docs/RELIABILITY_COGNITIVE_INTEGRATION_AUDIT.md
+
+Isi:
+- Source integrity.
+- Architecture findings.
+- Root causes.
+- Cognitive integration findings.
+- Generalization findings.
+- Memory findings.
+- Mechanism findings.
+- Software reliability findings.
+- Remaining limitations.
+
+C. REENGINEERING REPORT
+
+Lokasi:
+docs/ITERATION_2_REENGINEERING_REPORT.md
+
+Isi:
+- Masalah sebelum perbaikan.
+- Root cause.
+- Perubahan implementasi.
+- Alasan perubahan.
+- Dampak perubahan.
+- Risiko dan side effects.
+- Hasil validasi.
+
+D. EXPERIMENT REPORT
+
+Lokasi:
+docs/ITERATION_2_EXPERIMENTAL_VALIDATION.md
+
+Isi:
+- Experiment design.
+- Seeds.
+- Baselines.
+- Ablations.
+- Metrics.
+- Raw results.
+- Statistical summaries.
+- Failure cases.
+- Reproducibility status.
+
+E. COGNITIVE INTEGRATION REPORT
+
+Lokasi:
+docs/COGNITIVE_INTEGRATION_REPORT.md
+
+Isi:
+- Hubungan antarsubsistem.
+- Data flow.
+- Causal dependencies.
+- Integration tests.
+- Bottlenecks.
+- Fragmented components.
+- Remaining limitations.
+
+F. ARCHITECTURAL CONSTRAINT REPORT
+
+Lokasi:
+docs/ARCHITECTURAL_CONSTRAINT_AUDIT.md
+
+Isi:
+- Fixed constraints.
+- Resource constraints.
+- Cognitive design constraints.
+- Their necessity.
+- Their impact.
+- Potential improvements.
+
+G. TEST EVIDENCE
+
+Simpan hasil pengujian yang dapat diverifikasi.
+
+Pastikan setiap hasil memiliki identitas source,
+konfigurasi, dan seed yang sesuai.
+
+Jangan menimpa log lama tanpa mekanisme versioning.
+
+H. FINAL SUMMARY
+
+Sertakan ringkasan perubahan dan daftar masalah
+yang belum berhasil diperbaiki.
+
+==================================================
+XVII. DEFINISI KEBERHASILAN ITERASI
+==================================================
+
+Iterasi ini TIDAK dinyatakan berhasil hanya karena:
+
+- Jumlah test bertambah.
+- Jumlah modul bertambah.
+- Source code bertambah panjang.
+- Semua test lama berstatus PASS.
+- Ada lebih banyak mekanisme.
+- Ada lebih banyak operator.
+- Ada lebih banyak laporan.
+
+Iterasi ini berhasil apabila terbukti bahwa:
+
+1. Masalah lama telah ditemukan akar penyebabnya.
+2. Perbaikan benar-benar menyelesaikan masalah.
+3. Kemampuan lama tidak mengalami regresi.
+4. Pembelajaran lebih stabil.
+5. Memory lebih andal.
+6. Prediction lebih konsisten.
+7. Reasoning dan planning lebih terintegrasi.
+8. Generalisasi meningkat pada kondisi baru.
+9. Self-correction menghasilkan manfaat terukur.
+10. Mekanisme yang dihasilkan lebih berguna dan dapat
+    digunakan kembali.
+11. Penggunaan resource lebih terkendali.
+12. Hasil eksperimen dapat direproduksi.
+13. Tidak ada manipulasi evaluasi.
+14. Keterbatasan sistem terdokumentasi secara jujur.
+
+Jika sebagian target belum tercapai, jangan memaksakan
+kesimpulan berhasil.
+
+Laporkan status PARTIAL atau FAIL sesuai bukti.
+
+==================================================
+XVIII. FINAL INSTRUCTION
+==================================================
+
+JANGAN mengubah Red Queen menjadi proyek yang hanya
+mengejar skor benchmark.
+
+JANGAN menambahkan kemampuan baru secara agresif.
+
+JANGAN melakukan rewrite arsitektur tanpa alasan kuat.
+
+JANGAN menutupi kelemahan sistem dengan threshold
+yang lebih mudah.
+
+JANGAN mengklaim kecerdasan umum, kesadaran, atau
+kemampuan seperti otak manusia.
+
+Fokuslah pada peningkatan kualitas mekanisme yang
+benar-benar sudah ada.
+
+Red Queen harus menjadi sistem yang semakin:
+
+- Reliable.
+- Consistent.
+- Adaptive.
+- Generalizable.
+- Integrated.
+- Robust.
+- Reproducible.
+- Computationally efficient.
+
+Pertahankan mekanisme yang sudah terbukti berguna.
+
+Perbaiki mekanisme yang terbukti lemah.
+
+Ganti mekanisme yang secara fundamental salah hanya
+jika terdapat alternatif yang lebih baik dan telah
+dibuktikan melalui eksperimen.
+
+Jika ada masalah yang tidak dapat diselesaikan dalam
+iterasi ini, dokumentasikan secara eksplisit beserta
+alasan dan eksperimen yang masih dibutuhkan.
+
+MULAI DARI PHASE 0.
+
+JANGAN LANGSUNG MENULIS FITUR BARU.
+
+AUDIT TERLEBIH DAHULU.
+TEMUKAN ROOT CAUSE.
+PERBAIKI SECARA TERARAH.
+UJI SECARA INDEPENDEN.
+VERIFIKASI HASILNYA.

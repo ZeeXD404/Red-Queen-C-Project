@@ -1857,6 +1857,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   // (e) World Model Simulation & Autonomous Subgoal Formation / Execution (Priority 5)
+  double sim_progress = 0.0;
   if (!input.goal_obs.empty() && input.goal_obs.size() == cfg_.obs_dim) {
     const bool new_goal_episode = !has_prev_goal_dist_;
     const double r_std_wm = world_model_.reward_std();
@@ -2032,8 +2033,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       const bool reached_sub =
           (active_subgoal_is_switch_ && (mode_flipped || already_in_target_mode)) ||
           passed_intermediate ||
-          (norm_dist < 0.38 && sub_dist_now < 0.65) ||
-          (sub_dist_now < 0.50 && !active_subgoal_is_switch_);
+          (!active_subgoal_is_switch_ && norm_dist < 0.38 && sub_dist_now < 0.65) ||
+          (!active_subgoal_is_switch_ && sub_dist_now < 0.50);
       const bool failed_sub = (subgoal_stagnation_steps_ >= 4) ||
                               (sharp_neg_reward && !active_subgoal_is_switch_ && subgoal_active_steps_ >= 1) ||
                               (sharp_neg_reward && subgoal_active_steps_ >= 2) ||
@@ -2077,6 +2078,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
     prev_subgoal_obs_ = input.observation;
     has_prev_subgoal_obs_ = true;
+    if (has_prev_goal_dist_) {
+      sim_progress = prev_goal_dist_ - goal_dist_now;
+    }
     prev_goal_dist_ = goal_dist_now;
     has_prev_goal_dist_ = true;
 
@@ -2095,9 +2099,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     const bool need_sim = (g_sim > 0.20) || input.allow_autonomous_subgoals;
     if (need_sim) {
       out.used_world_model_sim = true;
+      const bool replan_budget_ok =
+          (subgoal_replans_ < 6) ||
+          (subgoal_replans_ < 10 && (sharp_neg_reward || goal_stagnation_steps_ >= 5));
       const bool should_replan =
           input.allow_autonomous_subgoals && !has_active_subgoal_ && !near_clear_goal &&
-          subgoal_replans_ < 6 &&
+          replan_budget_ok &&
           (new_goal_episode || (goal_dist_now >= 0.28 && (goal_stagnation_steps_ >= 4 || sharp_neg_reward)));
       if (should_replan) {
         ++subgoal_replans_;
@@ -2342,7 +2349,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
   }
   if (!input.goal_obs.empty() && out.used_world_model_sim) {
-    chan_grad[2] += 0.35;
+    chan_grad[2] += std::clamp(0.6 * sim_progress, -0.25, 0.35);
   }
   if (out.hypothesis_revised && post_mse < pre_mse) {
     chan_grad[3] += 0.35;
@@ -2460,7 +2467,7 @@ bool RedQueenAgent::solve_math(const std::string& expr, double& out_result) {
   if (ok) {
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
     wm_vec[0] = std::tanh(out_result * 0.01);
-    working_memory_.write_slot(working_memory_.select_eviction_slot(), wm_vec, 0.9, 0.8, ++step_count_);
+    working_memory_.write_slot(working_memory_.select_eviction_slot(), wm_vec, 0.9, 0.8, step_count_);
   }
   if (span.active()) {
     span.set_status(ok ? "OK" : "FAIL");
@@ -2522,7 +2529,7 @@ math::Vector RedQueenAgent::infer_relational_operator(
   math::Vector wm_vec(cfg_.wm_dim, 0.0);
   const std::size_t n = std::min(cfg_.wm_dim, rel_op.size());
   for (std::size_t i = 0; i < n; ++i) wm_vec[i] = rel_op[i] * 8.0;
-  working_memory_.write_slot(working_memory_.select_eviction_slot(), wm_vec, 1.0, 1.4, ++step_count_);
+  working_memory_.write_slot(working_memory_.select_eviction_slot(), wm_vec, 1.0, 1.4, step_count_);
   return rel_op;
 }
 
@@ -2620,7 +2627,7 @@ SubgoalPlanResult RedQueenAgent::plan_with_subgoals(
     wm_sub[i] = best.chosen_subgoal[i];
     wm_fin[i] = final_goal[i];
   }
-  working_memory_.write_slot(0, wm_sub, 1.0, 1.6, ++step_count_);
+  working_memory_.write_slot(0, wm_sub, 1.0, 1.6, step_count_);
   if (cfg_.wm_slots > 1) {
     working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
   }
@@ -2740,24 +2747,29 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
       // and return it so stochastic CEM smoothing can never overwrite the causal detour!
       if (!graph_seeds.empty()) {
         math::Vector act_sw;
-        eval_subgoal(graph_seeds[0], 84, 10, 4, act_sw);
-        best.chosen_subgoal = graph_seeds[0];
-        best.first_action = act_sw;
-        best.imagined_total_score = direct_total + 10.0;
-        best.subgoal_used = true;
-        record_procedural_skill(current_obs, final_goal, best.chosen_subgoal, best.first_action,
-                                10.0);
-        math::Vector wm_sub(cfg_.wm_dim, 0.0), wm_fin(cfg_.wm_dim, 0.0);
-        const std::size_t n_copy = std::min(cfg_.wm_dim, cfg_.obs_dim);
-        for (std::size_t i = 0; i < n_copy; ++i) {
-          wm_sub[i] = best.chosen_subgoal[i];
-          wm_fin[i] = final_goal[i];
+        const double sw_score = eval_subgoal(graph_seeds[0], 84, 10, 4, act_sw);
+        if (std::isfinite(sw_score)) {
+          best.chosen_subgoal = graph_seeds[0];
+          best.first_action = act_sw;
+          best.imagined_total_score = sw_score;
+          best.subgoal_used = true;
+          const double honest_gain = sw_score - direct_total;
+          if (honest_gain > 0.5) {
+            record_procedural_skill(current_obs, final_goal, best.chosen_subgoal,
+                                    best.first_action, honest_gain);
+          }
+          math::Vector wm_sub(cfg_.wm_dim, 0.0), wm_fin(cfg_.wm_dim, 0.0);
+          const std::size_t n_copy = std::min(cfg_.wm_dim, cfg_.obs_dim);
+          for (std::size_t i = 0; i < n_copy; ++i) {
+            wm_sub[i] = best.chosen_subgoal[i];
+            wm_fin[i] = final_goal[i];
+          }
+          working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
+          if (cfg_.wm_slots > 1) {
+            working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
+          }
+          return best;
         }
-        working_memory_.write_slot(0, wm_sub, 1.0, 1.7, ++step_count_);
-        if (cfg_.wm_slots > 1) {
-          working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
-        }
-        return best;
       }
     } else {
       // Continuous obstacle detour: pick waypoints on the safe graph path with largest
@@ -2837,6 +2849,22 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     return concepts_[a].transition_novelty > concepts_[b].transition_novelty;
   });
 
+  auto is_valid_subgoal = [&](const math::Vector& wp) -> bool {
+    if (wp.size() != cfg_.obs_dim) return false;
+    if (world_model_.has_mode_transition_between(current_obs, wp)) return true;
+    double d_cur_sq = 0.0, d_goal_sq = 0.0;
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      if (world_model_.is_mode_dimension(d) || world_model_.dim_weight(d) <= 0.5) continue;
+      const double dc = wp[d] - current_obs[d];
+      const double dg = wp[d] - final_goal[d];
+      d_cur_sq += dc * dc;
+      d_goal_sq += dg * dg;
+    }
+    if (std::sqrt(d_cur_sq) < 0.28) return false;
+    if (direct_risk >= 0.25 && std::sqrt(d_goal_sq) < 0.30) return false;
+    return true;
+  };
+
   const std::size_t graph_slots = std::min<std::size_t>(6, graph_seeds.size());
   const std::size_t skill_slots = std::min<std::size_t>(4, procedural_skills_.size());
   const std::size_t concept_slots = std::min<std::size_t>(10, ranked_concepts.size());
@@ -2877,6 +2905,10 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
         }
       }
       pop[c].wp = std::move(wp);
+      if (!is_valid_subgoal(pop[c].wp)) {
+        pop[c].score = -std::numeric_limits<double>::infinity();
+        continue;
+      }
       pop[c].score = eval_subgoal(pop[c].wp, eval_cand, eval_elite, 3, pop[c].act);
       if (pop[c].score > best_wp_score) {
         best_wp_score = pop[c].score;
@@ -2903,15 +2935,17 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     }
   }
 
-  math::Vector polish_act;
-  const double polish_score = eval_subgoal(best_wp, 84, 10, 4, polish_act);
-  if (polish_score > direct_total) {
-    best.imagined_total_score = polish_score;
-    best.chosen_subgoal = best_wp;
-    best.first_action = polish_act;
-    best.subgoal_used = true;
-    record_procedural_skill(current_obs, final_goal, best_wp, polish_act,
-                            polish_score - direct_total);
+  if (is_valid_subgoal(best_wp)) {
+    math::Vector polish_act;
+    const double polish_score = eval_subgoal(best_wp, 84, 10, 4, polish_act);
+    if (std::isfinite(polish_score) && polish_score > direct_total) {
+      best.imagined_total_score = polish_score;
+      best.chosen_subgoal = best_wp;
+      best.first_action = polish_act;
+      best.subgoal_used = true;
+      record_procedural_skill(current_obs, final_goal, best_wp, polish_act,
+                              polish_score - direct_total);
+    }
   }
 
   math::Vector wm_sub(cfg_.wm_dim, 0.0), wm_fin(cfg_.wm_dim, 0.0);
@@ -2920,14 +2954,22 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     wm_sub[i] = best.chosen_subgoal[i];
     wm_fin[i] = final_goal[i];
   }
-  working_memory_.write_slot(0, wm_sub, 1.0, 1.7, ++step_count_);
+  working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
   if (cfg_.wm_slots > 1) {
     working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
   }
-  const math::Vector sub_vsa = project_vector_to_vsa(best.chosen_subgoal);
-  const math::Vector bound = vsa_.bind(vsa_.symbol("AUTO_SUBGOAL"), vsa_.permute(sub_vsa, 1));
-  math::axpy(1.0, bound.span(), vsa_kb_.span());
-  has_vsa_kb_ = true;
+  if (best.subgoal_used) {
+    const math::Vector sub_vsa = project_vector_to_vsa(best.chosen_subgoal);
+    const math::Vector bound = vsa_.bind(vsa_.symbol("AUTO_SUBGOAL"), vsa_.permute(sub_vsa, 1));
+    const double kb_norm = math::l2_norm(vsa_kb_.span());
+    const double write_scale = (kb_norm > 12.0) ? (0.25) : 0.5;
+    if (kb_norm > 16.0) {
+      const double decay = 16.0 / kb_norm;
+      for (std::size_t i = 0; i < vsa_kb_.size(); ++i) vsa_kb_[i] *= decay;
+    }
+    math::axpy(write_scale, bound.span(), vsa_kb_.span());
+    has_vsa_kb_ = true;
+  }
 
   if (diag_ && diag_->is_enabled(diag::Subsystem::Planning, diag::DiagLevel::DEBUG,
                                  diag::EventCategory::Decision)) {

@@ -287,13 +287,45 @@ void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vect
       }
     }
     const double inv_lam = 1.0 / kLam;
+    bool rls_finite = true;
     for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
       const double ki = Pphi[i] * inv_denom;
       for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
         const double upd = (rls_P_(i, j) - ki * Pphi[j]) * inv_lam;
-        rls_P_(i, j) = std::clamp(upd, -2.0, 2.0);
+        if (!std::isfinite(upd)) {
+          rls_finite = false;
+        }
+        rls_P_(i, j) = upd;
       }
-      rls_P_(i, i) = std::max(1e-4, rls_P_(i, i));
+    }
+    if (!rls_finite) {
+      rls_P_.zero();
+      for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 0.25;
+    } else {
+      for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
+        for (std::size_t j = i + 1; j < rls_feat_dim_; ++j) {
+          const double sym = 0.5 * (rls_P_(i, j) + rls_P_(j, i));
+          rls_P_(i, j) = sym;
+          rls_P_(j, i) = sym;
+        }
+        rls_P_(i, i) = std::max(1e-4, rls_P_(i, i));
+      }
+      // Congruence-preserving diagonal cap: P <- D * P * D keeps P symmetric PSD
+      std::vector<double> d_scale(rls_feat_dim_, 1.0);
+      bool need_scale = false;
+      for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
+        if (rls_P_(i, i) > 2.0) {
+          d_scale[i] = std::sqrt(2.0 / rls_P_(i, i));
+          need_scale = true;
+        }
+      }
+      if (need_scale) {
+        for (std::size_t i = 0; i < rls_feat_dim_; ++i) {
+          for (std::size_t j = 0; j < rls_feat_dim_; ++j) {
+            rls_P_(i, j) *= d_scale[i] * d_scale[j];
+          }
+        }
+      }
     }
     ++rls_updates_;
   }
@@ -1487,14 +1519,47 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
         }
       }
       const double inv_lam = 1.0 / kDynLam;
+      bool dyn_finite = true;
       for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
         double* p_row = dyn_P_.row_ptr(i);
         const double gi = Pphi[i] * inv_den;
         for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
-          p_row[j] = (p_row[j] - gi * Pphi[j]) * inv_lam;
+          const double upd = (p_row[j] - gi * Pphi[j]) * inv_lam;
+          if (!std::isfinite(upd)) {
+            dyn_finite = false;
+          }
+          p_row[j] = upd;
         }
-        if (p_row[i] < 1e-5) p_row[i] = 1e-5;
-        if (p_row[i] > 10.0) p_row[i] = 10.0;
+      }
+      if (!dyn_finite) {
+        dyn_P_.zero();
+        for (std::size_t i = 0; i < dyn_feat_dim_; ++i) dyn_P_(i, i) = 5.0;
+      } else {
+        for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
+          for (std::size_t j = i + 1; j < dyn_feat_dim_; ++j) {
+            const double sym = 0.5 * (dyn_P_(i, j) + dyn_P_(j, i));
+            dyn_P_(i, j) = sym;
+            dyn_P_(j, i) = sym;
+          }
+          if (dyn_P_(i, i) < 1e-5) dyn_P_(i, i) = 1e-5;
+        }
+        // Congruence-preserving diagonal cap: P <- D * P * D keeps P symmetric PSD
+        std::vector<double> d_scale(dyn_feat_dim_, 1.0);
+        bool need_scale = false;
+        for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
+          if (dyn_P_(i, i) > 10.0) {
+            d_scale[i] = std::sqrt(10.0 / dyn_P_(i, i));
+            need_scale = true;
+          }
+        }
+        if (need_scale) {
+          for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
+            double* p_row = dyn_P_.row_ptr(i);
+            for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
+              p_row[j] *= d_scale[i] * d_scale[j];
+            }
+          }
+        }
       }
       ++dyn_updates_;
     }

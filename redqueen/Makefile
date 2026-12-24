@@ -29,9 +29,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab sanitize test clean
+.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab
+all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -103,6 +103,10 @@ $(BIN_DIR)/invention_and_emergence_lab: experiments/invention_and_emergence_lab.
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
+$(BIN_DIR)/iter2_reliability_audit: experiments/iter2_reliability_audit.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -pthread $< $(CORE_OBJS) -o $@ $(LDFLAGS) -pthread
+
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
@@ -153,6 +157,9 @@ discovery_suite: $(BIN_DIR)/open_ended_discovery_suite
 
 invention_lab: $(BIN_DIR)/invention_and_emergence_lab
 	./$(BIN_DIR)/invention_and_emergence_lab
+
+iter2_audit: $(BIN_DIR)/iter2_reliability_audit
+	./$(BIN_DIR)/iter2_reliability_audit
 
 sanitize:
 	@mkdir -p $(BIN_DIR)
