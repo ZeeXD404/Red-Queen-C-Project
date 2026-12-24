@@ -198,11 +198,10 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
   // 4) Autonomous Dimension Growth when residual or state-aliasing exceeds representation capacity
   // Gate subsequent growth beyond first expansion by genuine marginal improvement or persistent bottleneck
   const bool need_more_capacity =
-      (growth_events_ == 0) ||
-      (recon_err_ema_ > recon_err_at_last_growth_ * 0.90) ||
-      (recon_err_ema_ > 0.40) ||
-      (aliasing_ema_ > 0.45);
-  if (obs_count_ >= 16 && steps_since_struct_ >= 14 && active_dim_ < cfg_.max_dim &&
+      (growth_events_ < 2) ||
+      (recon_err_ema_ < recon_err_at_last_growth_ * 0.96) ||
+      (aliasing_ema_ > 0.50);
+  if (obs_count_ >= 16 && steps_since_struct_ >= 18 && active_dim_ < cfg_.max_dim &&
       need_more_capacity &&
       (recon_err_ema_ > cfg_.growth_residual_thresh ||
        aliasing_ema_ > cfg_.growth_residual_thresh * 1.4)) {
@@ -1101,18 +1100,15 @@ double PbwmController::learn_temporal_continuous(const math::Vector& prev_featur
                                                  const math::Vector* channel_grad) {
   if (out_crystallized) *out_crystallized = false;
   if (prev_features.size() != cfg_.state_feature_dim ||
-      next_features.size() != cfg_.state_feature_dim ||
-      prev_gains.size() > cfg_.continuous_gain_dim) {
+      next_features.size() != cfg_.state_feature_dim) {
     throw std::invalid_argument("PbwmController::learn_temporal_continuous dimension mismatch");
   }
-  // If a control channel was dynamically expanded between select & learn, pad prior gains cleanly
-  math::Vector prev_gains_padded = prev_gains;
-  if (prev_gains_padded.size() < cfg_.continuous_gain_dim) {
-    prev_gains_padded = math::Vector(cfg_.continuous_gain_dim, 0.0);
-    for (std::size_t k = 0; k < prev_gains.size(); ++k) prev_gains_padded[k] = prev_gains[k];
-    for (std::size_t k = prev_gains.size(); k < cfg_.continuous_gain_dim; ++k) {
-      prev_gains_padded[k] = math::sigmoid(k < b_rest_cont_.size() ? b_rest_cont_[k] : -0.30);
-    }
+  // If a control channel was dynamically expanded or pruned between select & learn, align cleanly
+  math::Vector prev_gains_padded(cfg_.continuous_gain_dim, 0.0);
+  const std::size_t n_copy = std::min(prev_gains.size(), cfg_.continuous_gain_dim);
+  for (std::size_t k = 0; k < n_copy; ++k) prev_gains_padded[k] = prev_gains[k];
+  for (std::size_t k = n_copy; k < cfg_.continuous_gain_dim; ++k) {
+    prev_gains_padded[k] = math::sigmoid(k < b_rest_cont_.size() ? b_rest_cont_[k] : 0.0);
   }
   const math::Vector& eff_prev_gains = prev_gains_padded;
 

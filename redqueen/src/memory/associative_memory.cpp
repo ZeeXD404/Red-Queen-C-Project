@@ -58,6 +58,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
   arch::EpisodicRecord rec;
   rec.id = next_id_++;
   rec.key_pattern = normalize_copy(key);
+  rec.raw_key_pattern = key;
   rec.value_pattern = value;
   rec.surprise_score = surprise;
   rec.timestamp_step = step;
@@ -215,7 +216,9 @@ double ComplementaryLearningSystem::consolidate_replay(std::size_t num_replays, 
   const auto& recs = dam_.records();
   for (std::size_t i = 0; i < num_replays; ++i) {
     const std::size_t idx = static_cast<std::size_t>(rng_.next_u64() % count);
-    fe_total += pc_.learn_step(recs[idx].key_pattern, recs[idx].value_pattern, pc_lr);
+    const auto& replay_in =
+        recs[idx].raw_key_pattern.empty() ? recs[idx].key_pattern : recs[idx].raw_key_pattern;
+    fe_total += pc_.learn_step(replay_in, recs[idx].value_pattern, pc_lr);
   }
   return fe_total / static_cast<double>(num_replays);
 }

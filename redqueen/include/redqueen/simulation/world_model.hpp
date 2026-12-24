@@ -143,6 +143,7 @@ class LatentWorldModel final : public arch::ISimulationEngine {
                          const math::Vector& next_obs, double reward);
   bool is_mode_dimension(std::size_t dim) const noexcept;
   bool has_mode_transition_between(const math::Vector& a, const math::Vector& b) const noexcept;
+  bool goal_mode_satisfied(const math::Vector& obs, const math::Vector& goal_obs) const noexcept;
   double estimate_point_risk(const math::Vector& pt) const noexcept;
   double estimate_segment_risk(const math::Vector& a, const math::Vector& b,
                                std::size_t samples = 9) const noexcept;
@@ -156,6 +157,13 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   double reward_std() const noexcept;
   double reward_model_mse() const noexcept { return ema_reward_mse_; }
   bool has_hazard_samples() const noexcept { return !hazard_samples_.empty(); }
+  bool has_obs_stats() const noexcept { return has_obs_stats_; }
+  double obs_min_bound(std::size_t d) const noexcept {
+    return (has_obs_stats_ && d < obs_min_.size()) ? obs_min_[d] : -1.5;
+  }
+  double obs_max_bound(std::size_t d) const noexcept {
+    return (has_obs_stats_ && d < obs_max_.size()) ? obs_max_[d] : 1.5;
+  }
 
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
@@ -241,6 +249,14 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   math::Matrix rls_W_;
   math::Matrix rls_P_;
   std::size_t rls_updates_ = 0;
+  std::size_t dyn_feat_dim_ = 0;
+  math::Matrix dyn_W_;
+  math::Matrix dyn_P_;
+  std::size_t dyn_updates_ = 0;
+  double dyn_pred_mse_ema_ = 1.0;
+  bool has_dyn_pred_mse_ = false;
+  double rssm_obs_mse_ema_ = 1.0;
+  bool has_rssm_obs_mse_ = false;
   std::vector<TransitionNode> graph_nodes_;
   std::vector<TransitionEdge> graph_edges_;
   std::vector<std::vector<std::size_t>> graph_adj_;

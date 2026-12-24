@@ -168,7 +168,7 @@ double PredictiveCodingNetwork::learn_step(const math::Vector& input, const math
   for (std::size_t l = 0; l < top; ++l) {
     math::clip_norm(eps_[l].span(), cfg_.max_grad_norm);
     if (cfg_.weight_decay > 0.0) {
-      const double decay_factor = 1.0 - lr * cfg_.weight_decay;
+      const double decay_factor = std::max(0.0, 1.0 - lr * cfg_.weight_decay);
       for (std::size_t i = 0; i < weights_[l].size(); ++i) {
         weights_[l].data()[i] *= decay_factor;
       }

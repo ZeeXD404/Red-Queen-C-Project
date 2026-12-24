@@ -6,6 +6,7 @@
 #include "redqueen/neural/eprop_rnn.hpp"
 #include "redqueen/neural/predictive_coding.hpp"
 #include "redqueen/reasoning/math_processor.hpp"
+#include "redqueen/reasoning/mechanism_synthesizer.hpp"
 #include "redqueen/simulation/world_model.hpp"
 
 #include <cassert>
@@ -889,6 +890,188 @@ void test_dynamic_objective_attribution_and_counterfactual() {
             << ", cf_valid=" << cf_valid_cnt << ")\n";
 }
 
+void test_submechanism_dedup_and_multihead_tostring() {
+  reasoning::MechanismSynthesizer synth;
+
+  // Build multi-head graph: 0.25 + 1.5*sin(x0) + (-0.5)*(x0*x1)
+  reasoning::ComputationGraph g0;
+  g0.arity = 2;
+  g0.bias = 0.25;
+  reasoning::CompNode n_x0;
+  n_x0.op = reasoning::CompOp::Input;
+  n_x0.input_idx = 0;
+  reasoning::CompNode n_x1;
+  n_x1.op = reasoning::CompOp::Input;
+  n_x1.input_idx = 1;
+  reasoning::CompNode n_sin;
+  n_sin.op = reasoning::CompOp::Sin;
+  n_sin.inputs = {{0, -1, -1, -1}};
+  n_sin.num_inputs = 1;
+  reasoning::CompNode n_mul;
+  n_mul.op = reasoning::CompOp::Mul;
+  n_mul.inputs = {{0, 1, -1, -1}};
+  n_mul.num_inputs = 2;
+  g0.nodes = {n_x0, n_x1, n_sin, n_mul};
+  g0.output_nodes = {2, 3};
+  g0.output_weights = {1.5, -0.5};
+
+  const int id0 = synth.extract_submechanism(g0, 0.01, "unit_g0");
+  assert(id0 == 0);
+  assert(synth.sub_mechanisms().size() == 1);
+  const std::string desc0 = synth.sub_mechanisms()[0].to_string(&synth.sub_mechanisms());
+  assert(desc0.find("sin(") != std::string::npos);
+  assert(desc0.find('*') != std::string::npos);
+  assert(desc0.find("0.25") != std::string::npos);
+
+  // Exact structural duplicate must be rejected even though it would get name "SM1"
+  const int id0_dup = synth.extract_submechanism(g0, 0.01, "unit_g0_dup");
+  assert(id0_dup == -1);
+  assert(synth.sub_mechanisms().size() == 1);
+
+  // Structurally distinct graph must be accepted as id 1
+  reasoning::ComputationGraph g1 = g0;
+  g1.nodes[2].op = reasoning::CompOp::Cos;
+  const int id1 = synth.extract_submechanism(g1, 0.02, "unit_g1");
+  assert(id1 == 1);
+  assert(synth.sub_mechanisms().size() == 2);
+
+  std::cout << "[PASS] SubMechanism dedup & multi-head to_string (" << desc0 << ")\n";
+}
+
+void test_world_model_anchoring_dyn_and_goal_mode() {
+  simulation::WorldModelConfig cfg;
+  cfg.obs_dim = 5;  // [x, y, vx, vy, mode]
+  cfg.action_dim = 2;
+  cfg.det_dim = 16;
+  cfg.stoch_dim = 8;
+  cfg.seed = 202699ULL;
+  simulation::LatentWorldModel wm(cfg);
+
+  math::DeterministicRng rng(202699ULL);
+  constexpr double dt = 0.1;
+
+  for (int ep = 0; ep < 180; ++ep) {
+    math::Vector s(5, 0.0);
+    s[0] = rng.uniform(-1.0, 1.0);
+    s[1] = rng.uniform(-1.0, 1.0);
+    s[4] = (ep % 3 == 0) ? 1.0 : 0.0;
+    const math::Vector init_obs = s;
+
+    std::vector<math::Vector> actions;
+    std::vector<math::Vector> obs_seq;
+    std::vector<double> rew_seq;
+    for (int t = 0; t < 12; ++t) {
+      math::Vector a(2, 0.0);
+      a[0] = rng.uniform(-1.0, 1.0);
+      a[1] = rng.uniform(-1.0, 1.0);
+      math::Vector next(5, 0.0);
+      next[2] = 0.65 * s[2] + 0.35 * a[0];
+      next[3] = 0.65 * s[3] + 0.35 * a[1];
+      next[0] = std::clamp(s[0] + 0.25 * next[2], -1.6, 1.6);
+      next[1] = std::clamp(s[1] + 0.25 * next[3], -1.6, 1.6);
+      next[4] = (t == 6 && ep % 4 == 0) ? (1.0 - s[4]) : s[4];
+      double r = -std::sqrt(next[0] * next[0] + next[1] * next[1]);
+      if (t == 5 && ep < 10) r = -4.5;  // Inject rare hazard sample
+      actions.push_back(a);
+      obs_seq.push_back(next);
+      rew_seq.push_back(r);
+      s = next;
+    }
+    wm.learn_trajectory(init_obs, actions, obs_seq, rew_seq, dt, 0.008);
+  }
+
+  assert(wm.is_mode_dimension(4));
+  assert(wm.has_hazard_samples());
+
+  math::Vector cur_obs(5, 0.0);
+  cur_obs[0] = -0.3;
+  cur_obs[1] = -0.2;
+  cur_obs[4] = 0.0;
+  math::Vector goal_ambig(5, 0.0);
+  goal_ambig[0] = 0.4;
+  goal_ambig[1] = 0.4;
+  goal_ambig[4] = 0.5;
+  math::Vector goal_strict = goal_ambig;
+  goal_strict[4] = 1.0;
+  assert(wm.goal_mode_satisfied(cur_obs, goal_ambig));
+  assert(!wm.goal_mode_satisfied(cur_obs, goal_strict));
+  cur_obs[4] = 1.0;
+  assert(wm.goal_mode_satisfied(cur_obs, goal_strict));
+
+  // Validate t=0 anchoring + open-loop RSSM imagination and dyn_W_-assisted CEM planning
+  wm.reset_state();
+  math::Vector start_obs(5, 0.0);
+  start_obs[0] = -0.2;
+  start_obs[1] = 0.1;
+  start_obs[4] = 0.0;
+  wm.observe_initial(start_obs);
+  std::vector<math::Vector> test_actions;
+  math::Vector true_s = start_obs;
+  for (int t = 0; t < 4; ++t) {
+    math::Vector a(2, 0.0);
+    a[0] = 0.6;
+    a[1] = -0.4;
+    test_actions.push_back(a);
+    true_s[2] = 0.65 * true_s[2] + 0.35 * a[0];
+    true_s[3] = 0.65 * true_s[3] + 0.35 * a[1];
+    true_s[0] = std::clamp(true_s[0] + 0.25 * true_s[2], -1.6, 1.6);
+    true_s[1] = std::clamp(true_s[1] + 0.25 * true_s[3], -1.6, 1.6);
+  }
+  const math::Vector img = wm.imagine_observation(test_actions, dt);
+  const double rssm_err = std::hypot(img[0] - true_s[0], img[1] - true_s[1]);
+  assert(rssm_err < 0.60);
+
+  math::Vector plan_fin;
+  math::Vector target_goal(5, 0.0);
+  target_goal[0] = 0.3;
+  target_goal[1] = -0.1;
+  target_goal[4] = 0.5;
+  const auto plan = wm.plan_cem_toward_goal(target_goal, 6.0, 6, 48, 8, 4, -1.0, 1.0, dt,
+                                            nullptr, &plan_fin, 0.1, false);
+  assert(plan.size() == 6);
+  const double dyn_plan_err = std::hypot(plan_fin[0] - target_goal[0], plan_fin[1] - target_goal[1]);
+  assert(dyn_plan_err < 0.25);
+
+  std::cout << "[PASS] WorldModel anchoring/dyn_W_/goal_mode (rssm_err=" << rssm_err
+            << ", dyn_plan_err=" << dyn_plan_err << ")\n";
+}
+
+void test_working_memory_salience_and_rep_gating() {
+  memory::WorkingMemory wm_low(2, 4, 0.96);
+  memory::WorkingMemory wm_high(2, 4, 0.96);
+  math::Vector v(4, 1.0);
+  wm_low.write_slot(0, v, 1.0, 1.0, 0);
+  wm_high.write_slot(0, v, 1.0, 1.0, 0);
+  for (int t = 0; t < 20; ++t) {
+    wm_low.decay_step(0.005);
+    wm_high.decay_step(0.010);
+  }
+  const double sal_low = wm_low.read_slot(0).salience;
+  const double sal_high = wm_high.read_slot(0).salience;
+  assert(sal_high > sal_low);
+
+  control::AdaptiveRepConfig rcfg;
+  rcfg.raw_dim = 8;
+  rcfg.init_dim = 2;
+  rcfg.min_dim = 2;
+  rcfg.max_dim = 16;
+  rcfg.growth_residual_thresh = 0.18;
+  rcfg.seed = 202655ULL;
+  control::AdaptiveRepresentation rep(rcfg);
+  math::DeterministicRng rng(202655ULL);
+  for (int t = 0; t < 240; ++t) {
+    math::Vector noise(8, 0.0);
+    for (std::size_t d = 0; d < 8; ++d) {
+      noise[d] = rng.uniform(-1.0, 1.0);
+    }
+    rep.adapt(noise, 0.0, 0.04);
+  }
+  assert(rep.active_dim() < rcfg.max_dim);
+  std::cout << "[PASS] WorkingMemory salience & AdaptiveRep gating (sal_low=" << sal_low
+            << ", sal_high=" << sal_high << ", noise_active_dim=" << rep.active_dim() << "/"
+            << rcfg.max_dim << ")\n";
+}
+
 }  // namespace
 
 int main() {
@@ -909,6 +1092,9 @@ int main() {
   test_mechanism_synthesizer_causal_and_snapshot_immutability();
   test_world_model_rls_nonstationary_drift();
   test_dynamic_objective_attribution_and_counterfactual();
+  test_submechanism_dedup_and_multihead_tostring();
+  test_world_model_anchoring_dyn_and_goal_mode();
+  test_working_memory_salience_and_rep_gating();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
   std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes

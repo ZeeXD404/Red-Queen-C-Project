@@ -187,8 +187,9 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
     const double mod = -lr_rec * learning_sig_[j];
     double* w_in_row = W_in_.row_ptr(j);
     const double* e_in_row = e_in_.row_ptr(j);
+    const double decay_in = std::max(0.0, 1.0 - lr_rec * cfg_.weight_decay);
     for (std::size_t i = 0; i < I; ++i) {
-      w_in_row[i] = w_in_row[i] * (1.0 - lr_rec * cfg_.weight_decay) + mod * e_in_row[i];
+      w_in_row[i] = w_in_row[i] * decay_in + mod * e_in_row[i];
     }
     double* w_rec_row = W_rec_.row_ptr(j);
     const double* e_rec_row = e_rec_.row_ptr(j);
@@ -197,7 +198,7 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
     for (std::size_t k = 0; k < H; ++k) {
       if (j != k && mask_row[k] >= 0.5) {
         const double dw = mod * e_rec_row[k];
-        w_rec_row[k] = w_rec_row[k] * (1.0 - lr_rec * cfg_.weight_decay) + dw;
+        w_rec_row[k] = w_rec_row[k] * decay_in + dw;
         util_row[k] = 0.96 * util_row[k] + 0.04 * (std::abs(w_rec_row[k]) + 2.0 * std::abs(dw));
       }
     }

@@ -25,11 +25,10 @@ double dot(std::span<const double> a, std::span<const double> b) {
   if (a.size() != b.size()) {
     throw std::invalid_argument("dot: dimension mismatch");
   }
+#if defined(__AVX2__)
   const std::size_t n = a.size();
   const double* pa = a.data();
   const double* pb = b.data();
-
-#if defined(__AVX2__)
   __m256d acc = _mm256_setzero_pd();
   std::size_t i = 0;
   for (; i + 4 <= n; i += 4) {

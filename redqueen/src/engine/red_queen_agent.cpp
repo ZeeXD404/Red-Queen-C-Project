@@ -1086,7 +1086,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       if (dobj.composite_score > 0.05) {
         ++dobj.action_impact_count;
         const double drive = std::clamp(dobj.composite_score, 0.15, 1.20);
-        obj_lr_boost += (dobj.prof_lr_scale - 1.0) * drive;
+        if ((err_fast_ema_ > err_slow_ema_ * 0.98) || out.hypothesis_falsified) {
+          obj_lr_boost += (dobj.prof_lr_scale - 1.0) * drive;
+        }
         obj_replay_boost += dobj.prof_replay_boost * drive;
         obj_hyp_urgency += dobj.prof_hyp_urgency * drive;
         if (dobj.prof_explore_scale > 1.0) {
@@ -1160,8 +1162,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   double post_neural_step_mse = pre_neural_step_mse;
 
   // (a) Plasticity pathway modulated by g_pred & g_replay + topology routing
-  const double wm_decay_rate = 0.01 * (1.0 - 0.5 * g_mem) * std::clamp(1.0 - 0.25 * topo_mod[3], 0.5, 1.5);
-  working_memory_.decay_step(wm_decay_rate);
+  const double wm_maintain_boost =
+      0.01 * (0.5 + 0.5 * g_mem) * std::clamp(1.0 + 0.25 * topo_mod[3], 0.5, 1.5);
+  working_memory_.decay_step(wm_maintain_boost);
   if (has_ext_target && input.enable_plasticity && out.base_cycle.plasticity.learning_rate > 0.0 &&
       g_pred > 0.12) {
     const double eff_lr = out.base_cycle.plasticity.learning_rate * (0.4 + 0.8 * g_pred) *
@@ -1929,7 +1932,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
     } else {
       if (has_prev_goal_dist_) {
-        if (goal_dist_now > prev_goal_dist_ - 0.025 || sharp_neg_reward) {
+        if (goal_dist_now >= 0.28 && (goal_dist_now > prev_goal_dist_ - 0.025 || sharp_neg_reward)) {
           ++goal_stagnation_steps_;
         } else {
           goal_stagnation_steps_ = 0;
@@ -1944,7 +1947,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     const double direct_goal_risk_now =
         world_model_.estimate_segment_risk(input.observation, input.goal_obs, 7);
     const bool near_clear_goal = (goal_dist_now < 0.72) && (direct_goal_risk_now < 0.5) &&
-                                 !world_model_.has_mode_transition_between(input.observation, input.goal_obs);
+                                 world_model_.goal_mode_satisfied(input.observation, input.goal_obs);
     if (near_clear_goal && has_active_subgoal_ && !active_subgoal_is_switch_) {
       has_active_subgoal_ = false;
       active_subgoal_is_switch_ = false;
@@ -1959,7 +1962,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       const bool should_replan =
           input.allow_autonomous_subgoals && !has_active_subgoal_ && !near_clear_goal &&
           subgoal_replans_ < 6 &&
-          (new_goal_episode || goal_stagnation_steps_ >= 4 || sharp_neg_reward);
+          (new_goal_episode || (goal_dist_now >= 0.28 && (goal_stagnation_steps_ >= 4 || sharp_neg_reward)));
       if (should_replan) {
         ++subgoal_replans_;
         bool graph_said_direct_clear = false;

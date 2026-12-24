@@ -48,6 +48,10 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   b_dec_obs_ = math::Vector(cfg_.obs_dim, 0.0);
   W_dec_rew1_ = math::Matrix::xavier_normal(kRewardHiddenDim, lat_dim, rng_);
   b_dec_rew1_ = math::Vector(kRewardHiddenDim, 0.0);
+  for (std::size_t i = 0; i < kRewardHiddenDim; ++i) {
+    b_dec_rew1_[i] =
+        -1.2 + 2.4 * static_cast<double>(i) / static_cast<double>(kRewardHiddenDim - 1);
+  }
   w_dec_rew2_ = math::Vector(kRewardHiddenDim, 0.0);
   for (std::size_t i = 0; i < kRewardHiddenDim; ++i) {
     w_dec_rew2_[i] = rng_.normal(0.0, 1.0 / std::sqrt(static_cast<double>(kRewardHiddenDim)));
@@ -76,6 +80,11 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   rls_P_ = math::Matrix(rls_feat_dim_, rls_feat_dim_, 0.0);
   for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 5.0;
   rls_updates_ = 0;
+  dyn_feat_dim_ = 1 + 2 * cfg_.obs_dim + cfg_.action_dim;
+  dyn_W_ = math::Matrix(cfg_.obs_dim, dyn_feat_dim_, 0.0);
+  dyn_P_ = math::Matrix(dyn_feat_dim_, dyn_feat_dim_, 0.0);
+  for (std::size_t i = 0; i < dyn_feat_dim_; ++i) dyn_P_(i, i) = 5.0;
+  dyn_updates_ = 0;
 }
 
 void LatentWorldModel::reset_state() {
@@ -190,13 +199,51 @@ void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vect
   double rew_prior = 0.0;
   compute_prior(h_, mu_prior, std_prior);
   decode_obs_and_reward(h_, mu_prior, obs_prior, rew_prior);
+  const bool use_dyn_prior =
+      has_last_sensed_obs_ && last_sensed_obs_.size() == cfg_.obs_dim &&
+      dyn_updates_ >= dyn_feat_dim_ + 8 &&
+      dyn_feat_dim_ == 1 + 2 * cfg_.obs_dim + cfg_.action_dim;
+  double w_dyn_prior = 0.0;
+  std::vector<double> dyn_phi;
+  if (use_dyn_prior) {
+    if (has_dyn_pred_mse_ && has_rssm_obs_mse_) {
+      w_dyn_prior = std::clamp(
+          rssm_obs_mse_ema_ / (rssm_obs_mse_ema_ + dyn_pred_mse_ema_ + 1e-4), 0.0, 0.88);
+    } else if (has_dyn_pred_mse_ && dyn_pred_mse_ema_ < 0.08) {
+      w_dyn_prior = 0.75;
+    }
+    if (w_dyn_prior > 0.0) {
+      dyn_phi.assign(dyn_feat_dim_, 0.0);
+      dyn_phi[0] = 1.0;
+      for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {
+        if (is_mode_dimension(i)) continue;
+        dyn_phi[1 + i] = last_sensed_obs_[i];
+        dyn_phi[1 + cfg_.obs_dim + i] = std::tanh(last_sensed_obs_[i]);
+      }
+      for (std::size_t i = 0; i < cfg_.action_dim; ++i) {
+        dyn_phi[1 + 2 * cfg_.obs_dim + i] = prev_action[i];
+      }
+    }
+  }
   for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
     if (is_mode_dimension(k)) {
       online_prior_innov_[k] = 0.0;
       online_prior_innov_sq_[k] = 0.0;
       continue;
     }
-    const double innov = std::clamp(obs[k] - obs_prior[k], -0.60, 0.60);
+    double prior_k = obs_prior[k];
+    if (w_dyn_prior > 0.0) {
+      const double* w_row = dyn_W_.row_ptr(k);
+      double dyn_next_k = 0.0;
+      for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
+        dyn_next_k += w_row[j] * dyn_phi[j];
+      }
+      if (has_obs_stats_) {
+        dyn_next_k = std::clamp(dyn_next_k, obs_min_[k] - 0.15, obs_max_[k] + 0.15);
+      }
+      prior_k = (1.0 - w_dyn_prior) * prior_k + w_dyn_prior * dyn_next_k;
+    }
+    const double innov = std::clamp(obs[k] - prior_k, -0.60, 0.60);
     online_prior_innov_[k] = 0.68 * online_prior_innov_[k] + 0.32 * innov;
     online_prior_innov_sq_[k] = 0.68 * online_prior_innov_sq_[k] + 0.32 * (innov * innov);
   }
@@ -306,6 +353,9 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   loss.reward_mse = err_rew_prior * err_rew_prior;
   ema_reward_mse_ = has_ema_reward_mse_ ? (0.85 * ema_reward_mse_ + 0.15 * loss.reward_mse) : loss.reward_mse;
   has_ema_reward_mse_ = true;
+  rssm_obs_mse_ema_ =
+      has_rssm_obs_mse_ ? (0.92 * rssm_obs_mse_ema_ + 0.08 * loss.obs_mse) : loss.obs_mse;
+  has_rssm_obs_mse_ = true;
 
   double kl = 0.0;
   for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
@@ -592,6 +642,19 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
     dh_next = std::move(d_h_prev);
     for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) dz_next[i] = d_in[i];
   }
+  {
+    // Anchor t=0 initial posterior state z_0 by autoencoding initial_obs and propagating dz_next
+    math::Vector dh0, dz0_dec;
+    accum_decode_step(h_seq[0], z_seq[0], initial_obs, rewards[0], 0.5 * inv_T, dh0, dz0_dec,
+                      nullptr, nullptr);
+    math::Vector dz0 = dz_next;
+    math::add(dz0.span(), dz0_dec.span(), dz0.span());
+    math::Vector post_in0(post_in_dim, 0.0);
+    for (std::size_t i = 0; i < cfg_.det_dim; ++i) post_in0[i] = h_seq[0][i];
+    for (std::size_t i = 0; i < cfg_.obs_dim; ++i) post_in0[cfg_.det_dim + i] = initial_obs[i];
+    math::ger(1.0, dz0.span(), post_in0.span(), dW_post_mu);
+    math::add(db_post_mu.span(), dz0.span(), db_post_mu.span());
+  }
 
   // Open-Loop Imagination Rollout Pass (Latent Overshooting, Hafner et al. 2019)
   // Trains multi-step open-loop prediction using ONLY prior transitions + actions (identical to CEM!)
@@ -639,6 +702,13 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
       dh_ol_next = std::move(d_h_prev);
       for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) dz_ol_next[i] = d_in[i];
     }
+    // Backpropagate open-loop anchor gradient into posterior encoder for z_ol[0]
+    const math::Vector& anchor_obs = (t0 == 0) ? initial_obs : observations[t0 - 1];
+    math::Vector post_in_a(post_in_dim, 0.0);
+    for (std::size_t i = 0; i < cfg_.det_dim; ++i) post_in_a[i] = h_seq[t0][i];
+    for (std::size_t i = 0; i < cfg_.obs_dim; ++i) post_in_a[cfg_.det_dim + i] = anchor_obs[i];
+    math::ger(1.0, dz_ol_next.span(), post_in_a.span(), dW_post_mu);
+    math::add(db_post_mu.span(), dz_ol_next.span(), db_post_mu.span());
   }
 
   const double denom = static_cast<double>(ol_len * num_anchors);
@@ -647,6 +717,9 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
   ema_reward_mse_ =
       has_ema_reward_mse_ ? (0.75 * ema_reward_mse_ + 0.25 * avg_loss.reward_mse) : avg_loss.reward_mse;
   has_ema_reward_mse_ = true;
+  rssm_obs_mse_ema_ =
+      has_rssm_obs_mse_ ? (0.90 * rssm_obs_mse_ema_ + 0.10 * avg_loss.obs_mse) : avg_loss.obs_mse;
+  has_rssm_obs_mse_ = true;
   avg_loss.kl_div *= inv_T;
   avg_loss.total = avg_loss.obs_mse + avg_loss.reward_mse + cfg_.kl_beta * avg_loss.kl_div;
 
@@ -1019,8 +1092,22 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
 
   const bool use_rls =
       (rls_updates_ >= rls_feat_dim_ + 4 && rls_feat_dim_ == 1 + cfg_.obs_dim + D);
+  double w_dyn_global = 0.0;
+  if (dyn_updates_ >= dyn_feat_dim_ + 8 && dyn_feat_dim_ == 1 + 2 * cfg_.obs_dim + D) {
+    if (has_dyn_pred_mse_ && has_rssm_obs_mse_) {
+      w_dyn_global = std::clamp(
+          rssm_obs_mse_ema_ / (rssm_obs_mse_ema_ + dyn_pred_mse_ema_ + 1e-4), 0.0, 0.88);
+    } else if (has_dyn_pred_mse_ && dyn_pred_mse_ema_ < 0.08) {
+      w_dyn_global = 0.75;
+    }
+  }
+  const bool use_dyn_model = (w_dyn_global > 0.0);
+  const double goal_target_risk =
+      (use_empirical_hazard && !hazard_samples_.empty()) ? estimate_point_risk(goal_obs) : 0.0;
   std::vector<double> phi_sim(rls_feat_dim_, 0.0);
+  std::vector<double> dyn_phi_sim(dyn_feat_dim_, 0.0);
   math::Vector sim_obs(cfg_.obs_dim, 0.0);
+  math::Vector dyn_sim_obs(cfg_.obs_dim, 0.0);
 
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
@@ -1029,8 +1116,11 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
       if (has_last_sensed_obs_ && last_sensed_obs_.size() == cfg_.obs_dim) {
         std::copy(last_sensed_obs_.span().begin(), last_sensed_obs_.span().end(),
                   sim_obs.span().begin());
+        std::copy(last_sensed_obs_.span().begin(), last_sensed_obs_.span().end(),
+                  dyn_sim_obs.span().begin());
       } else {
         sim_obs.zero();
+        dyn_sim_obs.zero();
       }
       double score = 0.0;
       double step_disc = 1.0;
@@ -1059,7 +1149,23 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
             phi_sim[1 + cfg_.obs_dim + i] = pop[c].actions[t][i];
           }
         }
+        if (use_dyn_model) {
+          dyn_phi_sim[0] = 1.0;
+          for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {
+            if (is_mode_dimension(i)) {
+              dyn_phi_sim[1 + i] = 0.0;
+              dyn_phi_sim[1 + cfg_.obs_dim + i] = 0.0;
+            } else {
+              dyn_phi_sim[1 + i] = dyn_sim_obs[i];
+              dyn_phi_sim[1 + cfg_.obs_dim + i] = std::tanh(dyn_sim_obs[i]);
+            }
+          }
+          for (std::size_t i = 0; i < D; ++i) {
+            dyn_phi_sim[1 + 2 * cfg_.obs_dim + i] = pop[c].actions[t][i];
+          }
+        }
         double dist_sq = 0.0;
+        double goal_space_sq = 0.0;
         math::Vector anchored_obs(cfg_.obs_dim, 0.0);
         for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
           double dyn_corr = innov_corr_vec[k];
@@ -1072,17 +1178,41 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
             rls_step = std::clamp(rls_step, -0.22, 0.22);
             dyn_corr += 0.50 * innov_snr_vec[k] * rls_step;
           }
-          const double anchored_k = obs_hat[k] + obs_offset[k] + dyn_corr;
+          const double base_k = obs_hat[k] + obs_offset[k] + dyn_corr;
+          double anchored_k = base_k;
+          if (use_dyn_model && !is_mode_dimension(k)) {
+            const double* dw_row = dyn_W_.row_ptr(k);
+            double dyn_next_k = 0.0;
+            for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
+              dyn_next_k += dw_row[j] * dyn_phi_sim[j];
+            }
+            if (has_obs_stats_) {
+              dyn_next_k = std::clamp(dyn_next_k, obs_min_[k] - 0.15, obs_max_[k] + 0.15);
+            }
+            dyn_sim_obs[k] = dyn_next_k;
+            anchored_k = (1.0 - w_dyn_global) * base_k + w_dyn_global * dyn_next_k;
+          } else {
+            dyn_sim_obs[k] = obs_hat[k];
+          }
           anchored_obs[k] = is_mode_dimension(k) ? obs_hat[k] : anchored_k;
           if (dim_w[k] <= 0.0) continue;
           const double diff = anchored_k - goal_obs[k];
           dist_sq += dim_w[k] * diff * diff;
+          if (dim_w[k] > 0.5) {
+            goal_space_sq += diff * diff;
+          }
         }
-        const double emp_haz =
-            (use_empirical_hazard && !hazard_samples_.empty()) ? estimate_point_risk(anchored_obs)
-                                                               : 0.0;
+        double emp_haz = 0.0;
+        if (use_empirical_hazard && !hazard_samples_.empty()) {
+          const double raw_haz = estimate_point_risk(anchored_obs);
+          const double target_tol =
+              (goal_target_risk > 0.05)
+                  ? (goal_target_risk * std::exp(-goal_space_sq / (2.0 * 0.42 * 0.42)))
+                  : 0.0;
+          emp_haz = std::max(0.0, raw_haz - target_tol);
+        }
         std::copy(anchored_obs.span().begin(), anchored_obs.span().end(), sim_obs.span().begin());
-        score += step_disc * (reward_weight * r_hat - 3.4 * emp_haz - goal_weight * dist_sq);
+        score += step_disc * (reward_weight * r_hat - 4.2 * emp_haz - goal_weight * dist_sq);
         step_disc *= 0.94;
       }
       for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
@@ -1193,6 +1323,24 @@ bool LatentWorldModel::has_mode_transition_between(const math::Vector& a,
   return false;
 }
 
+bool LatentWorldModel::goal_mode_satisfied(const math::Vector& obs,
+                                           const math::Vector& goal_obs) const noexcept {
+  if (obs.size() != cfg_.obs_dim || goal_obs.size() != cfg_.obs_dim) return true;
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    if (!is_mode_dimension(d)) continue;
+    const double span_d = obs_max_[d] - obs_min_[d];
+    if (span_d <= 0.25) continue;
+    const double lo_dist = std::abs(goal_obs[d] - obs_min_[d]);
+    const double hi_dist = std::abs(goal_obs[d] - obs_max_[d]);
+    const bool ambig = (lo_dist > 0.25 * span_d && hi_dist > 0.25 * span_d);
+    if (ambig) continue;
+    if (std::abs(obs[d] - goal_obs[d]) > 0.35 * span_d) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool LatentWorldModel::modes_differ(const math::Vector& a, const math::Vector& b) const noexcept {
   return has_mode_transition_between(a, b);
 }
@@ -1285,6 +1433,73 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
   update_obs_stats(next_obs, &prev_obs);
   ++trans_cnt_;
 
+  // Prequentially score and RLS-update persistent continuous transition predictor dyn_W_
+  if (dyn_feat_dim_ == 1 + 2 * cfg_.obs_dim + cfg_.action_dim &&
+      !has_mode_transition_between(prev_obs, next_obs)) {
+    std::vector<double> dphi(dyn_feat_dim_, 0.0);
+    dphi[0] = 1.0;
+    for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {
+      if (is_mode_dimension(i)) continue;
+      dphi[1 + i] = prev_obs[i];
+      dphi[1 + cfg_.obs_dim + i] = std::tanh(prev_obs[i]);
+    }
+    for (std::size_t i = 0; i < cfg_.action_dim; ++i) {
+      dphi[1 + 2 * cfg_.obs_dim + i] = action[i];
+    }
+
+    double step_sq_err = 0.0;
+    std::size_t step_dims = 0;
+    for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+      if (is_mode_dimension(k)) continue;
+      const double* w_row = dyn_W_.row_ptr(k);
+      double pred = 0.0;
+      for (std::size_t j = 0; j < dyn_feat_dim_; ++j) pred += w_row[j] * dphi[j];
+      const double e = next_obs[k] - pred;
+      step_sq_err += e * e;
+      ++step_dims;
+    }
+    if (dyn_updates_ >= 4 && step_dims > 0) {
+      const double step_mse = step_sq_err / static_cast<double>(step_dims);
+      dyn_pred_mse_ema_ = has_dyn_pred_mse_ ? (0.94 * dyn_pred_mse_ema_ + 0.06 * step_mse) : step_mse;
+      has_dyn_pred_mse_ = true;
+    }
+
+    constexpr double kDynLam = 0.999;
+    std::vector<double> Pphi(dyn_feat_dim_, 0.0);
+    double denom = kDynLam;
+    for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
+      double s = 0.0;
+      const double* p_row = dyn_P_.row_ptr(i);
+      for (std::size_t j = 0; j < dyn_feat_dim_; ++j) s += p_row[j] * dphi[j];
+      Pphi[i] = s;
+      denom += dphi[i] * s;
+    }
+    if (denom > 1e-8) {
+      const double inv_den = 1.0 / denom;
+      for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+        if (is_mode_dimension(k)) continue;
+        double* w_row = dyn_W_.row_ptr(k);
+        double pred = 0.0;
+        for (std::size_t j = 0; j < dyn_feat_dim_; ++j) pred += w_row[j] * dphi[j];
+        const double err = std::clamp(next_obs[k] - pred, -2.5, 2.5);
+        for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
+          w_row[j] = std::clamp(w_row[j] + (Pphi[j] * inv_den) * err, -6.0, 6.0);
+        }
+      }
+      const double inv_lam = 1.0 / kDynLam;
+      for (std::size_t i = 0; i < dyn_feat_dim_; ++i) {
+        double* p_row = dyn_P_.row_ptr(i);
+        const double gi = Pphi[i] * inv_den;
+        for (std::size_t j = 0; j < dyn_feat_dim_; ++j) {
+          p_row[j] = (p_row[j] - gi * Pphi[j]) * inv_lam;
+        }
+        if (p_row[i] < 1e-5) p_row[i] = 1e-5;
+        if (p_row[i] > 10.0) p_row[i] = 10.0;
+      }
+      ++dyn_updates_;
+    }
+  }
+
   // Online reward statistics (Welford)
   ++rew_cnt_;
   const double dr = reward - rew_mean_;
@@ -1315,7 +1530,8 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
 
   // Record sharp negative-reward observations as empirical hazard points (mode-aware!)
   const double r_std = reward_std();
-  const bool is_hazard = (rew_cnt_ >= 20 && reward < rew_mean_ - 1.5 * r_std) || (reward < -2.2);
+  const bool is_hazard =
+      (rew_cnt_ >= 20) ? (reward < rew_mean_ - 0.65 * r_std && reward < -2.6) : (reward < -3.0);
   if (is_hazard) {
     const double pen = std::max(0.5, rew_mean_ - reward);
     // Midpoint captures the crossing region where penalty was incurred
@@ -1369,7 +1585,7 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
     bool merged_sw = false;
     for (auto& sc : switch_clusters_) {
       if (!modes_differ(sc.target_centroid, next_obs) &&
-          continuous_dist(sc.target_centroid, next_obs, true) < 0.90) {
+          continuous_dist(sc.target_centroid, next_obs, true) < 1.25) {
         ++sc.count;
         const double a = 1.0 / static_cast<double>(sc.count);
         for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
@@ -1761,7 +1977,7 @@ LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(
       const SwitchCluster* best_sc = nullptr;
       for (const auto& sc : switch_clusters_) {
         if (!modes_differ(sc.target_centroid, e.switch_target_obs) &&
-            continuous_dist(sc.target_centroid, e.switch_target_obs, true) < 0.90 &&
+            continuous_dist(sc.target_centroid, e.switch_target_obs, true) < 1.25 &&
             sc.count > best_cnt) {
           best_cnt = sc.count;
           best_sc = &sc;

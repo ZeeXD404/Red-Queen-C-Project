@@ -67,6 +67,7 @@ struct WorkingMemorySlot {
 struct EpisodicRecord {
   std::uint64_t id = 0;
   math::Vector key_pattern;
+  math::Vector raw_key_pattern;
   math::Vector value_pattern;
   double surprise_score = 0.0;
   std::uint64_t timestamp_step = 0;

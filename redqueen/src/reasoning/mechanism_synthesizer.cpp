@@ -920,37 +920,55 @@ ComputationGraph prune_noncausal_nodes(const ComputationGraph& g,
       if (changed) continue;
     }
 
-    // 2) Try bypassing each intermediate non-input node to its primary child input[0]
+    // 2) Try bypassing each intermediate non-input node to any valid input slot (skip Gate condition slot 0)
     for (std::size_t i = 0; i < cur.nodes.size(); ++i) {
       const auto& n = cur.nodes[i];
-      if (n.op == CompOp::Input || n.op == CompOp::Const || n.num_inputs == 0 || n.inputs[0] < 0) {
+      if (n.op == CompOp::Input || n.op == CompOp::Const || n.num_inputs == 0) {
         continue;
       }
-      const int bypass_to = n.inputs[0];
-      ComputationGraph trial = cur;
-      for (std::size_t j = i + 1; j < trial.nodes.size(); ++j) {
-        for (std::size_t k = 0; k < trial.nodes[j].num_inputs; ++k) {
-          if (trial.nodes[j].inputs[k] == static_cast<int>(i)) {
-            trial.nodes[j].inputs[k] = bypass_to;
+      const std::size_t start_slot = (n.op == CompOp::Gate) ? 1 : 0;
+      for (std::size_t slot = start_slot; slot < n.num_inputs; ++slot) {
+        const int bypass_to = n.inputs[slot];
+        if (bypass_to < 0) continue;
+        ComputationGraph trial = cur;
+        for (std::size_t j = i + 1; j < trial.nodes.size(); ++j) {
+          for (std::size_t k = 0; k < trial.nodes[j].num_inputs; ++k) {
+            if (trial.nodes[j].inputs[k] == static_cast<int>(i)) {
+              trial.nodes[j].inputs[k] = bypass_to;
+            }
           }
         }
+        for (int& o : trial.output_nodes) {
+          if (o == static_cast<int>(i)) o = bypass_to;
+        }
+        trial = compact_graph(trial);
+        double tkf = 0.0, tsh = 0.0, ttr = 0.0;
+        MechanismSynthesizer::compute_dual_cv(trial, xs, ys, lib, tkf, tsh, ttr);
+        const double tdual = 0.55 * tkf + 0.45 * tsh;
+        if (std::isfinite(tdual) && tdual <= io_dual_score * 1.005 + 1e-6) {
+          cur = std::move(trial);
+          io_dual_score = tdual;
+          changed = true;
+          break;
+        }
       }
-      for (int& o : trial.output_nodes) {
-        if (o == static_cast<int>(i)) o = bypass_to;
-      }
-      trial = compact_graph(trial);
-      double tkf = 0.0, tsh = 0.0, ttr = 0.0;
-      MechanismSynthesizer::compute_dual_cv(trial, xs, ys, lib, tkf, tsh, ttr);
-      const double tdual = 0.55 * tkf + 0.45 * tsh;
-      if (std::isfinite(tdual) && tdual <= io_dual_score * 1.005 + 1e-6) {
-        cur = std::move(trial);
-        io_dual_score = tdual;
-        changed = true;
-        break;
-      }
+      if (changed) break;
     }
   }
   return cur;
+}
+
+std::string submech_structural_signature(const SubMechanism& sm,
+                                         const std::vector<SubMechanism>* lib) {
+  char buf[48];
+  std::snprintf(buf, sizeof(buf), "A%zu|%.4g", sm.arity, sm.bias);
+  std::string s(buf);
+  for (std::size_t m = 0; m < sm.output_nodes.size(); ++m) {
+    const double w = (m < sm.output_weights.size()) ? sm.output_weights[m] : 1.0;
+    std::snprintf(buf, sizeof(buf), " + %.4g*", w);
+    s += std::string(buf) + node_desc(sm.nodes, sm.output_nodes[m], lib, 0);
+  }
+  return s;
 }
 
 }  // namespace
@@ -963,8 +981,16 @@ double SubMechanism::eval(const double* args,
 }
 
 std::string SubMechanism::to_string(const std::vector<SubMechanism>* lib) const {
-  if (output_nodes.empty()) return name + "(0)";
-  return name + "=" + node_desc(nodes, output_nodes[0], lib, 0);
+  if (output_nodes.empty()) return name + "=0";
+  char buf[48];
+  std::snprintf(buf, sizeof(buf), "%.4g", bias);
+  std::string s = name + "=" + std::string(buf);
+  for (std::size_t m = 0; m < output_nodes.size(); ++m) {
+    const double w = (m < output_weights.size()) ? output_weights[m] : 1.0;
+    std::snprintf(buf, sizeof(buf), " + %.4g*", w);
+    s += std::string(buf) + node_desc(nodes, output_nodes[m], lib, 0);
+  }
+  return s;
 }
 
 double ComputationGraph::eval(const double* xs,
@@ -1233,9 +1259,9 @@ int MechanismSynthesizer::extract_submechanism(const ComputationGraph& graph,
   sm.output_weights = comp.output_weights;
   sm.bias = comp.bias;
 
-  const std::string sig = sm.to_string(&sub_mechanisms_);
+  const std::string sig = submech_structural_signature(sm, &sub_mechanisms_);
   for (const auto& existing : sub_mechanisms_) {
-    if (existing.to_string(&sub_mechanisms_) == sig) {
+    if (submech_structural_signature(existing, &sub_mechanisms_) == sig) {
       return -1;
     }
   }

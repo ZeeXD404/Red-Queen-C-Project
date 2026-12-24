@@ -61,9 +61,9 @@ struct ExperimentFingerprint {
 
   static std::string hash_source_tree() {
     namespace fs = std::filesystem;
-    std::vector<fs::path> roots = {"include", "src", "experiments", "Makefile",
+    std::vector<fs::path> roots = {"include", "src", "experiments", "tests", "scripts", "Makefile",
                                    "redqueen/include", "redqueen/src", "redqueen/experiments",
-                                   "redqueen/Makefile"};
+                                   "redqueen/tests", "redqueen/scripts", "redqueen/Makefile"};
     std::vector<fs::path> files;
     std::error_code ec;
     for (const auto& r : roots) {
