@@ -60,7 +60,7 @@ def audit_stage7(root: pathlib.Path) -> int:
 
     mem = report.get("memory_summary", {})
     if mem.get("tracked_live_bytes", -1) != 0:
-        print(f"[AUDIT FAIL] Memory leak detected: {mem}", file=sys.stderr)
+        print(f"[AUDIT FAIL] Tracked AlignedBuffer leak detected: {mem}", file=sys.stderr)
         return 1
 
     with curves_path.open("r", encoding="utf-8") as f:
@@ -70,11 +70,14 @@ def audit_stage7(root: pathlib.Path) -> int:
         print(f"[AUDIT FAIL] Incomplete curves CSV: cats={len(curve_cats)}, rows={len(rows)}", file=sys.stderr)
         return 1
 
+    fp = report.get("fingerprint", {})
+    src_hash = fp.get("source_hash", "missing")
     total_ms = sum(float(c["compute_ms"]) for c in categories)
     print(
         f"[AUDIT PASS] All 10 categories verified ({len(rows)} curve points, "
-        f"total compute={total_ms:.2f} ms, peak_tracked={mem['tracked_peak_bytes']/1024:.1f} KB, "
-        f"VmRSS={mem['os_vm_rss_kb']} KB, live_bytes=0, exact_repro=True)"
+        f"total compute={total_ms:.2f} ms, peak_tracked_aligned={mem['tracked_peak_bytes']/1024:.1f} KB, "
+        f"VmRSS={mem['os_vm_rss_kb']} KB, tracked_aligned_live_bytes=0 (excludes STL heap), "
+        f"source_hash={src_hash}, exact_repro=True)"
     )
     return 0
 
@@ -119,7 +122,7 @@ def audit_stage11(root: pathlib.Path) -> int:
 
     mem = report.get("memory_summary", {})
     if mem.get("tracked_live_bytes", -1) != 0:
-        print(f"[AUDIT FAIL] Stage 11 memory leak detected: {mem}", file=sys.stderr)
+        print(f"[AUDIT FAIL] Stage 11 tracked AlignedBuffer leak detected: {mem}", file=sys.stderr)
         return 1
 
     with curves_path.open("r", encoding="utf-8") as f:
@@ -128,11 +131,14 @@ def audit_stage11(root: pathlib.Path) -> int:
         print("[AUDIT FAIL] Incomplete Stage 11 curves CSV", file=sys.stderr)
         return 1
 
+    fp = report.get("fingerprint", {})
+    src_hash = fp.get("source_hash", "missing")
     total_ms = sum(float(e["compute_ms"]) for e in exps)
     print(
         f"[STAGE 11 AUDIT PASS] All 8 cognitive pillars verified ({len(rows)} curve points, "
-        f"total compute={total_ms:.2f} ms, peak_tracked={mem['tracked_peak_bytes']/1024:.1f} KB, "
-        f"VmRSS={mem['os_vm_rss_kb']} KB, live_bytes=0, exact_repro=True)"
+        f"total compute={total_ms:.2f} ms, peak_tracked_aligned={mem['tracked_peak_bytes']/1024:.1f} KB, "
+        f"VmRSS={mem['os_vm_rss_kb']} KB, tracked_aligned_live_bytes=0 (excludes STL heap), "
+        f"source_hash={src_hash}, exact_repro=True)"
     )
     return 0
 

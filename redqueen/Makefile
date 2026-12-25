@@ -29,9 +29,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
+.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
 
-all: stage1 stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
+all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -42,6 +42,10 @@ $(BUILD_DIR)/obj/%.o: src/%.cpp
 $(BIN_DIR)/test_stage1_math: tests/test_stage1_math.cpp $(STAGE1_CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(STAGE1_CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage1_reliability: tests/test_stage1_reliability.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
 $(BIN_DIR)/test_stage2_contracts: tests/test_stage2_contracts.cpp $(STAGE1_CORE_OBJS)
 	@mkdir -p $(dir $@)
@@ -110,6 +114,9 @@ $(BIN_DIR)/iter2_reliability_audit: experiments/iter2_reliability_audit.cpp $(CO
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
 
+stage1_reliability: $(BIN_DIR)/test_stage1_reliability
+	./$(BIN_DIR)/test_stage1_reliability
+
 stage2: $(BIN_DIR)/test_stage2_contracts
 	./$(BIN_DIR)/test_stage2_contracts
 
@@ -166,7 +173,7 @@ sanitize:
 	$(CXX) -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
 	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/test_v2_adaptive_san
 
-test: stage1 stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage7 stage11
+test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)

@@ -152,7 +152,8 @@ void test_rssm_imagination_and_cem_planning() {
 int main() {
   test_rssm_imagination_and_cem_planning();
   const auto snap = core::MemoryTracker::instance().snapshot();
-  require(snap.tracked_live_bytes == 0, "Memory leak in Stage 6");
-  std::cout << "[PASS] Stage 6 RSSM imagination & CEM planning verified; live_bytes=0\n";
+  require(snap.tracked_live_bytes == 0, "Tracked AlignedBuffer leak in Stage 6");
+  std::cout << "[PASS] Stage 6 RSSM imagination & CEM planning verified; tracked_aligned_live_bytes=0 ("
+            << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

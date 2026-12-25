@@ -13,15 +13,25 @@
 
 namespace redqueen::core {
 
+// Tracks ONLY explicit AlignedBuffer allocations (NOT std::vector, std::string, or general STL heap).
+// Use ASan/LSan (detect_leaks=1) for full heap leak verification.
 struct MemorySnapshot {
-  std::size_t tracked_live_bytes = 0;
-  std::size_t tracked_peak_bytes = 0;
+  std::size_t tracked_live_bytes = 0;   // AlignedBuffer live bytes only (excludes STL heap)
+  std::size_t tracked_peak_bytes = 0;   // AlignedBuffer peak bytes only (excludes STL heap)
   std::size_t os_vm_rss_kb = 0;
   std::size_t os_vm_peak_kb = 0;
+  bool excludes_stl_heap = true;
+
+  static constexpr const char* tracking_scope() noexcept {
+    return "aligned_buffer_only_excludes_stl_heap";
+  }
 };
 
 class MemoryTracker {
  public:
+  static constexpr const char* tracking_scope() noexcept {
+    return "aligned_buffer_only_excludes_stl_heap";
+  }
   static MemoryTracker& instance() {
     static MemoryTracker tracker;
     return tracker;

@@ -77,6 +77,9 @@ void EpropRecurrentNetwork::step(const math::Vector& input, math::Vector& out_pr
   if (input.size() != cfg_.input_dim) {
     throw std::invalid_argument("EpropRecurrentNetwork::step: input dimension mismatch");
   }
+  if (!input.is_finite()) {
+    throw std::invalid_argument("EpropRecurrentNetwork::step: non-finite input");
+  }
   const std::size_t H = cfg_.hidden_dim;
   const std::size_t I = cfg_.input_dim;
 
@@ -174,6 +177,10 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
   if (target.size() != cfg_.output_dim) {
     throw std::invalid_argument("EpropRecurrentNetwork::learn_after_step: target dimension mismatch");
   }
+  if (!target.is_finite() || !std::isfinite(lr_rec) || lr_rec < 0.0 ||
+      !std::isfinite(lr_out) || lr_out < 0.0) {
+    throw std::invalid_argument("EpropRecurrentNetwork::learn_after_step: non-finite target or invalid lr");
+  }
   math::sub(pred_buf_.span(), target.span(), err_buf_.span());
   const double loss = 0.5 * math::dot(err_buf_.span(), err_buf_.span());
 
@@ -214,6 +221,10 @@ double EpropRecurrentNetwork::step_and_learn(const math::Vector& input, const ma
                                              bool apply_update, double lr_rec, double lr_out) {
   if (target.size() != cfg_.output_dim) {
     throw std::invalid_argument("EpropRecurrentNetwork::step_and_learn: target dimension mismatch");
+  }
+  if (!input.is_finite() || !target.is_finite() || !std::isfinite(lr_rec) || lr_rec < 0.0 ||
+      !std::isfinite(lr_out) || lr_out < 0.0) {
+    throw std::invalid_argument("EpropRecurrentNetwork::step_and_learn: non-finite input/target or invalid lr");
   }
   step(input, pred_buf_);
   if (!apply_update) {

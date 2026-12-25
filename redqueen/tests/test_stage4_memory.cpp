@@ -175,7 +175,8 @@ int main() {
   test_dam_capacity_and_noise_recall();
   test_cls_continual_learning_vs_forgetting();
   const auto snap = core::MemoryTracker::instance().snapshot();
-  require(snap.tracked_live_bytes == 0, "Memory leak in Stage 4");
-  std::cout << "[PASS] Stage 4 memory systems verified; live_bytes=0\n";
+  require(snap.tracked_live_bytes == 0, "Tracked AlignedBuffer leak in Stage 4");
+  std::cout << "[PASS] Stage 4 memory systems verified; tracked_aligned_live_bytes=0 ("
+            << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

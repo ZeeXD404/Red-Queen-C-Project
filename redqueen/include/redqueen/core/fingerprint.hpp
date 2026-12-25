@@ -59,40 +59,125 @@ struct ExperimentFingerprint {
     return fnv1a_hex(h);
   }
 
-  static std::string hash_source_tree() {
-    namespace fs = std::filesystem;
-    std::vector<fs::path> roots = {"include", "src", "experiments", "tests", "scripts", "Makefile",
-                                   "redqueen/include", "redqueen/src", "redqueen/experiments",
-                                   "redqueen/tests", "redqueen/scripts", "redqueen/Makefile"};
-    std::vector<fs::path> files;
-    std::error_code ec;
-    for (const auto& r : roots) {
-      if (!fs::exists(r, ec)) continue;
-      if (fs::is_regular_file(r, ec)) {
-        files.push_back(r);
-      } else if (fs::is_directory(r, ec)) {
-        for (fs::recursive_directory_iterator it(r, ec), end; it != end; it.increment(ec)) {
-          if (ec) break;
-          if (it->is_regular_file(ec)) files.push_back(it->path());
-        }
-      }
-      // Prefer local redqueen dir if running from inside redqueen/
-      if (r == "Makefile" && !files.empty()) break;
+  static void fnv1a_mix_u64(std::uint64_t& h, std::uint64_t val) {
+    for (int b = 0; b < 8; ++b) {
+      const char byte = static_cast<char>((val >> (b * 8)) & 0xFFULL);
+      fnv1a_mix(h, &byte, 1);
     }
-    if (files.empty()) return "unavailable";
-    std::sort(files.begin(), files.end());
-    files.erase(std::unique(files.begin(), files.end()), files.end());
+  }
+
+  static bool is_allowed_source_extension(const std::filesystem::path& p) {
+    const std::string ext = p.extension().string();
+    return ext == ".hpp" || ext == ".h" || ext == ".cpp" || ext == ".cc" ||
+           ext == ".c" || ext == ".sh" || ext == ".py" || ext == ".cmake";
+  }
+
+  static bool is_ignored_filename(const std::filesystem::path& p) {
+    const std::string name = p.filename().string();
+    if (name.empty() || name[0] == '.') return true;
+    if (name.back() == '~') return true;
+    const std::string ext = p.extension().string();
+    return ext == ".o" || ext == ".d" || ext == ".tmp" || ext == ".bak" ||
+           ext == ".swp" || ext == ".log" || ext == ".json" || ext == ".csv";
+  }
+
+  static std::filesystem::path find_project_root() {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path cur = fs::current_path(ec);
+    if (ec) return {};
+    for (int depth = 0; depth < 8; ++depth) {
+      if (fs::is_regular_file(cur / "Makefile", ec) &&
+          fs::is_directory(cur / "include" / "redqueen", ec)) {
+        return fs::canonical(cur, ec);
+      }
+      if (fs::is_regular_file(cur / "redqueen" / "Makefile", ec) &&
+          fs::is_directory(cur / "redqueen" / "include" / "redqueen", ec)) {
+        return fs::canonical(cur / "redqueen", ec);
+      }
+      if (!cur.has_parent_path() || cur == cur.parent_path()) break;
+      cur = cur.parent_path();
+    }
+    return {};
+  }
+
+  static std::string hash_directory_tree(const std::filesystem::path& base) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (base.empty() || !fs::is_directory(base, ec)) return "unavailable";
+    const fs::path canon_base = fs::canonical(base, ec);
+    if (ec) return "unavailable";
+
+    std::vector<fs::path> subdirs = {"include", "src", "experiments", "tests", "scripts"};
+    std::vector<fs::path> build_files = {"Makefile"};
+    std::vector<std::pair<std::string, fs::path>> entries;
+
+    for (const auto& bf : build_files) {
+      const fs::path p = canon_base / bf;
+      if (fs::is_regular_file(p, ec)) {
+        entries.emplace_back(bf.generic_string(), p);
+      }
+    }
+    for (const auto& sd : subdirs) {
+      const fs::path dir = canon_base / sd;
+      if (!fs::is_directory(dir, ec)) continue;
+      for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+           it != end; it.increment(ec)) {
+        if (ec) break;
+        const fs::path p = it->path();
+        const std::string fname = p.filename().string();
+        if (it->is_directory(ec)) {
+          if (!fname.empty() && (fname[0] == '.' || fname == "build" || fname == "logs")) {
+            it.disable_recursion_pending();
+          }
+          continue;
+        }
+        if (!it->is_regular_file(ec)) continue;
+        if (is_ignored_filename(p) || !is_allowed_source_extension(p)) continue;
+        const fs::path rel = fs::relative(p, canon_base, ec);
+        if (ec) continue;
+        entries.emplace_back(rel.generic_string(), p);
+      }
+    }
+    if (entries.empty()) return "unavailable";
+    std::sort(entries.begin(), entries.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    entries.erase(std::unique(entries.begin(), entries.end(),
+                              [](const auto& a, const auto& b) { return a.first == b.first; }),
+                  entries.end());
+
+    // Unambiguous length-prefixed, delimited FNV-1a-64 hash
     std::uint64_t h = 14695981039346656037ULL;
-    for (const auto& f : files) {
-      const std::string s = f.generic_string();
-      fnv1a_mix(h, s.data(), s.size());
-      std::ifstream ifs(f, std::ios::binary);
+    const char sep_zero = '\0';
+    const char sep_end = static_cast<char>(0xFF);
+    fnv1a_mix_u64(h, static_cast<std::uint64_t>(entries.size()));
+    fnv1a_mix(h, &sep_zero, 1);
+
+    for (const auto& [rel_str, full_path] : entries) {
+      const std::uint64_t path_len = static_cast<std::uint64_t>(rel_str.size());
+      fnv1a_mix_u64(h, path_len);
+      fnv1a_mix(h, &sep_zero, 1);
+      fnv1a_mix(h, rel_str.data(), rel_str.size());
+      fnv1a_mix(h, &sep_zero, 1);
+
+      const auto file_size = fs::file_size(full_path, ec);
+      const std::uint64_t content_len = ec ? 0ULL : static_cast<std::uint64_t>(file_size);
+      fnv1a_mix_u64(h, content_len);
+      fnv1a_mix(h, &sep_zero, 1);
+
+      std::ifstream ifs(full_path, std::ios::binary);
       std::array<char, 4096> buf{};
       while (ifs.read(buf.data(), static_cast<std::streamsize>(buf.size())) || ifs.gcount() > 0) {
         fnv1a_mix(h, buf.data(), static_cast<std::size_t>(ifs.gcount()));
       }
+      fnv1a_mix(h, &sep_end, 1);
     }
-    return fnv1a_hex(h) + " (" + std::to_string(files.size()) + " files)";
+    return fnv1a_hex(h) + " (" + std::to_string(entries.size()) + " files)";
+  }
+
+  static std::string hash_source_tree() {
+    const auto root = find_project_root();
+    return hash_directory_tree(root);
   }
 
   static std::string escape_json(const std::string& s) {

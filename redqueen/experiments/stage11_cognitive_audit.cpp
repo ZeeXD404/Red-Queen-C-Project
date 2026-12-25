@@ -1386,6 +1386,8 @@ std::string serialize_results(const std::vector<Stage11Result>& results,
   js << "    \"multi_seed_pass\": " << (multi_seed_ok ? "true" : "false") << "\n";
   js << "  },\n";
   js << "  \"memory_summary\": {\n";
+  js << "    \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\",\n";
+  js << "    \"excludes_stl_heap\": true,\n";
   js << "    \"tracked_live_bytes\": " << live_bytes << ",\n";
   js << "    \"tracked_peak_bytes\": " << peak_bytes << ",\n";
   js << "    \"os_vm_rss_kb\": " << rss_kb << "\n";

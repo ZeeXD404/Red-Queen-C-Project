@@ -27,6 +27,9 @@ void WorkingMemory::write_slot(std::size_t slot_idx, const math::Vector& vec, do
   if (vec.size() != slot_dim_) {
     throw std::invalid_argument("WorkingMemory::write_slot dimension mismatch");
   }
+  if (!vec.is_finite() || !std::isfinite(gate) || !std::isfinite(salience)) {
+    throw std::invalid_argument("WorkingMemory::write_slot non-finite input");
+  }
   const double g = std::clamp(gate, 0.0, 1.0);
   auto& slot = slots_[slot_idx];
   if (!slot.occupied) {
@@ -87,6 +90,9 @@ bool WorkingMemory::find_most_similar(const math::Vector& query, std::size_t& ou
                                       double& out_sim) const {
   if (query.size() != slot_dim_) {
     throw std::invalid_argument("WorkingMemory::find_most_similar dimension mismatch");
+  }
+  if (!query.is_finite()) {
+    throw std::invalid_argument("WorkingMemory::find_most_similar non-finite query");
   }
   bool found = false;
   double best_sim = -std::numeric_limits<double>::infinity();

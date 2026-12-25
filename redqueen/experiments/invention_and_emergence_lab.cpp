@@ -165,6 +165,9 @@ struct ExpResult {
   Stats random_ctrl;
   double ms = 0.0;
   bool passed = false;
+  bool structural_passed = false;
+  bool functional_passed = false;
+  std::string status = "FAIL";
   std::string metric_name;
   std::string detail;
   std::vector<double> seed_values;
@@ -292,13 +295,20 @@ ExpResult run_mechanism_invention_suite(std::vector<CurveRow>& curves) {
   res.ms = sw.elapsed_ms();
   res.metric_name = "ood_mse";
   res.seed_values = ood_full;
-  res.passed = (res.pass_rate >= 0.80) && (st_full.mean < st_lin.mean) &&
-               (st_full.mean < st_poly.mean) && (st_cv_full.mean < st_rand.mean);
+  res.structural_passed = (res.pass_rate >= 0.80) && (st_full.mean < st_lin.mean) &&
+                          (st_full.mean < st_poly.mean) && (st_cv_full.mean < st_rand.mean);
+  // Lower OOD MSE is better: full DAG must beat matched no-gate ablation to pass efficacy
+  res.functional_passed = std::isfinite(st_full.mean) && std::isfinite(st_abl.mean) &&
+                          (st_full.mean < st_abl.mean);
+  res.passed = res.structural_passed && res.functional_passed;
+  res.status = res.passed ? "PASS" : (res.structural_passed ? "PARTIAL" : "FAIL");
   std::ostringstream ds;
   ds << "full_ood=" << st_full.mean << ", cv=" << st_cv_full.mean
      << ", shell_ood=" << st_cv_shell.mean << ", no_gate_ood=" << st_abl.mean
      << ", rand_cv=" << st_rand.mean << ", lin_ood=" << st_lin.mean
      << ", poly1d_ood=" << st_poly.mean
+     << ", structural=" << (res.structural_passed ? "PASS" : "FAIL")
+     << ", functional_vs_ablation=" << (res.functional_passed ? "PASS" : "FAIL")
      << ", gates=" << total_gates << ", fanout=" << total_fanout
      << ", submech_reuses=" << total_submech;
   res.detail = ds.str();
@@ -408,6 +418,9 @@ ExpResult run_continual_submech_transfer(std::vector<CurveRow>& curves) {
   res.metric_name = "task3_ood_mse";
   res.seed_values = t3_transfer_mse;
   res.passed = (res.pass_rate >= 0.80) && (st_ret.max_v < 1e-9);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream ds;
   ds << "t3_continual=" << st_cont.mean << " vs t3_fresh_abl=" << st_fresh.mean
      << ", t1_retention_drift_max=" << st_ret.max_v
@@ -518,6 +531,9 @@ ExpResult run_shifting_constraints_and_objectives(std::vector<CurveRow>& curves)
   res.metric_name = "post_shift_tail_mse";
   res.seed_values = mse_on;
   res.passed = (res.pass_rate >= 0.80) && (st_res.mean >= 2.0);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream ds;
   ds << "tail_mse_on=" << st_on.mean << " vs no_dyn_obj_abl=" << st_off.mean
      << ", resolved_objs=" << st_res.mean << " (effective=" << st_eff.mean << ")";
@@ -652,6 +668,9 @@ ExpResult run_three_level_emergence(std::vector<CurveRow>& curves) {
   res.metric_name = "level_pass_fraction";
   res.seed_values = overall_scores;
   res.passed = (res.pass_rate >= 0.80);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream ds;
   ds << "L1_adapt_mse=" << st_l1.mean << ", L2_dyn_objs=" << st_l2.mean
      << ", L3_taskA_retention_mse=" << st_l3.mean
@@ -675,7 +694,7 @@ int main() {
   for (const auto& r : results) {
     if (r.passed) ++passed_cnt;
     total_ms += r.ms;
-    std::cout << (r.passed ? "[PASS] " : "[FAIL] ") << r.id << " [" << r.level << "]"
+    std::cout << "[" << r.status << "] " << r.id << " [" << r.level << "]"
               << " | cases=" << r.seeds << " | pass_rate=" << r.pass_rate
               << " | mean=" << r.primary.mean << " +- " << r.primary.stddev
               << " CI95=[" << r.primary.ci95_lo << ", " << r.primary.ci95_hi << "]"
@@ -700,6 +719,8 @@ int main() {
     jf << "    \"passed\": " << passed_cnt << ",\n";
     jf << "    \"total\": " << results.size() << ",\n";
     jf << "    \"total_compute_ms\": " << total_ms << ",\n";
+    jf << "    \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\",\n";
+    jf << "    \"excludes_stl_heap\": true,\n";
     jf << "    \"peak_tracked_kb\": " << (static_cast<double>(mem.tracked_peak_bytes) / 1024.0) << ",\n";
     jf << "    \"vm_rss_kb\": " << mem.os_vm_rss_kb << ",\n";
     jf << "    \"live_bytes\": " << mem.tracked_live_bytes << "\n";
@@ -714,6 +735,9 @@ int main() {
       jf << "      \"cases\": " << r.seeds << ",\n";
       jf << "      \"pass_rate\": " << r.pass_rate << ",\n";
       jf << "      \"passed\": " << (r.passed ? "true" : "false") << ",\n";
+      jf << "      \"status\": \"" << r.status << "\",\n";
+      jf << "      \"structural_passed\": " << (r.structural_passed ? "true" : "false") << ",\n";
+      jf << "      \"functional_passed\": " << (r.functional_passed ? "true" : "false") << ",\n";
       jf << "      \"mean\": " << r.primary.mean << ",\n";
       jf << "      \"stddev\": " << r.primary.stddev << ",\n";
       jf << "      \"ci95_lo\": " << r.primary.ci95_lo << ",\n";
@@ -743,7 +767,8 @@ int main() {
   std::cout << "[INVENTION & EMERGENCE LAB SUMMARY] Passed=" << passed_cnt << "/" << results.size()
             << ", TotalComputeMs=" << total_ms
             << ", PeakTrackedKB=" << (static_cast<double>(mem.tracked_peak_bytes) / 1024.0)
+            << ", Scope=" << core::MemoryTracker::tracking_scope()
             << ", VmRSS_KB=" << mem.os_vm_rss_kb
-            << ", live_bytes=" << mem.tracked_live_bytes << "\n";
+            << ", tracked_live_bytes=" << mem.tracked_live_bytes << "\n";
   return (passed_cnt == results.size() && mem.tracked_live_bytes == 0) ? 0 : 1;
 }

@@ -1,0 +1,218 @@
+{
+  "manifest_version": "1.0",
+  "iteration": 4,
+  "stage": 1,
+  "title": "Fundamental Reliability & Evaluation Integrity Reengineering",
+  "timestamp_utc": "2026-12-25T11:23:00Z",
+  "working_root": "/redqueen/",
+  "canonical_log_root": "redqueen/logs",
+  "readme_modified": false,
+  "f01_f02_implemented": false,
+  "f02_errata_document": "docs/ITERATION_3_ERRATA_F02.md",
+  "target_findings": {
+    "F-03": "RESOLVED",
+    "F-07": "RESOLVED",
+    "F-08": "RESOLVED_SCOPE_CLARIFIED",
+    "F-09": "RESOLVED",
+    "F-14": "RESOLVED",
+    "F-18": "RESOLVED"
+  },
+  "fingerprints": {
+    "before": {
+      "from_redqueen": "aecf5cfabb09a656 (58 files)",
+      "from_repo_root": "f71e36c88efbda1c (61 files)",
+      "stale_audit_manifest_json": "790cb9b488fc550e (50 files)"
+    },
+    "after": {
+      "from_redqueen": "3f8cf20869cbc42c (59 files)",
+      "from_repo_root": "3f8cf20869cbc42c (59 files)",
+      "run_full_audit_sh_python": "3f8cf20869cbc42c (59 files)",
+      "cwd_independent_verified": true,
+      "cpp_python_parity_verified": true
+    }
+  },
+  "compiler": {
+    "version": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "standard": "c++20",
+    "flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
+    "scalar_check_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mno-avx2 -Iinclude",
+    "warnings_or_errors": 0
+  },
+  "tdd_red_baseline": {
+    "test": "redqueen/tests/test_stage1_reliability.cpp",
+    "source_hash": "aecf5cfabb09a656 (58 files)",
+    "pass": 8,
+    "fail": 45,
+    "exit_code": 1
+  },
+  "changed_files": [
+    "redqueen/include/redqueen/arch/cognitive_contracts.hpp",
+    "redqueen/include/redqueen/core/memory_arena.hpp",
+    "redqueen/include/redqueen/core/fingerprint.hpp",
+    "redqueen/src/math/linalg.cpp",
+    "redqueen/src/control/cognitive_controller.cpp",
+    "redqueen/src/neural/predictive_coding.cpp",
+    "redqueen/src/neural/cfc_cell.cpp",
+    "redqueen/src/neural/eprop_rnn.cpp",
+    "redqueen/src/memory/associative_memory.cpp",
+    "redqueen/src/memory/working_memory.cpp",
+    "redqueen/src/simulation/world_model.cpp",
+    "redqueen/src/engine/red_queen_agent.cpp",
+    "redqueen/tests/test_stage1_reliability.cpp",
+    "redqueen/tests/test_stage1_math.cpp",
+    "redqueen/tests/test_stage3_neural.cpp",
+    "redqueen/tests/test_stage4_memory.cpp",
+    "redqueen/tests/test_stage5_reasoning.cpp",
+    "redqueen/tests/test_stage6_simulation.cpp",
+    "redqueen/tests/test_stage8_integration.cpp",
+    "redqueen/tests/test_v2_adaptive.cpp",
+    "redqueen/tests/test_diagnostics.cpp",
+    "redqueen/experiments/red_queen_lab.cpp",
+    "redqueen/experiments/stage11_cognitive_audit.cpp",
+    "redqueen/experiments/invention_and_emergence_lab.cpp",
+    "redqueen/experiments/open_ended_discovery_suite.cpp",
+    "redqueen/experiments/reengineering_lab.cpp",
+    "redqueen/scripts/verify_lab_logs.py",
+    "redqueen/scripts/run_full_audit.sh",
+    "redqueen/Makefile"
+  ],
+  "backup_logs_dir": "redqueen/logs/pre_iter4_stage1",
+  "unit_tests": [
+    {"command": "./redqueen/build/bin/test_stage1_math", "exit_code": 0, "status": "PASS", "notes": "SIMD/scalar max_diff=2.13163e-14, RK4 err=3.09129e-11, tracked_aligned_live_bytes=0"},
+    {"command": "scalar -mno-avx2 test_stage1_math", "exit_code": 0, "status": "PASS", "notes": "max_diff=0, tracked_aligned_live_bytes=0"},
+    {"command": "./redqueen/build/bin/test_stage1_reliability", "exit_code": 0, "status": "PASS", "notes": "pass=55 fail=0, from_parent=3f8cf20869cbc42c (59 files)"},
+    {"command": "cd redqueen && ./build/bin/test_stage1_reliability", "exit_code": 0, "status": "PASS", "notes": "pass=55 fail=0, from_redqueen=3f8cf20869cbc42c (59 files)"},
+    {"command": "cd redqueen && ./build/bin/test_stage2_contracts", "exit_code": 0, "status": "PASS"},
+    {"command": "cd redqueen && ./build/bin/test_stage3_neural", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_stage4_memory", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_stage5_reasoning", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_stage6_simulation", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_stage8_integration", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_v2_adaptive", "exit_code": 0, "status": "PASS", "notes": "tracked_aligned_live_bytes=0"},
+    {"command": "cd redqueen && ./build/bin/test_diagnostics", "exit_code": 0, "status": "PASS", "notes": "26 passed, 0 failed, tracked_aligned_live_bytes=0"}
+  ],
+  "sanitizers": {
+    "flags": "-std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer",
+    "env": "ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1",
+    "makefile_default_sanitize_note": "Makefile sanitize target still uses ASAN_OPTIONS=detect_leaks=0; standalone LSan runs below explicitly enforced detect_leaks=1",
+    "results": [
+      {"target": "test_stage1_math", "detect_leaks": 1, "exit_code": 0, "status": "PASS"},
+      {"target": "test_stage1_reliability", "detect_leaks": 1, "exit_code": 0, "status": "PASS", "notes": "pass=55 fail=0"},
+      {"target": "test_stage4_memory", "detect_leaks": 1, "exit_code": 0, "status": "PASS"},
+      {"target": "test_stage8_integration", "detect_leaks": 1, "exit_code": 0, "status": "PASS"},
+      {"target": "test_v2_adaptive", "detect_leaks": 1, "exit_code": 0, "status": "PASS"}
+    ]
+  },
+  "experiments": [
+    {
+      "name": "red_queen_lab",
+      "exit_code": 0,
+      "verifier_exit_code": 0,
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "25d9a1c79e9a6c15",
+      "passed": "10/10",
+      "compute_ms": 7302.91,
+      "exact_bit_identical": true,
+      "multi_seed_ok": true,
+      "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+      "cat08_parity_vs_pre": "0.0038004939 == 0.0038004939"
+    },
+    {
+      "name": "stage11_cognitive_audit",
+      "exit_code": 0,
+      "verifier_exit_code": 0,
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "7d7ef134dc4a2705",
+      "passed": "8/8",
+      "compute_ms": 21823.19,
+      "exact_bit_identical": true,
+      "multi_seed_ok": true,
+      "tracking_scope": "aligned_buffer_only_excludes_stl_heap"
+    },
+    {
+      "name": "invention_and_emergence_lab",
+      "exit_code": 1,
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "c4eef1cb5d62bb61",
+      "passed": "2/4",
+      "compute_ms": 8013.44,
+      "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+      "items": {
+        "exp1_genuine_mechanism_invention": {"pre_status": "PASS", "status": "PARTIAL", "passed": false, "structural_passed": true, "functional_passed": false, "mean_ood_mse": 0.349266, "baseline_lin_mse": 0.736008, "ablation_no_gate_mse": 0.299693},
+        "exp2_continual_submech_transfer": {"status": "PASS", "passed": true},
+        "exp3_conflicting_objectives_partial_obs": {"status": "PASS", "passed": true},
+        "exp4_three_level_emergence_suite": {"pre_status": "FAIL", "status": "FAIL", "passed": false, "pass_rate": 0.0, "L3_taskA_retention_mse": 1.55564}
+      }
+    },
+    {
+      "name": "open_ended_discovery_suite",
+      "exit_code": 1,
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "7b3fe38eaa0e361b",
+      "passed": "2/5",
+      "compute_ms": 34920.7,
+      "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+      "items": {
+        "test_a_novel_operator_discovery": {"status": "PASS", "passed": true},
+        "test_b_novel_representation_discovery": {"status": "PASS", "passed": true},
+        "test_c_novel_control_mechanism_discovery": {"pre_status": "PASS", "status": "PARTIAL", "passed": false, "structural_passed": true, "functional_passed": false, "tail_mse_dyn": 0.237601, "static6_ablation_mse": 0.233934},
+        "test_d_novel_objective_discovery": {"pre_status": "PASS", "status": "PARTIAL", "passed": false, "structural_passed": true, "functional_passed": false, "post_shift_mse_on": 0.419117, "off_ablation_mse": 0.418426},
+        "test_e_composite_unseen_problem": {"pre_status": "FAIL", "status": "FAIL", "passed": false, "pass_rate": 0.4, "rq_ret": -168.408, "greedy_ret": -296.054, "no_sub_abl_ret": -148.326, "failed_seeds": [9554, 9660, 9713]}
+      }
+    },
+    {
+      "name": "reengineering_lab_full",
+      "exit_code": 0,
+      "exit_code_note": "exit code checks exact_repro && tracked_live_bytes==0, not passed_experiments==total_experiments",
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "710ff254882df06b",
+      "passed": "5/7",
+      "compute_ms": 123938.0,
+      "exact_bit_identical": true,
+      "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+      "items": {
+        "exp_a_strategy_emergence": {"pre_status": "PASS", "status": "PARTIAL", "passed": false, "structural_passed": true, "functional_passed": false, "v2_util": 0.767263, "untrained_base_util": 0.313441, "no_disc_abl_util": 0.784582},
+        "exp_b_rep_growth": {"pre_status": "PASS", "status": "PARTIAL", "passed": false, "structural_passed": true, "functional_passed": false, "adapt_util": 0.332847, "fixed2D_abl_util": 0.36296},
+        "exp_c_hypothesis_discovery": {"status": "PASS", "passed": true},
+        "exp_d_autonomous_subgoals": {"status": "PASS", "passed": true},
+        "exp_e_temporal_metacognition": {"status": "PASS", "passed": true},
+        "exp_f_honest_transfer": {"status": "PASS", "passed": true},
+        "exp_g_20seeds_unseen": {"status": "PASS", "passed": true, "pass_rate": 0.95, "failed_seeds": [114]}
+      }
+    },
+    {
+      "name": "open_ended_eval",
+      "exit_code": 0,
+      "source_hash": "3f8cf20869cbc42c (59 files)",
+      "binary_hash": "b44f9d2086b5f18e",
+      "passed": "4/4",
+      "compute_ms": 22881.6,
+      "tracking_scope": "not_added_to_json_yet"
+    }
+  ],
+  "not_re_executed_in_stage1_final": [
+    {"target": "exp_stage3_lab", "status": "COMPILED_ONLY", "reason": "Compiled cleanly with -Werror; not re-run in final Stage 1 verification"},
+    {"target": "iter2_reliability_audit", "status": "COMPILED_ONLY", "reason": "Compiled cleanly with -Werror; not re-run in final Stage 1 verification"},
+    {"target": "scripts/run_full_audit.sh (full end-to-end)", "status": "BLOCKED_NOT_EXECUTED", "reason": "Python hash parity verified directly (3f8cf20869cbc42c); full end-to-end script skipped to avoid overwriting stale audit_manifest.json before review and because iter2_audit was not re-run"},
+    {"target": "LSan on heavy experiment binaries", "status": "NOT_RUN", "reason": "ASan+UBSan+LSan (detect_leaks=1) verified on 5 core/integration test binaries only"}
+  ],
+  "unresolved_findings_outside_stage1_scope": [
+    "F-01: Orphaned cls_.pc_ replay in RedQueenAgent (not changed in Stage 1)",
+    "F-02: Global active_hyp_ override & exp4 L3 benchmark design (errata written; code not changed in Stage 1)",
+    "exp1/test_c/test_d/exp_a/exp_b: Now honestly marked PARTIAL; underlying ablation underperformance remains for future cognitive stages",
+    "test_e_composite_unseen_problem: Remains FAIL (pass_rate=0.4, 3/5 seeds failed)",
+    "open_ended_eval.json: Lacks tracking_scope field (stdout prints live_bytes=0)",
+    "reengineering_lab exit code checks exact_repro && tracked_live_bytes==0 rather than passed_experiments==total_experiments",
+    "Makefile sanitize target still defaults to ASAN_OPTIONS=detect_leaks=0",
+    "redqueen/logs/audit_manifest.json remains stale snapshot (790cb9b488fc550e, 50 files); root /logs/ preserved untouched"
+  ],
+  "deliverables": [
+    "docs/ITERATION_4_STAGE1_IMPLEMENTATION_REPORT.md",
+    "docs/ITERATION_4_STAGE1_NUMERICAL_SAFETY.md",
+    "docs/ITERATION_4_STAGE1_MEMORY_ACCOUNTING.md",
+    "docs/ITERATION_4_STAGE1_PROVENANCE_REPORT.md",
+    "docs/ITERATION_4_STAGE1_BENCHMARK_INTEGRITY.md",
+    "docs/ITERATION_3_ERRATA_F02.md",
+    "logs/iteration_4_stage1_manifest.json"
+  ]
+}

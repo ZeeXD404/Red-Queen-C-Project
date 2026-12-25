@@ -21,15 +21,41 @@ void SelfEvaluator::reset() {
 
 arch::EvaluationReport SelfEvaluator::evaluate(const arch::CognitiveState& state) {
   arch::EvaluationReport report;
+  if (!state.is_valid()) {
+    report.mean_prediction_error = running_mean_err_;
+    report.calibration_error = 0.0;
+    report.surprise_spike = 0.0;
+    report.anomaly_detected = false;
+    report.state_valid = false;
+    return report;
+  }
   const double err_norm = math::l2_norm(state.error.span());
+  if (!std::isfinite(err_norm)) {
+    report.mean_prediction_error = running_mean_err_;
+    report.calibration_error = 0.0;
+    report.surprise_spike = 0.0;
+    report.anomaly_detected = false;
+    report.state_valid = false;
+    return report;
+  }
   if (count_ == 0) {
     running_mean_err_ = err_norm;
     running_var_err_ = 1e-4;
   } else {
     const double diff = err_norm - running_mean_err_;
-    running_mean_err_ = (1.0 - ema_alpha_) * running_mean_err_ + ema_alpha_ * err_norm;
-    running_var_err_ =
+    const double next_mean = (1.0 - ema_alpha_) * running_mean_err_ + ema_alpha_ * err_norm;
+    const double next_var =
         (1.0 - ema_alpha_) * running_var_err_ + ema_alpha_ * diff * diff;
+    if (!std::isfinite(next_mean) || !std::isfinite(next_var)) {
+      report.mean_prediction_error = running_mean_err_;
+      report.calibration_error = 0.0;
+      report.surprise_spike = 0.0;
+      report.anomaly_detected = false;
+      report.state_valid = false;
+      return report;
+    }
+    running_mean_err_ = next_mean;
+    running_var_err_ = next_var;
   }
   ++count_;
 
@@ -39,13 +65,22 @@ arch::EvaluationReport SelfEvaluator::evaluate(const arch::CognitiveState& state
   report.mean_prediction_error = running_mean_err_;
   report.calibration_error = std::abs(err_norm - running_mean_err_);
   report.surprise_spike = std::max(0.0, z);
-  report.anomaly_detected = (z > anomaly_z_threshold_) || !state.is_valid();
+  report.anomaly_detected = (z > anomaly_z_threshold_);
+  report.state_valid = true;
   return report;
 }
 
 arch::PlasticitySignal SelfEvaluator::suggest_plasticity(const arch::EvaluationReport& report,
                                                            double base_lr) const noexcept {
   arch::PlasticitySignal sig;
+  if (!report.state_valid || !std::isfinite(base_lr) || base_lr < 0.0 ||
+      !std::isfinite(report.surprise_spike) || !std::isfinite(report.mean_prediction_error)) {
+    sig.learning_rate = 0.0;
+    sig.neuromodulator_delta = 0.0;
+    sig.weight_decay = 0.0;
+    sig.consolidate_enabled = false;
+    return sig;
+  }
   const double boost = report.anomaly_detected ? 2.0 : (1.0 + 0.25 * std::min(report.surprise_spike, 3.0));
   sig.learning_rate = base_lr * boost;
   sig.neuromodulator_delta = report.surprise_spike;
@@ -87,6 +122,9 @@ math::Vector AdaptiveRepresentation::encode(const math::Vector& raw_input) const
   if (raw_input.size() != cfg_.raw_dim) {
     throw std::invalid_argument("AdaptiveRepresentation::encode dimension mismatch");
   }
+  if (!raw_input.is_finite()) {
+    throw std::invalid_argument("AdaptiveRepresentation::encode non-finite input");
+  }
   const math::Vector x_norm = normalize_raw(raw_input);
   math::Vector z(cfg_.max_dim, 0.0);
   for (std::size_t k = 0; k < active_dim_; ++k) {
@@ -101,6 +139,9 @@ AdaptiveRepresentation::AdaptOutcome AdaptiveRepresentation::adapt(const math::V
                                                                     double lr) {
   if (raw_input.size() != cfg_.raw_dim) {
     throw std::invalid_argument("AdaptiveRepresentation::adapt dimension mismatch");
+  }
+  if (!raw_input.is_finite() || !std::isfinite(outcome_td_signal) || !std::isfinite(lr) || lr < 0.0) {
+    throw std::invalid_argument("AdaptiveRepresentation::adapt non-finite input or invalid lr");
   }
   // 1) Online input normalization statistics (EMA after first sample)
   if (obs_count_ == 0) {

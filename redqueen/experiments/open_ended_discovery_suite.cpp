@@ -35,6 +35,9 @@ struct SuiteResult {
   double ablation_mean = 0.0;
   double elapsed_ms = 0.0;
   bool passed = false;
+  bool structural_passed = false;
+  bool functional_passed = false;
+  std::string status = "FAIL";
   std::string notes;
   std::string failures;
 };
@@ -155,6 +158,9 @@ SuiteResult run_test_a() {
   res.ablation_mean = calc_stats(mean_mse).mean;
   res.elapsed_ms = sw.elapsed_ms();
   res.passed = (res.pass_rate >= 0.80);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream n;
   n << "ood_mse=" << st.mean << " vs poly1D=" << res.baseline_mean
     << " vs const_mean=" << res.ablation_mean
@@ -253,6 +259,9 @@ SuiteResult run_test_b() {
   res.ablation_mean = calc_stats(fixed_errs).mean;
   res.elapsed_ms = sw.elapsed_ms();
   res.passed = (res.pass_rate >= 0.80);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream n;
   n << "recon_adapt=" << st.mean << " vs fixed2D=" << res.baseline_mean
     << ", final_dim=" << calc_stats(final_dims).mean;
@@ -343,12 +352,20 @@ SuiteResult run_test_c() {
   res.min_v = st.min_v;
   res.max_v = st.max_v;
   res.baseline_mean = 6.0;
+  const double dyn_mse_mean = calc_stats(adapt_mse).mean;
   res.ablation_mean = calc_stats(abl_mse).mean;
   res.elapsed_ms = sw.elapsed_ms();
-  res.passed = (res.pass_rate >= 0.80);
+  res.structural_passed = (res.pass_rate >= 0.80);
+  // Lower tail MSE is better: dynamic channels/hubs must beat static-6 ablation
+  res.functional_passed = std::isfinite(dyn_mse_mean) && std::isfinite(res.ablation_mean) &&
+                          (dyn_mse_mean < res.ablation_mean);
+  res.passed = res.structural_passed && res.functional_passed;
+  res.status = res.passed ? "PASS" : (res.structural_passed ? "PARTIAL" : "FAIL");
   std::ostringstream n;
   n << "mean_ch=" << st.mean << " (base=6), mean_hubs=" << calc_stats(hub_counts).mean
-    << ", tail_mse_dyn=" << calc_stats(adapt_mse).mean << " vs static6=" << res.ablation_mean;
+    << ", tail_mse_dyn=" << dyn_mse_mean << " vs static6=" << res.ablation_mean
+    << ", structural=" << (res.structural_passed ? "PASS" : "FAIL")
+    << ", functional_vs_ablation=" << (res.functional_passed ? "PASS" : "FAIL");
   res.notes = n.str();
   res.failures = fails.str();
   return res;
@@ -429,11 +446,18 @@ SuiteResult run_test_d() {
   res.baseline_mean = calc_stats(off_mse).mean;
   res.ablation_mean = calc_stats(off_mse).mean;
   res.elapsed_ms = sw.elapsed_ms();
-  res.passed = (res.pass_rate >= 0.80);
+  res.structural_passed = (res.pass_rate >= 0.80);
+  // Lower post-shift MSE is better: dynamic objectives must beat off ablation
+  res.functional_passed = std::isfinite(st.mean) && std::isfinite(res.ablation_mean) &&
+                          (st.mean < res.ablation_mean);
+  res.passed = res.structural_passed && res.functional_passed;
+  res.status = res.passed ? "PASS" : (res.structural_passed ? "PARTIAL" : "FAIL");
   std::ostringstream n;
   n << "post_shift_mse_on=" << st.mean << " vs off_abl=" << res.ablation_mean
     << ", mean_objs=" << calc_stats(obj_counts).mean
-    << ", mean_impacted=" << calc_stats(impacted_counts).mean;
+    << ", mean_impacted=" << calc_stats(impacted_counts).mean
+    << ", structural=" << (res.structural_passed ? "PASS" : "FAIL")
+    << ", functional_vs_ablation=" << (res.functional_passed ? "PASS" : "FAIL");
   res.notes = n.str();
   res.failures = fails.str();
   return res;
@@ -572,6 +596,9 @@ SuiteResult run_test_e() {
   res.ablation_mean = calc_stats(ns_rets).mean;
   res.elapsed_ms = sw.elapsed_ms();
   res.passed = (res.pass_rate >= 0.60);
+  res.structural_passed = res.passed;
+  res.functional_passed = res.passed;
+  res.status = res.passed ? "PASS" : "FAIL";
   std::ostringstream n;
   n << "rq_ret=" << st.mean << " vs greedy=" << res.baseline_mean
     << " vs no_sub_abl=" << res.ablation_mean;
@@ -605,7 +632,8 @@ int main() {
   int passed = 0;
   for (const auto& r : results) {
     if (r.passed) ++passed;
-    std::cout << (r.passed ? "[PASS] " : "[FAIL] ") << r.id
+    const std::string tag = r.status.empty() ? (r.passed ? "PASS" : "FAIL") : r.status;
+    std::cout << "[" << tag << "] " << r.id
               << " | seeds=" << r.num_seeds
               << " | pass_rate=" << r.pass_rate
               << " | mean=" << r.mean << " +- " << r.stddev
@@ -632,8 +660,9 @@ int main() {
   std::cout << "[OPEN-ENDED DISCOVERY SUITE SUMMARY] Passed=" << passed << "/" << results.size()
             << ", TotalComputeMs=" << total_ms
             << ", PeakTrackedKB=" << (static_cast<double>(mem.tracked_peak_bytes) / 1024.0)
+            << ", Scope=" << core::MemoryTracker::tracking_scope()
             << ", VmRSS_KB=" << mem.os_vm_rss_kb
-            << ", live_bytes=" << mem.tracked_live_bytes << "\n";
+            << ", tracked_live_bytes=" << mem.tracked_live_bytes << "\n";
 
   std::filesystem::create_directories("logs");
   std::ofstream jf("logs/open_ended_discovery_suite.json");
@@ -642,12 +671,15 @@ int main() {
     jf << "  \"passed\": " << passed << ",\n";
     jf << "  \"total\": " << results.size() << ",\n";
     jf << "  \"total_compute_ms\": " << std::setprecision(10) << total_ms << ",\n";
+    jf << "  \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\",\n";
+    jf << "  \"excludes_stl_heap\": true,\n";
     jf << "  \"peak_tracked_bytes\": " << mem.tracked_peak_bytes << ",\n";
     jf << "  \"vm_rss_kb\": " << mem.os_vm_rss_kb << ",\n";
     jf << "  \"live_bytes\": " << mem.tracked_live_bytes << ",\n";
     jf << "  \"tests\": [\n";
     for (std::size_t i = 0; i < results.size(); ++i) {
       const auto& r = results[i];
+      const std::string tag = r.status.empty() ? (r.passed ? "PASS" : "FAIL") : r.status;
       jf << "    {\"id\":\"" << r.id << "\",\"title\":\"" << json_escape(r.title)
          << "\",\"num_seeds\":" << r.num_seeds << ",\"passes\":" << r.passes
          << ",\"pass_rate\":" << r.pass_rate << ",\"mean\":" << r.mean
@@ -655,6 +687,9 @@ int main() {
          << ",\"baseline_mean\":" << r.baseline_mean << ",\"ablation_mean\":" << r.ablation_mean
          << ",\"elapsed_ms\":" << r.elapsed_ms
          << ",\"passed\":" << (r.passed ? "true" : "false")
+         << ",\"status\":\"" << tag << "\""
+         << ",\"structural_passed\":" << (r.structural_passed ? "true" : "false")
+         << ",\"functional_passed\":" << (r.functional_passed ? "true" : "false")
          << ",\"notes\":\"" << json_escape(r.notes)
          << "\",\"failures\":\"" << json_escape(r.failures) << "\"}"
          << (i + 1 < results.size() ? "," : "") << "\n";

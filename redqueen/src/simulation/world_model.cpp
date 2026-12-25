@@ -166,6 +166,9 @@ void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
   if (initial_obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::observe_initial dimension mismatch");
   }
+  if (!initial_obs.is_finite()) {
+    throw std::invalid_argument("LatentWorldModel::observe_initial non-finite observation");
+  }
   det_core_.reset_state();
   h_.zero();
   math::Vector mu_post, std_post;
@@ -187,6 +190,9 @@ void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
 void LatentWorldModel::observe(const math::Vector& prev_action, const math::Vector& obs, double dt) {
   if (prev_action.size() != cfg_.action_dim || obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::observe dimension mismatch");
+  }
+  if (!prev_action.is_finite() || !obs.is_finite() || !std::isfinite(dt) || dt < 0.0) {
+    throw std::invalid_argument("LatentWorldModel::observe non-finite input or invalid dt");
   }
   math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
   for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_[i];
@@ -343,6 +349,10 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   if (prev_action.size() != cfg_.action_dim || obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::observe_and_learn dimension mismatch");
   }
+  if (!prev_action.is_finite() || !obs.is_finite() || !std::isfinite(reward) ||
+      !std::isfinite(dt) || dt < 0.0 || !std::isfinite(lr) || lr < 0.0) {
+    throw std::invalid_argument("LatentWorldModel::observe_and_learn non-finite input or invalid dt/lr");
+  }
   if (has_prev_obs_graph_) {
     record_transition(prev_obs_graph_, prev_action, obs, reward);
   }
@@ -488,6 +498,15 @@ WorldModelLoss LatentWorldModel::learn_trajectory(const math::Vector& initial_ob
   const std::size_t T = actions.size();
   if (T == 0 || observations.size() != T || rewards.size() != T || initial_obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::learn_trajectory invalid sequence lengths");
+  }
+  if (!initial_obs.is_finite() || !std::isfinite(dt) || dt < 0.0 || !std::isfinite(lr) || lr < 0.0) {
+    throw std::invalid_argument("LatentWorldModel::learn_trajectory non-finite initial_obs or invalid dt/lr");
+  }
+  for (std::size_t t = 0; t < T; ++t) {
+    if (actions[t].size() != cfg_.action_dim || observations[t].size() != cfg_.obs_dim ||
+        !actions[t].is_finite() || !observations[t].is_finite() || !std::isfinite(rewards[t])) {
+      throw std::invalid_argument("LatentWorldModel::learn_trajectory non-finite or mismatched sequence element");
+    }
   }
 
   // Record real empirical transitions into the Episodic Transition Topology Graph
@@ -832,6 +851,14 @@ arch::SimulationHypothesis LatentWorldModel::rollout(
   if (initial_state.size() != cfg_.det_dim + cfg_.stoch_dim) {
     throw std::invalid_argument("LatentWorldModel::rollout initial_state dimension mismatch");
   }
+  if (!initial_state.is_finite()) {
+    throw std::invalid_argument("LatentWorldModel::rollout non-finite initial_state");
+  }
+  for (const auto& act : candidate_actions) {
+    if (act.size() != cfg_.action_dim || !act.is_finite()) {
+      throw std::invalid_argument("LatentWorldModel::rollout invalid or non-finite action");
+    }
+  }
   arch::SimulationHypothesis hyp;
 
   math::Vector h_sim(cfg_.det_dim), h_next(cfg_.det_dim), z_sim(cfg_.stoch_dim);
@@ -977,6 +1004,9 @@ double LatentWorldModel::estimate_prior_uncertainty() const {
 double LatentWorldModel::epistemic_novelty(const math::Vector& obs) const {
   if (obs.size() != cfg_.obs_dim) {
     throw std::invalid_argument("LatentWorldModel::epistemic_novelty dimension mismatch");
+  }
+  if (!obs.is_finite()) {
+    throw std::invalid_argument("LatentWorldModel::epistemic_novelty non-finite observation");
   }
   math::Vector mu_p, std_p, mu_q, std_q;
   compute_prior(h_, mu_p, std_p);

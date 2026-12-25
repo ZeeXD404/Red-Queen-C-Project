@@ -665,7 +665,8 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
 
   // 3) Working memory decay + salience-gated slot update
   working_memory_.decay_step(res.action == arch::ControlAction::MaintainWorkingMemory ? 0.02 : 0.0);
-  if (res.eval.anomaly_detected || res.action == arch::ControlAction::EncodeWorkingMemory) {
+  if (res.eval.state_valid &&
+      (res.eval.anomaly_detected || res.action == arch::ControlAction::EncodeWorkingMemory)) {
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
     const std::size_t copy_n = std::min(cfg_.wm_dim, res.state.latent.size());
     for (std::size_t i = 0; i < copy_n; ++i) wm_vec[i] = res.state.latent[i];
@@ -676,7 +677,7 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
 
   // 4) Surprise-modulated local plasticity across ALL 3 Neural Cores + CLS + Structural Plasticity
   double post_mse = pre_mse;
-  if (enable_plasticity && res.plasticity.learning_rate > 0.0) {
+  if (enable_plasticity && res.eval.state_valid && res.plasticity.learning_rate > 0.0) {
     const double eff_lr = res.plasticity.learning_rate;
     pc_net_.learn_step(observation, target, eff_lr);
     eprop_core_.learn_after_step(target, eff_lr * 0.2, eff_lr * 0.4);

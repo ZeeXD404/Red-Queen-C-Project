@@ -251,7 +251,8 @@ int main() {
   test_math_processor_and_law_discovery();
   test_pbwm_1_2_ax_working_memory_gating();
   const auto snap = core::MemoryTracker::instance().snapshot();
-  require(snap.tracked_live_bytes == 0, "Memory leak in Stage 5");
-  std::cout << "[PASS] Stage 5 reasoning, math & PBWM control verified; live_bytes=0\n";
+  require(snap.tracked_live_bytes == 0, "Tracked AlignedBuffer leak in Stage 5");
+  std::cout << "[PASS] Stage 5 reasoning, math & PBWM control verified; tracked_aligned_live_bytes=0 ("
+            << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

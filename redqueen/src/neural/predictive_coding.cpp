@@ -51,6 +51,9 @@ void PredictiveCodingNetwork::forward_init_from_top(const math::Vector& top_inpu
   if (top_input.size() != cfg_.layer_dims[top]) {
     throw std::invalid_argument("PredictiveCodingNetwork: top_input dimension mismatch");
   }
+  if (!top_input.is_finite()) {
+    throw std::invalid_argument("PredictiveCodingNetwork: non-finite top_input");
+  }
   std::copy(top_input.span().begin(), top_input.span().end(), x_[top].span().begin());
   std::copy(x_[top].span().begin(), x_[top].span().end(), fx_[top].span().begin());
   fpx_[top].fill(1.0);
@@ -98,6 +101,9 @@ double PredictiveCodingNetwork::infer(const math::Vector& observation, math::Vec
   if (observation.size() != cfg_.layer_dims[0]) {
     throw std::invalid_argument("PredictiveCodingNetwork::infer: observation dimension mismatch");
   }
+  if (!observation.is_finite()) {
+    throw std::invalid_argument("PredictiveCodingNetwork::infer: non-finite observation");
+  }
   const std::size_t top = cfg_.layer_dims.size() - 1;
   std::copy(observation.span().begin(), observation.span().end(), x_[0].span().begin());
 
@@ -124,6 +130,9 @@ double PredictiveCodingNetwork::relax_supervised(const math::Vector& input, cons
                                                  std::vector<double>* energy_trace) {
   if (target.size() != cfg_.layer_dims[0]) {
     throw std::invalid_argument("PredictiveCodingNetwork::relax_supervised: target dimension mismatch");
+  }
+  if (!input.is_finite() || !target.is_finite()) {
+    throw std::invalid_argument("PredictiveCodingNetwork::relax_supervised: non-finite input or target");
   }
   const std::size_t top = cfg_.layer_dims.size() - 1;
   forward_init_from_top(input);
@@ -153,6 +162,9 @@ double PredictiveCodingNetwork::relax_supervised(const math::Vector& input, cons
 }
 
 double PredictiveCodingNetwork::learn_step(const math::Vector& input, const math::Vector& target, double lr) {
+  if (!std::isfinite(lr) || lr < 0.0) {
+    throw std::invalid_argument("PredictiveCodingNetwork::learn_step: invalid learning rate");
+  }
   const double energy = relax_supervised(input, target, nullptr);
   const std::size_t top = cfg_.layer_dims.size() - 1;
 

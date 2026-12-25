@@ -154,7 +154,8 @@ int main() {
   test_end_to_end_regime_shift_and_self_correction();
   test_cross_module_reasoning_math_and_budget();
   const auto snap = core::MemoryTracker::instance().snapshot();
-  require(snap.tracked_live_bytes == 0, "Memory leak detected in Stage 8 integration");
-  std::cout << "[PASS] Stage 8 full 10-subsystem integration & optimization verified; live_bytes=0\n";
+  require(snap.tracked_live_bytes == 0, "Tracked AlignedBuffer leak detected in Stage 8 integration");
+  std::cout << "[PASS] Stage 8 full 10-subsystem integration & optimization verified; tracked_aligned_live_bytes=0 ("
+            << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

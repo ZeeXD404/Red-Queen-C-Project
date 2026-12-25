@@ -1,3 +1,4 @@
+#include "redqueen/core/fingerprint.hpp"
 #include "redqueen/core/memory_arena.hpp"
 #include "redqueen/core/profiler.hpp"
 #include "redqueen/engine/red_queen_agent.hpp"
@@ -942,11 +943,17 @@ int main() {
 
   // Export structured JSON report
   const auto final_mem = core::MemoryTracker::instance().snapshot();
+  const auto fp = core::ExperimentFingerprint::capture(
+      "red_queen_lab",
+      "10-category cognitive laboratory (RedQueenConfig defaults per category)",
+      "seed=202611, repro_cat02_cat08, multi_seed_cat08=202612,202613",
+      {kSeed, 202612ULL, 202613ULL});
   bool all_passed = exact_repro && multi_seed_ok;
   {
     std::ofstream js("logs/red_queen_lab_report.json");
     js << std::setprecision(8);
     js << "{\n";
+    js << fp.to_json("  ") << ",\n";
     js << "  \"project\": \"PROYEK RED QUEEN\",\n";
     js << "  \"architecture\": \"Non-Transformer Brain-Inspired C++20 Cognitive System\",\n";
     js << "  \"seed\": " << kSeed << ",\n";
@@ -958,6 +965,8 @@ int main() {
     js << "    \"cat08_seed_202613\": " << ms2.final_metric << "\n";
     js << "  },\n";
     js << "  \"memory_summary\": {\n";
+    js << "    \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\",\n";
+    js << "    \"excludes_stl_heap\": true,\n";
     js << "    \"tracked_live_bytes\": " << final_mem.tracked_live_bytes << ",\n";
     js << "    \"tracked_peak_bytes\": " << final_mem.tracked_peak_bytes << ",\n";
     js << "    \"os_vm_rss_kb\": " << final_mem.os_vm_rss_kb << ",\n";
@@ -997,9 +1006,12 @@ int main() {
               << " | unseen=" << r.unseen_generalization << " | abl=" << r.ablation_metric
               << " | ms=" << r.compute_ms << " | " << r.notes << "\n";
   }
+  std::cout << "[FINGERPRINT] source=" << fp.source_hash << ", bin=" << fp.binary_hash
+            << ", fp_contract=" << fp.fp_contract << ", flags=" << fp.compiler_flags << "\n";
   std::cout << "[REPRO] ExactBitIdentical=" << (exact_repro ? "true" : "false")
             << " MultiSeedOK=" << (multi_seed_ok ? "true" : "false")
-            << " TrackedLiveBytes=" << final_mem.tracked_live_bytes
+            << " TrackedAlignedLiveBytes=" << final_mem.tracked_live_bytes
+            << " Scope=" << core::MemoryTracker::tracking_scope()
             << " VmRSS_KB=" << final_mem.os_vm_rss_kb << "\n";
 
   return (all_passed && final_mem.tracked_live_bytes == 0) ? 0 : 1;

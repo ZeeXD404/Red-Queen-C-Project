@@ -1097,7 +1097,7 @@ int main() {
   test_working_memory_salience_and_rep_gating();
   const auto mem = core::MemoryTracker::instance().snapshot();
   assert(mem.tracked_live_bytes == 0);
-  std::cout << "[PASS] All v2 adaptive unit tests passed; live_bytes=" << mem.tracked_live_bytes
-            << "\n";
+  std::cout << "[PASS] All v2 adaptive unit tests passed; tracked_aligned_live_bytes="
+            << mem.tracked_live_bytes << " (" << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

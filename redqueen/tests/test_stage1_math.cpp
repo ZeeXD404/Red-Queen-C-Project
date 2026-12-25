@@ -212,7 +212,8 @@ int main() {
   test_calculus_rk4_and_memory_tracker();
   benchmark_gemv();
   const auto end_snap = core::MemoryTracker::instance().snapshot();
-  require(end_snap.tracked_live_bytes == 0, "Memory leak detected in AlignedBuffer tracker!");
-  std::cout << "[PASS] Stage 1 all tests passed; live_bytes=" << end_snap.tracked_live_bytes << "\n";
+  require(end_snap.tracked_live_bytes == 0, "AlignedBuffer leak detected in tracker!");
+  std::cout << "[PASS] Stage 1 all tests passed; tracked_aligned_live_bytes="
+            << end_snap.tracked_live_bytes << " (" << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

@@ -1,0 +1,108 @@
+{
+  "timestamp_utc": "2026-12-24T11:50:57Z",
+  "source_hash": "790cb9b488fc550e (50 files)",
+  "cxxflags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
+  "domain_hint_scan": "CLEAN (0 hits in include/ and src/)",
+  "results": [
+    {
+      "target": "stage1",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage2",
+      "status": "PASS"
+    },
+    {
+      "target": "stage3",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage4",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage5",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage6",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage7",
+      "status": "PASS",
+      "categories": "10/10",
+      "exact_repro": true,
+      "live_bytes": 0
+    },
+    {
+      "target": "stage8",
+      "status": "PASS",
+      "live_bytes": 0
+    },
+    {
+      "target": "v2_tests",
+      "status": "PASS",
+      "tests": "20/20",
+      "live_bytes": 0
+    },
+    {
+      "target": "sanitize",
+      "status": "PASS",
+      "tests": "20/20",
+      "flags": "-fsanitize=address,undefined (ASAN_OPTIONS=detect_leaks=0)",
+      "live_bytes": 0
+    },
+    {
+      "target": "scalar_mno_avx2",
+      "status": "PASS",
+      "flags": "-mno-avx2 -Wall -Wextra -Wpedantic -Werror",
+      "live_bytes": 0
+    },
+    {
+      "target": "stage11",
+      "status": "PASS",
+      "passed": "8/8",
+      "exact_repro": true,
+      "live_bytes": 0,
+      "source_hash": "790cb9b488fc550e (50 files)"
+    },
+    {
+      "target": "invention_lab",
+      "status": "PASS",
+      "passed": "4/4",
+      "live_bytes": 0,
+      "source_hash": "790cb9b488fc550e (50 files)"
+    },
+    {
+      "target": "open_ended_eval",
+      "status": "PASS",
+      "passed": "4/4",
+      "live_bytes": 0,
+      "source_hash": "790cb9b488fc550e (50 files)"
+    },
+    {
+      "target": "discovery_suite",
+      "status": "PASS",
+      "passed": "5/5",
+      "live_bytes": 0,
+      "source_hash": "790cb9b488fc550e (50 files)"
+    },
+    {
+      "target": "reengineering_lab_full",
+      "status": "PASS",
+      "passed": "7/7",
+      "exp_d": "10/10",
+      "exp_g": "19/20",
+      "exact_repro": true,
+      "live_bytes": 0,
+      "source_hash": "790cb9b488fc550e (50 files)"
+    }
+  ],
+  "overall_exit_code": 0
+}

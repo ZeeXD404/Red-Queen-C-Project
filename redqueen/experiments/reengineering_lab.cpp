@@ -78,6 +78,9 @@ struct ExperimentResult {
   std::size_t peak_tracked_bytes = 0;
   std::size_t os_vm_rss_kb = 0;
   bool passed = false;
+  bool structural_passed = false;
+  bool functional_passed = false;
+  std::string status = "FAIL";
   std::string failure_cases;
   std::string notes;
 };
@@ -255,11 +258,18 @@ ExperimentResult run_exp_a(std::vector<LabCurveRow>& curves) {
   res.total_compute_ms = sw.elapsed_ms();
   res.peak_tracked_bytes = mem.tracked_peak_bytes;
   res.os_vm_rss_kb = mem.os_vm_rss_kb;
-  res.passed = (res.pass_rate >= 0.80) && (st_v2.mean > st_base.mean + 0.10);
+  res.structural_passed = (res.pass_rate >= 0.80) && (st_v2.mean > st_base.mean + 0.10);
+  // Higher utility is better: emergent discovery must beat no-discovery ablation
+  res.functional_passed = std::isfinite(st_v2.mean) && std::isfinite(st_nodisc.mean) &&
+                          (st_v2.mean > st_nodisc.mean);
+  res.passed = res.structural_passed && res.functional_passed;
+  res.status = res.passed ? "PASS" : (res.structural_passed ? "PARTIAL" : "FAIL");
   res.failure_cases = fail_oss.str();
   res.notes = "v2_util=" + std::to_string(st_v2.mean) + " vs no_disc_abl=" +
               std::to_string(st_nodisc.mean) + " vs untrained_base=" + std::to_string(st_base.mean) +
-              ", legacy_L2_dist=" + std::to_string(st_div.mean);
+              ", legacy_L2_dist=" + std::to_string(st_div.mean) +
+              ", structural=" + (res.structural_passed ? "PASS" : "FAIL") +
+              ", functional_vs_ablation=" + (res.functional_passed ? "PASS" : "FAIL");
   return res;
 }
 
@@ -381,11 +391,18 @@ ExperimentResult run_exp_b(std::vector<LabCurveRow>& curves) {
   res.total_compute_ms = sw.elapsed_ms();
   res.peak_tracked_bytes = mem.tracked_peak_bytes;
   res.os_vm_rss_kb = mem.os_vm_rss_kb;
-  res.passed = (res.pass_rate >= 0.80) && (st_dim.mean > 2.5) && (st_g.mean >= 1.0);
+  res.structural_passed = (res.pass_rate >= 0.80) && (st_dim.mean > 2.5) && (st_g.mean >= 1.0);
+  // Higher utility is better: adaptive rep growth must beat fixed-2D ablation
+  res.functional_passed = std::isfinite(st_u_ad.mean) && std::isfinite(st_u_fx.mean) &&
+                          (st_u_ad.mean > st_u_fx.mean);
+  res.passed = res.structural_passed && res.functional_passed;
+  res.status = res.passed ? "PASS" : (res.structural_passed ? "PARTIAL" : "FAIL");
   res.failure_cases = fail_oss.str();
   res.notes = "init_dim=2 -> final_active_dim=" + std::to_string(st_dim.mean) +
               " (growth_events=" + std::to_string(st_g.mean) + "), adapt_util=" +
-              std::to_string(st_u_ad.mean) + " vs fixed2D_abl_util=" + std::to_string(st_u_fx.mean);
+              std::to_string(st_u_ad.mean) + " vs fixed2D_abl_util=" + std::to_string(st_u_fx.mean) +
+              ", structural=" + (res.structural_passed ? "PASS" : "FAIL") +
+              ", functional_vs_ablation=" + (res.functional_passed ? "PASS" : "FAIL");
   return res;
 }
 
@@ -1339,7 +1356,10 @@ int main(int argc, char** argv) {
     max_rss = std::max(max_rss, r.os_vm_rss_kb);
     if (r.passed) ++passed_exps;
 
-    std::cout << (r.passed ? "[PASS] " : "[FAIL] ") << r.id << " | seeds=" << r.num_seeds
+    const std::string tag = (r.id == "exp_a_strategy_emergence" || r.id == "exp_b_rep_growth")
+                                ? r.status
+                                : (r.passed ? "PASS" : "FAIL");
+    std::cout << "[" << tag << "] " << r.id << " | seeds=" << r.num_seeds
               << " | pass_rate=" << r.pass_rate << " | mean=" << r.primary_mean << " +- "
               << r.primary_std << " [" << r.primary_min << ", " << r.primary_max << "]"
               << " | base=" << r.baseline_mean << " | abl=" << r.ablation_mean
@@ -1365,18 +1385,26 @@ int main(int argc, char** argv) {
     js << "  \"passed_experiments\": " << passed_exps << ",\n";
     js << "  \"total_experiments\": " << results.size() << ",\n";
     js << "  \"total_compute_ms\": " << total_ms << ",\n";
+    js << "  \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\",\n";
+    js << "  \"excludes_stl_heap\": true,\n";
     js << "  \"peak_tracked_bytes\": " << peak_b << ",\n";
     js << "  \"max_os_vm_rss_kb\": " << max_rss << ",\n";
     js << "  \"tracked_live_bytes_end\": " << mem.tracked_live_bytes << ",\n";
     js << "  \"experiments\": [\n";
     for (std::size_t i = 0; i < results.size(); ++i) {
       const auto& r = results[i];
+      const std::string tag = (r.id == "exp_a_strategy_emergence" || r.id == "exp_b_rep_growth")
+                                  ? r.status
+                                  : (r.passed ? "PASS" : "FAIL");
       js << "    {\n";
       js << "      \"id\": \"" << r.id << "\",\n";
       js << "      \"title\": \"" << json_escape(r.title) << "\",\n";
       js << "      \"research_question\": \"" << json_escape(r.research_question) << "\",\n";
       js << "      \"num_seeds\": " << r.num_seeds << ",\n";
       js << "      \"passed\": " << (r.passed ? "true" : "false") << ",\n";
+      js << "      \"status\": \"" << tag << "\",\n";
+      js << "      \"structural_passed\": " << ((r.id == "exp_a_strategy_emergence" || r.id == "exp_b_rep_growth") ? (r.structural_passed ? "true" : "false") : (r.passed ? "true" : "false")) << ",\n";
+      js << "      \"functional_passed\": " << ((r.id == "exp_a_strategy_emergence" || r.id == "exp_b_rep_growth") ? (r.functional_passed ? "true" : "false") : (r.passed ? "true" : "false")) << ",\n";
       js << "      \"pass_rate\": " << r.pass_rate << ",\n";
       js << "      \"primary_mean\": " << r.primary_mean << ",\n";
       js << "      \"primary_std\": " << r.primary_std << ",\n";
@@ -1399,7 +1427,8 @@ int main(int argc, char** argv) {
   std::cout << "[REENGINEERING LAB SUMMARY] Passed=" << passed_exps << "/" << results.size()
             << ", ExactBitIdentical=" << (exact_repro ? "true" : "false")
             << ", TotalComputeMs=" << total_ms << ", PeakTrackedKB=" << (peak_b / 1024.0)
-            << ", MaxVmRSS_KB=" << max_rss << ", live_bytes=" << mem.tracked_live_bytes << "\n";
+            << ", Scope=" << core::MemoryTracker::tracking_scope()
+            << ", MaxVmRSS_KB=" << max_rss << ", tracked_live_bytes=" << mem.tracked_live_bytes << "\n";
 
   return (exact_repro && mem.tracked_live_bytes == 0) ? 0 : 1;
 }

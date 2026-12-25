@@ -86,6 +86,7 @@ struct EvaluationReport {
   double calibration_error = 0.0;
   double surprise_spike = 0.0;
   bool anomaly_detected = false;
+  bool state_valid = true;
 };
 
 // Pure interface contracts for the 10 modular subsystems

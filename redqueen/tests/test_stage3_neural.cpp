@@ -135,8 +135,9 @@ int main() {
   test_cfc_and_ltc_boundedness_and_learning();
   test_eprop_spiking_and_reproducibility();
   const auto snap = core::MemoryTracker::instance().snapshot();
-  require(snap.tracked_live_bytes == 0, "Memory leak detected in Stage 3 neural tests");
+  require(snap.tracked_live_bytes == 0, "Tracked AlignedBuffer leak detected in Stage 3 neural tests");
   std::cout << "[PASS] Stage 3 unit tests complete; PeakTracked="
-            << (snap.tracked_peak_bytes / 1024.0) << " KB, live_bytes=0\n";
+            << (snap.tracked_peak_bytes / 1024.0) << " KB, tracked_aligned_live_bytes=0 ("
+            << core::MemoryTracker::tracking_scope() << ")\n";
   return 0;
 }

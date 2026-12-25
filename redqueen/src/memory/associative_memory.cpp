@@ -55,6 +55,9 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
   if (key.size() != cfg_.key_dim || value.size() != cfg_.value_dim) {
     throw std::invalid_argument("DenseAssociativeMemory::store_episodic dimension mismatch");
   }
+  if (!key.is_finite() || !value.is_finite() || !std::isfinite(surprise)) {
+    throw std::invalid_argument("DenseAssociativeMemory::store_episodic non-finite input");
+  }
   arch::EpisodicRecord rec;
   rec.id = next_id_++;
   rec.key_pattern = normalize_copy(key);
@@ -71,7 +74,9 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
     std::size_t evict_idx = 0;
     double min_score = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < records_.size(); ++i) {
-      const double age_penalty = 1e-4 * static_cast<double>(step - records_[i].timestamp_step);
+      const std::uint64_t age =
+          (step >= records_[i].timestamp_step) ? (step - records_[i].timestamp_step) : 0ULL;
+      const double age_penalty = 1e-4 * static_cast<double>(age);
       const double score = records_[i].surprise_score - age_penalty;
       if (score < min_score) {
         min_score = score;
@@ -97,6 +102,9 @@ bool DenseAssociativeMemory::recall_full(const math::Vector& query, math::Vector
                                          double& out_best_cos) const {
   if (query.size() != cfg_.key_dim) {
     throw std::invalid_argument("DenseAssociativeMemory::recall_full dimension mismatch");
+  }
+  if (!query.is_finite()) {
+    throw std::invalid_argument("DenseAssociativeMemory::recall_full non-finite query");
   }
   if (records_.empty()) {
     return false;

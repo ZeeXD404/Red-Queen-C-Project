@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #if defined(__AVX2__)
@@ -61,14 +62,77 @@ double l1_norm(std::span<const double> v) {
 }
 
 double l2_norm(std::span<const double> v) {
-  return std::sqrt(dot(v, v));
+  if (v.empty()) {
+    return 0.0;
+  }
+  double max_abs = 0.0;
+  bool has_nan = false;
+  bool has_inf = false;
+  for (double x : v) {
+    if (std::isnan(x)) {
+      has_nan = true;
+    } else if (std::isinf(x)) {
+      has_inf = true;
+    } else {
+      const double ax = std::abs(x);
+      if (ax > max_abs) {
+        max_abs = ax;
+      }
+    }
+  }
+  if (has_nan) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  if (has_inf) {
+    return std::numeric_limits<double>::infinity();
+  }
+  if (max_abs == 0.0) {
+    return 0.0;
+  }
+  double sum_sq = 0.0;
+  for (double x : v) {
+    const double s = x / max_abs;
+    sum_sq += s * s;
+  }
+  return max_abs * std::sqrt(sum_sq);
 }
 
 double cosine_similarity(std::span<const double> a, std::span<const double> b, double eps) {
-  const double na = l2_norm(a);
-  const double nb = l2_norm(b);
-  const double denom = std::max(na * nb, eps);
-  return dot(a, b) / denom;
+  (void)eps; // Scaling by max_abs handles the full IEEE-754 range without artificial underflow cutoff
+  if (a.size() != b.size()) {
+    throw std::invalid_argument("cosine_similarity: dimension mismatch");
+  }
+  double max_a = 0.0;
+  double max_b = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double aa = std::abs(a[i]);
+    const double bb = std::abs(b[i]);
+    if (aa > max_a) max_a = aa;
+    if (bb > max_b) max_b = bb;
+  }
+  if (max_a == 0.0 || max_b == 0.0) {
+    return 0.0;
+  }
+  double sum_ab = 0.0;
+  double sum_aa = 0.0;
+  double sum_bb = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    const double sa = a[i] / max_a;
+    const double sb = b[i] / max_b;
+    sum_ab += sa * sb;
+    sum_aa += sa * sa;
+    sum_bb += sb * sb;
+  }
+  const double na_scaled = std::sqrt(sum_aa);
+  const double nb_scaled = std::sqrt(sum_bb);
+  const double scaled_denom = na_scaled * nb_scaled;
+  if (scaled_denom <= 0.0 || !std::isfinite(scaled_denom)) {
+    return 0.0;
+  }
+  return sum_ab / scaled_denom;
 }
 
 void axpy(double alpha, std::span<const double> x, std::span<double> y) {
@@ -203,7 +267,18 @@ void gemm(double alpha, const Matrix& A, const Matrix& B, double beta, Matrix& C
 }
 
 double clip_norm(std::span<double> v, double max_norm) {
+  if (!std::isfinite(max_norm) || max_norm < 0.0) {
+    throw std::invalid_argument("clip_norm: max_norm must be finite and non-negative");
+  }
+  for (double val : v) {
+    if (!std::isfinite(val)) {
+      throw std::invalid_argument("clip_norm: non-finite element in input vector");
+    }
+  }
   const double norm = l2_norm(v);
+  if (!std::isfinite(norm)) {
+    throw std::invalid_argument("clip_norm: computed norm is non-finite");
+  }
   if (norm > max_norm && norm > 0.0) {
     const double scale = max_norm / norm;
     for (double& val : v) {

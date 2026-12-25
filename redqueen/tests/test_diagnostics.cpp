@@ -573,9 +573,11 @@ int main() {
   test_performance_and_determinism_benchmark();
 
   const auto mem = core::MemoryTracker::instance().snapshot();
-  std::cout << "Memory check: tracked_live_bytes=" << mem.tracked_live_bytes
+  std::cout << "Memory check (" << core::MemoryTracker::tracking_scope()
+            << "): tracked_live_bytes=" << mem.tracked_live_bytes
             << " tracked_peak_bytes=" << mem.tracked_peak_bytes << '\n';
-  check(mem.tracked_live_bytes == 0, "memory: zero cognitive heap leaks");
+  check(mem.tracked_live_bytes == 0,
+        "memory: zero tracked AlignedBuffer leaks (excludes STL heap)");
 
   std::cout << "Summary: " << g_passed << " passed, " << g_failed << " failed\n";
   return (g_failed == 0) ? 0 : 1;

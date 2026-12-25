@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "open_ended_discovery_suite",
-    "source_hash": "aecf5cfabb09a656 (58 files)",
-    "binary_hash": "758e1a16541a6fca",
+    "source_hash": "3f8cf20869cbc42c (59 files)",
+    "binary_hash": "7b3fe38eaa0e361b",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,22 +11,24 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-25T09:15:11Z",
+    "timestamp_utc": "2026-12-25T11:19:16Z",
     "config": "Phase 6 Tests A-E: novel operator, latent rep growth, dynamic channels/hubs >6, composable objectives, composite unseen problem",
     "params": "A:9101+s*37(5s), B:9201+s*41(5s), C:9301+s*43(5s), D:9401+s*47(5s), E:9501+s*53(5s)",
     "seeds": [9101, 9201, 9301, 9401, 9501]
   },
-  "passed": 4,
+  "passed": 2,
   "total": 5,
-  "total_compute_ms": 40217.81182,
+  "total_compute_ms": 34920.6715,
+  "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+  "excludes_stl_heap": true,
   "peak_tracked_bytes": 2078016,
-  "vm_rss_kb": 9520,
+  "vm_rss_kb": 10756,
   "live_bytes": 0,
   "tests": [
-    {"id":"test_a_novel_operator_discovery","title":"Test A: Novel Radial+Coupled Operator Discovery (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.06335469578,"stddev":0.05397135475,"min":0.005923359843,"max":0.1587728181,"baseline_mean":0.6331628917,"ablation_mean":0.8176610146,"elapsed_ms":1047.123707,"passed":true,"notes":"ood_mse=0.0633547 vs poly1D=0.633163 vs const_mean=0.817661, records=28 (retained=27, prov_seeds=5/5)","failures":""},
-    {"id":"test_b_novel_representation_discovery","title":"Test B: Latent Representation Growth & Reconstruction (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.2180375588,"stddev":0.06846367744,"min":0.1636962209,"max":0.3490904525,"baseline_mean":0.6295718807,"ablation_mean":0.6295718807,"elapsed_ms":3.94549,"passed":true,"notes":"recon_adapt=0.218038 vs fixed2D=0.629572, final_dim=10.2","failures":""},
-    {"id":"test_c_novel_control_mechanism_discovery","title":"Test C: Demand-Driven Control Channel & Hub Expansion (>6)","num_seeds":5,"passes":5,"pass_rate":1,"mean":7.6,"stddev":0.4898979486,"min":7,"max":8,"baseline_mean":6,"ablation_mean":0.2339344148,"elapsed_ms":4275.55923,"passed":true,"notes":"mean_ch=7.6 (base=6), mean_hubs=7.6, tail_mse_dyn=0.237601 vs static6=0.233934","failures":""},
-    {"id":"test_d_novel_objective_discovery","title":"Test D: Composable Dynamic Objective Synthesis & Ablation","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.4191174258,"stddev":0.1217793516,"min":0.2764902963,"max":0.6007588921,"baseline_mean":0.4184259648,"ablation_mean":0.4184259648,"elapsed_ms":2924.705293,"passed":true,"notes":"post_shift_mse_on=0.419117 vs off_abl=0.418426, mean_objs=12.8, mean_impacted=12.6","failures":""},
-    {"id":"test_e_composite_unseen_problem","title":"Test E: Composite Unseen Non-Stationary Barrier Problem","num_seeds":5,"passes":2,"pass_rate":0.4,"mean":-168.4075208,"stddev":125.5949168,"min":-296.2786104,"max":-9.538097898,"baseline_mean":-296.054,"ablation_mean":-148.3264488,"elapsed_ms":31960.08337,"passed":false,"notes":"rq_ret=-168.408 vs greedy=-296.054 vs no_sub_abl=-148.326","failures":"[seed=9554 rq=-296.279(d=1.4657) gr=-296.054 ns=-182.988] [seed=9660 rq=-290.172(d=1.42711) gr=-296.054 ns=-134.611] [seed=9713 rq=-218.769(d=1.43545) gr=-296.054 ns=-105.577] "}
+    {"id":"test_a_novel_operator_discovery","title":"Test A: Novel Radial+Coupled Operator Discovery (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.06335469578,"stddev":0.05397135475,"min":0.005923359843,"max":0.1587728181,"baseline_mean":0.6331628917,"ablation_mean":0.8176610146,"elapsed_ms":921.157901,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"ood_mse=0.0633547 vs poly1D=0.633163 vs const_mean=0.817661, records=28 (retained=27, prov_seeds=5/5)","failures":""},
+    {"id":"test_b_novel_representation_discovery","title":"Test B: Latent Representation Growth & Reconstruction (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.2180375588,"stddev":0.06846367744,"min":0.1636962209,"max":0.3490904525,"baseline_mean":0.6295718807,"ablation_mean":0.6295718807,"elapsed_ms":4.01945,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"recon_adapt=0.218038 vs fixed2D=0.629572, final_dim=10.2","failures":""},
+    {"id":"test_c_novel_control_mechanism_discovery","title":"Test C: Demand-Driven Control Channel & Hub Expansion (>6)","num_seeds":5,"passes":5,"pass_rate":1,"mean":7.6,"stddev":0.4898979486,"min":7,"max":8,"baseline_mean":6,"ablation_mean":0.2339344148,"elapsed_ms":3399.40986,"passed":false,"status":"PARTIAL","structural_passed":true,"functional_passed":false,"notes":"mean_ch=7.6 (base=6), mean_hubs=7.6, tail_mse_dyn=0.237601 vs static6=0.233934, structural=PASS, functional_vs_ablation=FAIL","failures":""},
+    {"id":"test_d_novel_objective_discovery","title":"Test D: Composable Dynamic Objective Synthesis & Ablation","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.4191174258,"stddev":0.1217793516,"min":0.2764902963,"max":0.6007588921,"baseline_mean":0.4184259648,"ablation_mean":0.4184259648,"elapsed_ms":2422.496353,"passed":false,"status":"PARTIAL","structural_passed":true,"functional_passed":false,"notes":"post_shift_mse_on=0.419117 vs off_abl=0.418426, mean_objs=12.8, mean_impacted=12.6, structural=PASS, functional_vs_ablation=FAIL","failures":""},
+    {"id":"test_e_composite_unseen_problem","title":"Test E: Composite Unseen Non-Stationary Barrier Problem","num_seeds":5,"passes":2,"pass_rate":0.4,"mean":-168.4075208,"stddev":125.5949168,"min":-296.2786104,"max":-9.538097898,"baseline_mean":-296.054,"ablation_mean":-148.3264488,"elapsed_ms":28165.53216,"passed":false,"status":"FAIL","structural_passed":false,"functional_passed":false,"notes":"rq_ret=-168.408 vs greedy=-296.054 vs no_sub_abl=-148.326","failures":"[seed=9554 rq=-296.279(d=1.4657) gr=-296.054 ns=-182.988] [seed=9660 rq=-290.172(d=1.42711) gr=-296.054 ns=-134.611] [seed=9713 rq=-218.769(d=1.43545) gr=-296.054 ns=-105.577] "}
   ]
 }

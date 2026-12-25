@@ -115,6 +115,9 @@ void ContinuousTimeModel::step_from_state(const math::Vector& input, double dt,
   if (input.size() != cfg_.input_dim || h_in.size() != cfg_.hidden_dim) {
     throw std::invalid_argument("ContinuousTimeModel::step_from_state: dimension mismatch");
   }
+  if (!input.is_finite() || !h_in.is_finite() || !std::isfinite(dt) || dt < 0.0) {
+    throw std::invalid_argument("ContinuousTimeModel::step_from_state: non-finite input/state or invalid dt");
+  }
   if (h_out.size() != cfg_.hidden_dim) {
     h_out = math::Vector(cfg_.hidden_dim);
   }
@@ -128,6 +131,9 @@ void ContinuousTimeModel::step_from_state(const math::Vector& input, double dt,
 void ContinuousTimeModel::step(const math::Vector& input, double dt, math::Vector& out_state) {
   if (input.size() != cfg_.input_dim) {
     throw std::invalid_argument("ContinuousTimeModel::step: input dimension mismatch");
+  }
+  if (!input.is_finite() || !std::isfinite(dt) || dt < 0.0) {
+    throw std::invalid_argument("ContinuousTimeModel::step: non-finite input or invalid dt");
   }
   if (cfg_.mode == ContinuousCellMode::ClosedFormCfC) {
     eval_cfc_step(input, dt, h_, h_next_);
@@ -153,6 +159,10 @@ void ContinuousTimeModel::predict_output(const math::Vector& input, double dt, m
 void ContinuousTimeModel::learn_from_state_grad(const math::Vector& input, double dt,
                                                   const math::Vector& h_prev,
                                                   const math::Vector& dh_in, double lr_backbone) {
+  if (!std::isfinite(lr_backbone) || lr_backbone < 0.0 || !std::isfinite(dt) || dt < 0.0 ||
+      !input.is_finite() || !h_prev.is_finite() || !dh_in.is_finite()) {
+    throw std::invalid_argument("ContinuousTimeModel::learn_from_state_grad: non-finite input or invalid lr/dt");
+  }
   if (lr_backbone <= 0.0 || cfg_.mode != ContinuousCellMode::ClosedFormCfC) {
     return;
   }
@@ -201,6 +211,11 @@ double ContinuousTimeModel::online_learn_step(const math::Vector& input, double 
   if (target.size() != cfg_.output_dim) {
     throw std::invalid_argument("ContinuousTimeModel::online_learn_step: target dimension mismatch");
   }
+  if (!input.is_finite() || !target.is_finite() || !std::isfinite(dt) || dt < 0.0 ||
+      !std::isfinite(lr_readout) || lr_readout < 0.0 ||
+      !std::isfinite(lr_backbone) || lr_backbone < 0.0) {
+    throw std::invalid_argument("ContinuousTimeModel::online_learn_step: non-finite input or invalid lr/dt");
+  }
   math::Vector pred(cfg_.output_dim);
   math::Vector h_prev = h_;
   predict_output(input, dt, pred);
@@ -246,6 +261,9 @@ ContinuousTimeModel::CfcParamGrads ContinuousTimeModel::make_zero_grads() const 
 
 void ContinuousTimeModel::eval_cfc_cached(const math::Vector& input, double dt, const math::Vector& h_in,
                                           math::Vector& h_out, CfcStepCache& cache) const {
+  if (!input.is_finite() || !h_in.is_finite() || !std::isfinite(dt) || dt < 0.0) {
+    throw std::invalid_argument("ContinuousTimeModel::eval_cfc_cached: non-finite input/state or invalid dt");
+  }
   const std::size_t in_d = cfg_.input_dim;
   const std::size_t hid_d = cfg_.hidden_dim;
   cache.dt = std::max(dt, 1e-6);
