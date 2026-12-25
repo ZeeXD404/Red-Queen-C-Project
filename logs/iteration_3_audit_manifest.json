@@ -1,0 +1,117 @@
+{
+  "audit_iteration": 3,
+  "audit_type": "comprehensive_architectural_and_cognitive_integrity_assessment",
+  "timestamp_utc": "2026-12-25T09:30:00Z",
+  "source_preserved_unmodified": true,
+  "readme_modified": false,
+  "provenance": {
+    "internal_source_hash": "aecf5cfabb09a656 (58 files)",
+    "impl_headers_makefile_sha256_prefix": "c2776b860c5938b0",
+    "impl_headers_makefile_fnv1a64": "1c84686f6d6a4881",
+    "tests_experiments_scripts_fnv1a64": "d53f004e3f314e2c",
+    "all_58_files_fnv1a64_null_delimited": "0a70dee0d1d87496",
+    "docs_pre_iter3_fnv1a64": "f5d302b3922dafc0",
+    "file_counts": {
+      "impl_headers_makefile": 39,
+      "tests_experiments_scripts": 19,
+      "total_fingerprinted": 58,
+      "cpp_hpp_total_lines": 28384
+    },
+    "historical_mismatches_explained": {
+      "0cb10e4301ea9566_57files": "redqueen/logs/iter2_baseline snapshot prior to adding iter2_reliability_audit.cpp",
+      "790cb9b488fc550e_50files": "stale pre-diagnostics audit_manifest.json (2026-12-24T11:50:57Z) never re-run by run_full_audit.sh",
+      "6dbc1105c43eb6c2_60files": "diagnostics-iteration snapshot; hash_source_tree() lacks extension filter so 2 extra files were included",
+      "a90fa252eed17267_53files": "stale orphaned top-level /logs/open_ended_discovery_suite.json (2026-12-24T11:35:50Z)",
+      "missing_in_red_queen_lab": "redqueen/experiments/red_queen_lab.cpp omits ExperimentFingerprint::capture()"
+    }
+  },
+  "environment": {
+    "platform": "Linux-4.19.0-gvisor-x86_64-with-glibc2.36",
+    "cpu_count": 4,
+    "compiler": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "python": "3.11.2",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
+    "lsan_supported": true
+  },
+  "build_hygiene": {
+    "binaries_built": 17,
+    "warnings_count": 0,
+    "domain_hint_placeholder_grep": "CLEAN (0 hits in redqueen/include and redqueen/src)"
+  },
+  "executed_results": {
+    "unit_tests": {
+      "test_stage1_math": "PASS",
+      "test_stage1_math_asan_ubsan_lsan": "PASS (detect_leaks=1, exit=0)",
+      "test_stage2_contracts": "PASS",
+      "test_stage3_neural": "PASS",
+      "test_stage4_memory": "PASS",
+      "test_stage4_memory_asan_ubsan_lsan": "PASS (detect_leaks=1, exit=0)",
+      "test_stage5_reasoning": "PASS",
+      "test_stage6_simulation": "PASS",
+      "test_stage8_integration": "PASS",
+      "test_stage8_integration_asan_ubsan_iter3": "BLOCKED (single-threaded compile exceeded 360s RPC deadline; passed in iter2 w/ detect_leaks=0)",
+      "test_v2_adaptive": "PASS",
+      "test_diagnostics": "PASS (26/26, state_hash=2a213a44459d608d across all 6 levels)"
+    },
+    "experiments": {
+      "red_queen_lab": {"status": "PASS", "passed": "10/10", "exact_bit_identical": true, "elapsed_ms": 9054.95, "note": "JSON omits source_hash"},
+      "stage11_cognitive_audit": {"status": "PASS", "passed": "8/8", "exact_bit_identical": true, "elapsed_ms": 26792.8},
+      "open_ended_eval": {"status": "PASS", "passed": "4/4", "elapsed_ms": 28138.2},
+      "reengineering_lab_full": {
+        "status": "PASS",
+        "passed": "7/7",
+        "exact_bit_identical": true,
+        "elapsed_ms": 139783,
+        "exp_a_note": "v2_util=0.767263 < no_disc_abl=0.784582",
+        "exp_b_note": "adapt_util=0.332847 < fixed2D_abl=0.362960",
+        "exp_g": {"pass_rate": 0.95, "latch_rate": 1.0, "mean_dist": 0.128239, "failed_seeds": [114]}
+      },
+      "invention_and_emergence_lab": {
+        "status": "FAIL",
+        "exit_code": 2,
+        "passed": "3/4",
+        "elapsed_ms": 9512.7,
+        "exp1_note": "full_ood=0.349266 > no_gate_ood=0.299693",
+        "exp4": {"status": "FAIL", "pass_rate": 0.0, "L3_taskA_retention_mse": 1.55564}
+      },
+      "open_ended_discovery_suite": {
+        "status": "FAIL",
+        "exit_code": 2,
+        "passed": "4/5",
+        "elapsed_ms": 40217.8,
+        "test_c_note": "tail_mse_dyn=0.237601 > static6=0.233934",
+        "test_d_note": "post_shift_mse_on=0.419117 > off_abl=0.418426",
+        "test_e": {"status": "FAIL", "pass_rate": 0.4, "rq_ret": -168.408, "no_sub_abl": -148.326, "failed_seeds": [9554, 9660, 9713]}
+      }
+    },
+    "iter3_isolation_probes": {
+      "probe1_exp4_oracle_conflict": {"E_fA_minus_fB_sq": 2.63486, "min_joint_mse": 0.658714, "replay40_delta_raw": 0.0, "replay40_delta_disjoint": 0.0, "reset_hyp_delta_same_dist": -0.3944, "reset_hyp_delta_disjoint": -0.1551},
+      "probe2_causal_ablations_10seeds": {"full_mse": 0.1077, "no_hyp_reset_delta": 0.1677, "no_spiking_delta": 0.0172, "no_cfc_delta": 0.0078, "no_concept_mem_delta": 0.0057},
+      "probe3_dam_clustered_distractors_10seeds": {"hits_across_dim_8_16_32_64": "0/10", "dim64_p8_mse": 0.3099, "exp_beta16_hits": "0-2/10"},
+      "probe4_risk_kernel": {"parallel_17": 2.8163, "perp_17": 1.9968, "parallel_9": 1.5378, "perp_9": 1.0018, "plasticity_false_hazard_recorded": 0, "plasticity_true_hazard_recorded": 1},
+      "probe5_numerical_and_memory": {"cfc_dt_1e12_h0": -0.1139, "cfc_nan_out_finite": 0, "pc_nan_fe_finite": 0, "eprop_nan_fr_after": 0.0, "self_eval_nan_lr": 0.1, "self_eval_base_lr": 0.05, "linalg_clip_norm_nan_stays_nan": true, "linalg_1e200_cos": "nan", "linalg_1e200_l2": "inf", "linalg_1e-200_l2": 0.0, "memtracker_2mb_std_vector_delta_bytes": 0, "memtracker_2mb_aligned_buf_delta_bytes": 2097152, "ltc_rk4_100steps_ms": 6.3668},
+      "probe6_mech_synth_far_ood_5seeds": {"accepted": "5/5", "interior_cv_mean": 0.0010, "far_ood_mean": 0.5399, "far_ood_sd": 1.0038, "const_mean_ood": 2.3215}
+    }
+  },
+  "findings_summary": {
+    "P0": ["F-01", "F-02", "F-03"],
+    "P1": ["F-04", "F-05", "F-06", "F-07", "F-08", "F-09", "F-10"],
+    "P2": ["F-11", "F-12", "F-13", "F-14", "F-15", "F-16"],
+    "P3": ["F-17", "F-18"]
+  },
+  "deliverables": [
+    "docs/ITERATION_3_EXECUTIVE_SUMMARY.md",
+    "docs/ITERATION_3_FORENSIC_SOURCE_AUDIT.md",
+    "docs/ITERATION_3_COGNITIVE_ARCHITECTURE_AUDIT.md",
+    "docs/ITERATION_3_MEMORY_LEARNING_AUDIT.md",
+    "docs/ITERATION_3_REASONING_PLANNING_AUDIT.md",
+    "docs/ITERATION_3_MECHANISM_SYNTHESIS_AUDIT.md",
+    "docs/ITERATION_3_MATHEMATICAL_AUDIT.md",
+    "docs/ITERATION_3_SOFTWARE_RELIABILITY_AUDIT.md",
+    "docs/ITERATION_3_GENERALIZATION_REPORT.md",
+    "docs/ITERATION_3_DIAGNOSTIC_AUDIT.md",
+    "docs/ITERATION_3_REENGINEERING_ROADMAP.md",
+    "docs/ITERATION_3_VALIDATION_MATRIX.md",
+    "logs/iteration_3_audit_manifest.json"
+  ]
+}
