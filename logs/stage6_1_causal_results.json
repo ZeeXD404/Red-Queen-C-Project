@@ -1,0 +1,20 @@
+{
+  "stage": "6.1",
+  "source_hash": "9fd9606a4b345611 (62 files)",
+  "vsa_calibration": [
+    {"K":1,"acc":1.00000000,"avg_sim":1.00000000,"avg_margin":0.96679687,"avg_z":45.25483400,"avg_conf":0.90000000},
+    {"K":5,"acc":1.00000000,"avg_sim":0.43571063,"avg_margin":0.39922210,"avg_z":19.71801207,"avg_conf":0.88326893},
+    {"K":10,"acc":1.00000000,"avg_sim":0.31377863,"avg_margin":0.27082937,"avg_z":14.20000000,"avg_conf":0.88558225},
+    {"K":20,"acc":1.00000000,"avg_sim":0.22875555,"avg_margin":0.17880799,"avg_z":10.35229443,"avg_conf":0.87560927}
+  ],
+  "dam_energy_stability": {"normal_rel_err":0.00000000,"tiny_1e10_rel_err":0.00000000,"log_abs_1e10":-186.28624898,"log_abs_1e100":-1844.14751594,"log_abs_1e100_pos":1839.98863285},
+  "causal_experiments": {
+    "C4_wm": {"normal_mse":0.21288801,"corrupt_rel_mse":2.89384446,"rel_delta":2.48329174,"irr_delta":0.00000000,"conflict_guarded_seeds":5},
+    "C5_vsa": {"normal_mse":1.02080474,"removed_mse":3.11452410,"delta":1.50845100,"irr_delta":0.00941998},
+    "C2_dam": {"tp":25,"fp":0,"fn":0,"tn":75,"precision":1.00000000,"recall":1.00000000,"fpr":0.00000000,"agent_guarded_seeds":5,"resolved_seeds":5},
+    "C6_vsa_conflict": {"blocked_seeds":5,"resolved_seeds":5,"post_mse":1.61713127,"wrong_mse":3.57912750},
+    "C7_e2e": {"diag_complete_seeds":5,"zero_divergence_seeds":5}
+  },
+  "passed": 30,
+  "failed": 0
+}

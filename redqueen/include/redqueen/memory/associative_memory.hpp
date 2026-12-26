@@ -7,20 +7,76 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace redqueen::memory {
+
+enum class DamConflictPolicy : std::uint8_t {
+  PreserveUnresolved = 0,  // Default safe policy: retain anchored value, record conflict & all versions
+  UpdateIfHigherSurprise = 1  // Legacy compatibility for explicit high-surprise updates (still preserves old version!)
+};
+
+struct DamVersionEntry {
+  std::uint64_t version = 1;
+  math::Vector value_pattern;
+  double surprise_score = 0.0;
+  double confidence = 1.0;
+  std::uint64_t timestamp_step = 0;
+  std::uint64_t observation_count = 1;
+  std::string provenance = "direct";
+  bool active = false;
+};
+
+struct DamConflictInfo {
+  std::uint64_t record_id = 0;
+  std::uint64_t version_count = 1;
+  bool exact_duplicate = false;
+  bool conflict_detected = false;
+  bool contradiction_detected = false;
+  bool active_value_changed = false;
+  double value_cosine = 1.0;
+  double value_l2_delta = 0.0;
+  double confidence_spread = 0.0;
+  std::string status = "NEW";  // NEW | REINFORCED | CONFLICT_UNRESOLVED | RESOLVED
+  std::string resolution_basis;
+};
+
+struct DamRetrievalResult {
+  bool found = false;
+  std::uint64_t matched_id = 0;
+  math::Vector key;
+  math::Vector value;
+  double energy = 0.0;
+  double log_abs_energy = -std::numeric_limits<double>::infinity();
+  double best_cos = 0.0;
+  double second_cos = 0.0;
+  double margin = 0.0;
+  double confidence = 0.0;
+  bool ambiguous = false;
+  bool has_conflict = false;
+  bool contradiction = false;
+  std::size_t version_count = 0;
+  std::string conflict_status = "NO_MATCH";
+  std::vector<DamVersionEntry> versions;
+};
 
 struct DamConfig {
   std::size_t key_dim = 64;
   std::size_t value_dim = 64;
   std::size_t max_patterns = 4096;
+  std::size_t max_versions_per_key = 16;
   // Polynomial interaction degree p > 2 (Krotov & Hopfield 2016 Dense Associative Memory)
   // Set p = 2 for classical quadratic Hopfield baseline comparison in ablations
   std::size_t poly_power = 6;
   std::size_t recall_steps = 8;
   double recall_step_size = 0.8;
   double min_recall_similarity = 0.15;
+  double conflict_value_tol = 1e-6;
+  double contradiction_cos_thresh = -0.2;
+  double ambiguity_margin = 0.06;
 };
 
 // Hippocampal Fast Episodic Store using Polynomial Dense Associative Memory (non-attention!)
@@ -31,6 +87,13 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
   std::uint64_t store_episodic(const math::Vector& key, const math::Vector& value, double surprise,
                                std::uint64_t step) override;
 
+  // Stage 6.1: Full metadata/conflict/versioning episodic store (never silently discards conflicting values).
+  std::uint64_t store_episodic_with_meta(
+      const math::Vector& key, const math::Vector& value, double surprise, std::uint64_t step,
+      double confidence, const std::string& provenance,
+      DamConflictPolicy policy = DamConflictPolicy::PreserveUnresolved,
+      DamConflictInfo* out_info = nullptr);
+
   // Iterative energy-minimization attractor recall on key space, returning associated value
   bool retrieve_associative(const math::Vector& query, math::Vector& out_recalled) const override;
 
@@ -38,8 +101,24 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
   bool recall_full(const math::Vector& query, math::Vector& out_key, math::Vector& out_value,
                    double& out_energy, double& out_best_cos) const;
 
-  // Computes DAM energy E(s) = -(1/p) * sum_mu (max(0, xi_mu . s_hat))^p
+  // Stage 6.1: Detailed retrieval with margin, ambiguity, log-space energy, conflict status, and versions.
+  DamRetrievalResult recall_detailed(const math::Vector& query) const;
+
+  // Explicit evidence-based conflict resolution retaining full version history.
+  bool resolve_conflict(std::uint64_t record_id, std::uint64_t selected_version,
+                        const std::string& reason);
+
+  // Computes DAM energy E(s) = -(1/p) * sum_mu (max(0, xi_mu . s_hat))^p via overflow-safe log-sum-exp.
   double energy(const math::Vector& normalized_state) const;
+
+  // Returns exact log(|E(s)|) = log(sum_mu o_mu^p) - log(p), preserving ordering even at tiny overlaps (e.g. 1e-100).
+  // Returns -infinity when all positive overlaps are 0 (or memory is empty).
+  double log_abs_energy(const math::Vector& normalized_state) const;
+
+  std::vector<DamVersionEntry> version_history(std::uint64_t record_id) const;
+  std::size_t conflict_count() const noexcept;
+  std::size_t total_version_count() const noexcept;
+  std::string resolution_reason(std::uint64_t record_id) const;
 
   std::size_t episodic_count() const noexcept override { return records_.size(); }
   const std::vector<arch::EpisodicRecord>& records() const noexcept { return records_; }
@@ -49,6 +128,8 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
  private:
   DamConfig cfg_;
   std::vector<arch::EpisodicRecord> records_;
+  std::unordered_map<std::uint64_t, std::vector<DamVersionEntry>> version_history_;
+  std::unordered_map<std::uint64_t, std::string> resolution_reasons_;
   std::uint64_t next_id_ = 1;
 };
 
@@ -74,6 +155,7 @@ class ComplementaryLearningSystem {
   bool recall_episodic(const math::Vector& query, math::Vector& out_val) const;
 
   const DenseAssociativeMemory& hippocampus() const noexcept { return dam_; }
+  DenseAssociativeMemory& hippocampus_mut() noexcept { return dam_; }
   const neural::PredictiveCodingNetwork& neocortex() const noexcept { return pc_; }
 
  private:

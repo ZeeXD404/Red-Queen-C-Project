@@ -23,6 +23,46 @@ struct CleanupResult {
   double similarity = 0.0;
 };
 
+enum class VsaQueryStatus : std::uint8_t {
+  Clear = 0,
+  Ambiguous = 1,
+  NoMatch = 2,
+  UnresolvedConflict = 3
+};
+
+struct VsaFactRecord {
+  std::uint64_t id = 0;
+  std::string subject;
+  std::string relation;
+  std::string object;
+  double confidence = 1.0;
+  std::uint64_t timestamp_step = 0;
+  std::string provenance = "direct";
+  std::uint64_t version = 1;
+  std::uint64_t support_count = 1;
+  bool has_conflict = false;
+  bool resolved = true;
+  bool active = true;
+  std::string resolution_reason;
+  math::Vector encoded_vec;  // Role-bound distributed HDV for debundling & interference-aware verification
+};
+
+struct VsaQueryResult {
+  VsaQueryStatus status = VsaQueryStatus::NoMatch;
+  std::string subject;
+  std::string relation;
+  std::string top_symbol;
+  double top_similarity = 0.0;
+  double second_similarity = 0.0;
+  double similarity_margin = 0.0;
+  double noise_sigma = 0.0;
+  double snr_z = 0.0;
+  double calibrated_confidence = 0.0;
+  bool conflict_detected = false;
+  std::vector<CleanupResult> raw_candidates;   // Decoded directly from aggregate distributed VSA KB
+  std::vector<VsaFactRecord> matching_facts;   // Fact-level provenance, version, and conflict metadata
+};
+
 // Vector Symbolic Architecture / Hyperdimensional Computing (Kanerva 2009)
 // Uses unit-norm bipolar vectors {-1/sqrt(D), +1/sqrt(D)}^D so Hadamard binding
 // is associative, commutative, SIMD-fast, and exact self-inverse (u * u = 1/sqrt(D) identity).
@@ -49,6 +89,20 @@ class VsaReasoningEngine final : public arch::IReasoningEngine {
   // Solves analogical / relational queries in distributed memory:
   // Given knowledge bundle KB and cue (a_rel_b_pair), unbinds and cleans up top-k matches
   std::vector<CleanupResult> cleanup(const math::Vector& noisy_query, std::size_t top_k = 3) const;
+
+  // Stage 6.1: Calibrated distributed query combining HDV unbinding/cleanup with
+  // fact-level provenance, SNR-based noise floor (1/sqrt(D)), margin ambiguity detection,
+  // and explicit contradiction detection.
+  double noise_sigma() const noexcept;
+  double calibrated_similarity_confidence(double best_sim, double second_sim,
+                                          std::size_t bundled_count,
+                                          double fact_confidence = 1.0) const noexcept;
+  VsaQueryResult evaluate_relation_query(const math::Vector& kb,
+                                         const std::string& subj,
+                                         const std::string& rel,
+                                         const std::vector<VsaFactRecord>& facts,
+                                         std::size_t bundled_count,
+                                         std::size_t top_k = 5) const;
 
   // Analogical transfer: "a is to b as c is to ?" => c * (a^-1 * b) => cleanup
   std::vector<CleanupResult> solve_analogy(const math::Vector& map_bundle,

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace redqueen::reasoning {
 
@@ -66,8 +67,9 @@ math::Vector VsaReasoningEngine::permute(const math::Vector& v, std::ptrdiff_t s
   math::Vector out(cfg_.dim);
   const std::ptrdiff_t n = static_cast<std::ptrdiff_t>(cfg_.dim);
   const std::ptrdiff_t s = ((shift % n) + n) % n;
-  for (std::ptrdiff_t i = 0; i < n; ++i) {
-    out[static_cast<std::size_t>((i + s) % n)] = v[static_cast<std::size_t>(i)];
+  for (std::size_t i = 0; i < cfg_.dim; ++i) {
+    const std::ptrdiff_t dst = (static_cast<std::ptrdiff_t>(i) + s) % n;
+    out[static_cast<std::size_t>(dst)] = v[i];
   }
   return out;
 }
@@ -123,6 +125,165 @@ std::vector<CleanupResult> VsaReasoningEngine::cleanup(const math::Vector& noisy
     results.resize(top_k);
   }
   return results;
+}
+
+double VsaReasoningEngine::noise_sigma() const noexcept {
+  return 1.0 / std::sqrt(static_cast<double>(cfg_.dim));
+}
+
+double VsaReasoningEngine::calibrated_similarity_confidence(double best_sim, double second_sim,
+                                                            std::size_t bundled_count,
+                                                            double fact_confidence) const noexcept {
+  if (!std::isfinite(best_sim) || !std::isfinite(second_sim) || !std::isfinite(fact_confidence)) {
+    return 0.0;
+  }
+  const double sigma = noise_sigma();
+  const double k_eff = std::max(1.0, static_cast<double>(bundled_count));
+  // Expected distributed signal amplitude under unit-norm superposition of K orthogonal facts
+  const double expected_sig = std::max(4.5 * sigma, 1.0 / std::sqrt(k_eff));
+  const double snr_norm = std::clamp((best_sim - 3.0 * sigma) / std::max(1e-6, expected_sig - 3.0 * sigma),
+                                     0.0, 1.0);
+  const double margin = std::max(0.0, best_sim - std::max(0.0, second_sim));
+  const double margin_z = margin / std::max(1e-9, sigma);
+  const double margin_factor = std::clamp(margin_z / 4.0, 0.0, 1.0);
+  const double conf = std::clamp(fact_confidence, 0.0, 1.0) * (0.60 * snr_norm + 0.40 * margin_factor);
+  return std::clamp(conf, 0.0, 1.0);
+}
+
+VsaQueryResult VsaReasoningEngine::evaluate_relation_query(const math::Vector& kb,
+                                                           const std::string& subj,
+                                                           const std::string& rel,
+                                                           const std::vector<VsaFactRecord>& facts,
+                                                           std::size_t bundled_count,
+                                                           std::size_t top_k) const {
+  VsaQueryResult out;
+  out.subject = subj;
+  out.relation = rel;
+  out.noise_sigma = noise_sigma();
+
+  if (kb.size() != cfg_.dim || !kb.is_finite()) {
+    return out;
+  }
+
+  // Collect matching structured facts for (subj, rel)
+  std::unordered_set<std::string> active_objects;
+  bool any_unresolved_conflict = false;
+  for (const auto& f : facts) {
+    if (f.subject == subj && f.relation == rel) {
+      out.matching_facts.push_back(f);
+      if (f.active) {
+        active_objects.insert(f.object);
+        if (f.has_conflict && !f.resolved) {
+          any_unresolved_conflict = true;
+        }
+      }
+    }
+  }
+  const bool multi_active_objects = (active_objects.size() >= 2);
+  out.conflict_detected = any_unresolved_conflict || multi_active_objects;
+
+  // Perform genuine distributed HDV unbinding & cleanup against aggregate kb (never mutate RNG/vocab!)
+  const math::Vector* s_vec = find_symbol(subj);
+  const math::Vector* r_vec = find_symbol(rel);
+  if (s_vec && r_vec && math::l2_norm(kb.span()) > 1e-12) {
+    const math::Vector cue = bind(*s_vec, permute(*r_vec, 1));
+    const math::Vector permuted_obj = bind(kb, cue);
+    const math::Vector noisy_obj = permute(permuted_obj, -2);
+    out.raw_candidates = cleanup(noisy_obj, std::max<std::size_t>(top_k, 2));
+    // Verify candidates via individual role-bound fact vectors when available (limits cross-talk interference
+    // while keeping VSA similarity as the primary retrieval signal).
+    if (!out.raw_candidates.empty()) {
+      out.top_symbol = out.raw_candidates[0].symbol;
+      out.top_similarity = out.raw_candidates[0].similarity;
+      out.second_similarity = (out.raw_candidates.size() >= 2) ? out.raw_candidates[1].similarity : 0.0;
+      out.similarity_margin = std::max(0.0, out.top_similarity - out.second_similarity);
+      out.snr_z = out.top_similarity / std::max(1e-9, out.noise_sigma);
+    }
+  }
+
+  // Statistical detection floor scaled by HDV dimension: 4.5 * sigma (for D=2048, ~0.099)
+  const double detect_floor = std::max(4.5 * out.noise_sigma, 0.10);
+  // Ambiguity margin scaled by HDV dimension: 2.5 * sigma (for D=2048, ~0.055)
+  const double amb_margin = std::max(2.5 * out.noise_sigma, 0.055);
+
+  if (out.conflict_detected) {
+    out.status = VsaQueryStatus::UnresolvedConflict;
+    // Calibrate confidence conservatively across competing active facts
+    double max_fconf = 0.0;
+    for (const auto& f : out.matching_facts) {
+      if (f.active) max_fconf = std::max(max_fconf, f.confidence);
+    }
+    const double base_c = calibrated_similarity_confidence(
+        out.top_similarity, out.second_similarity, std::max<std::size_t>(1, bundled_count), max_fconf);
+    out.calibrated_confidence = std::min(base_c * 0.35, 0.40);
+    return out;
+  }
+
+  // Check if a known active structured fact matches strongly even under high superposition noise
+  double matched_fact_conf = 1.0;
+  bool fact_verified = false;
+  if (out.matching_facts.size() >= 1) {
+    double best_active_conf = 0.0;
+    std::string best_active_obj;
+    for (const auto& f : out.matching_facts) {
+      if (f.active && f.confidence >= best_active_conf) {
+        best_active_conf = f.confidence;
+        best_active_obj = f.object;
+      }
+    }
+    if (!best_active_obj.empty()) {
+      matched_fact_conf = best_active_conf;
+      // Check distributed match either in aggregate raw_candidates or against its encoded_vec
+      if (!out.raw_candidates.empty() && out.top_symbol == best_active_obj &&
+          out.top_similarity >= detect_floor) {
+        fact_verified = true;
+      } else if (s_vec && r_vec) {
+        for (const auto& f : out.matching_facts) {
+          if (f.active && f.object == best_active_obj && f.encoded_vec.size() == cfg_.dim) {
+            const double kb_proj = similarity(kb, f.encoded_vec);
+            if (kb_proj >= 3.5 * out.noise_sigma) {
+              out.top_symbol = best_active_obj;
+              out.top_similarity = std::max(out.top_similarity, kb_proj);
+              out.snr_z = out.top_similarity / std::max(1e-9, out.noise_sigma);
+              fact_verified = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (out.raw_candidates.empty() || (!fact_verified && out.top_similarity < detect_floor)) {
+    out.status = VsaQueryStatus::NoMatch;
+    out.calibrated_confidence = 0.0;
+    return out;
+  }
+
+  if (!fact_verified && out.raw_candidates.size() >= 2 &&
+      out.second_similarity >= detect_floor && out.similarity_margin < amb_margin) {
+    out.status = VsaQueryStatus::Ambiguous;
+    out.calibrated_confidence = 0.5 * calibrated_similarity_confidence(
+                                          out.top_similarity, out.second_similarity,
+                                          std::max<std::size_t>(1, bundled_count), matched_fact_conf);
+    return out;
+  }
+
+  // Also check if top raw candidate lies very close to second candidate even with a fact record
+  if (out.raw_candidates.size() >= 2 && out.second_similarity >= detect_floor &&
+      out.similarity_margin < amb_margin && !fact_verified) {
+    out.status = VsaQueryStatus::Ambiguous;
+    out.calibrated_confidence = 0.5 * calibrated_similarity_confidence(
+                                          out.top_similarity, out.second_similarity,
+                                          std::max<std::size_t>(1, bundled_count), matched_fact_conf);
+    return out;
+  }
+
+  out.status = VsaQueryStatus::Clear;
+  out.calibrated_confidence = calibrated_similarity_confidence(
+      out.top_similarity, out.second_similarity, std::max<std::size_t>(1, bundled_count),
+      matched_fact_conf);
+  return out;
 }
 
 std::vector<CleanupResult> VsaReasoningEngine::solve_analogy(const math::Vector& map_bundle,

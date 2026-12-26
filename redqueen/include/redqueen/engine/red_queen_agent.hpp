@@ -16,7 +16,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -204,6 +206,13 @@ struct DeliberationInput {
   double compute_cost_weight = 0.12;
   bool force_strategy = false;
   CognitiveStrategy forced_strategy = CognitiveStrategy::PredictiveInference;
+  // Stage 6.1: Optional active memory retrieval controls (all defaulted for backward compatibility)
+  std::string query_subject;
+  std::string query_relation;
+  bool allow_wm_retrieval = true;
+  bool allow_vsa_retrieval = true;
+  double wm_min_similarity = 0.72;
+  std::uint64_t wm_max_age_steps = 0;
 };
 
 struct CognitiveCycleResult {
@@ -276,6 +285,28 @@ struct DeliberationResult {
   bool used_math_discovery = false;
   bool used_vsa_binding = false;
   bool used_self_supervision = false;
+
+  // Stage 6.1: Active Working Memory, VSA KB, and DAM conflict/stability telemetry
+  bool wm_retrieval_hit = false;
+  bool wm_retrieval_ambiguous = false;
+  bool wm_retrieval_conflict = false;
+  std::size_t wm_retrieved_slot = 0;
+  double wm_retrieval_sim = 0.0;
+  double wm_retrieval_confidence = 0.0;
+  bool wm_used_in_prediction = false;
+
+  bool vsa_retrieval_hit = false;
+  bool vsa_used_in_prediction = false;
+  reasoning::VsaQueryStatus vsa_query_status = reasoning::VsaQueryStatus::NoMatch;
+  std::string vsa_retrieval_symbol;
+  double vsa_retrieval_confidence = 0.0;
+  bool vsa_retrieval_ambiguous = false;
+  bool vsa_retrieval_conflict = false;
+  std::vector<reasoning::CleanupResult> vsa_candidates;
+
+  bool dam_conflict_detected = false;
+  std::size_t dam_version_count = 0;
+  double dam_log_abs_energy = -std::numeric_limits<double>::infinity();
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -302,9 +333,25 @@ class RedQueenAgent {
                                                std::size_t max_degree = 3);
 
   void register_relation(const std::string& subj, const std::string& rel, const std::string& obj);
+  void register_relation_with_meta(const std::string& subj, const std::string& rel,
+                                   const std::string& obj, double confidence = 1.0,
+                                   const std::string& provenance = "direct");
+  bool resolve_relation_conflict(const std::string& subj, const std::string& rel,
+                                 const std::string& chosen_obj, const std::string& reason);
   std::vector<reasoning::CleanupResult> query_relation(const std::string& subj,
                                                        const std::string& rel,
                                                        std::size_t top_k = 3);
+  reasoning::VsaQueryResult query_relation_detailed(const std::string& subj,
+                                                    const std::string& rel,
+                                                    std::size_t top_k = 5) const;
+  void bind_symbol_effect(const std::string& symbol_name, const math::Vector& target_effect);
+  void store_working_memory_context(const math::Vector& key_obs,
+                                    const math::Vector& content_target,
+                                    double gate = 1.0,
+                                    double salience = 1.2,
+                                    double confidence = 1.0);
+  const std::vector<reasoning::VsaFactRecord>& vsa_facts() const noexcept { return vsa_facts_; }
+  std::size_t vsa_conflict_count() const noexcept;
   math::Vector infer_relational_operator(
       const std::vector<std::pair<std::string, std::string>>& domain_pairs);
   std::vector<reasoning::CleanupResult> apply_relational_operator(
@@ -417,8 +464,17 @@ class RedQueenAgent {
   control::PbwmController controller_;
   control::SelfEvaluator self_eval_;
 
+  void cap_vsa_kb_norm(double max_norm = 16.0);
+  void add_vsa_nonfact_binding(const math::Vector& vec, double scale = 1.0);
+  void rebuild_vsa_kb_from_facts();
+  bool lookup_symbol_effect(const std::string& sym, math::Vector& out_effect) const;
+
   math::Vector vsa_kb_;
+  math::Vector vsa_nonfact_kb_;
   bool has_vsa_kb_ = false;
+  std::vector<reasoning::VsaFactRecord> vsa_facts_;
+  std::uint64_t next_vsa_fact_id_ = 1;
+  std::unordered_map<std::string, math::Vector> symbol_effects_;
   std::uint64_t step_count_ = 0;
   double sim_time_sec_ = 0.0;
 

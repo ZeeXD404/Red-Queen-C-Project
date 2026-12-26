@@ -58,8 +58,10 @@ struct PlasticitySignal {
 
 struct WorkingMemorySlot {
   math::Vector content;
+  math::Vector key;            // Optional explicit retrieval key (empty => match against content)
   double salience = 0.0;
   double gate_openness = 0.0;  // [0, 1] Go/NoGo continuous gate
+  double confidence = 1.0;     // [0, 1] epistemic confidence of slot payload
   std::uint64_t last_updated_step = 0;
   bool occupied = false;
 };
@@ -70,7 +72,12 @@ struct EpisodicRecord {
   math::Vector raw_key_pattern;
   math::Vector value_pattern;
   double surprise_score = 0.0;
+  double confidence = 1.0;
+  std::uint64_t version = 1;
+  std::uint64_t observation_count = 1;
   std::uint64_t timestamp_step = 0;
+  std::string provenance = "direct";
+  bool has_conflict = false;
 };
 
 struct SimulationHypothesis {

@@ -29,9 +29,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
+.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
 
-all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
+all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -84,6 +84,10 @@ $(BIN_DIR)/test_diagnostics: tests/test_diagnostics.cpp $(CORE_OBJS)
 	$(CXX) $(CXXFLAGS) -pthread $< $(CORE_OBJS) -o $@ $(LDFLAGS) -pthread
 
 $(BIN_DIR)/test_stage2_3_regressions: tests/test_stage2_3_regressions.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage6_1_active_memory: tests/test_stage6_1_active_memory.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
@@ -161,6 +165,9 @@ diag_tests: $(BIN_DIR)/test_diagnostics
 stage2_3_regressions: $(BIN_DIR)/test_stage2_3_regressions
 	./$(BIN_DIR)/test_stage2_3_regressions
 
+stage6_1_tests: $(BIN_DIR)/test_stage6_1_active_memory
+	./$(BIN_DIR)/test_stage6_1_active_memory
+
 reengineering_lab: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab
 
@@ -198,11 +205,16 @@ $(BIN_DIR)/test_stage1_reliability_san: tests/test_stage1_reliability.cpp $(SAN_
 	@mkdir -p $(dir $@)
 	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
 
-sanitize: $(BIN_DIR)/test_v2_adaptive_san $(BIN_DIR)/test_stage1_reliability_san
+$(BIN_DIR)/test_stage6_1_active_memory_san: tests/test_stage6_1_active_memory.cpp $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+
+sanitize: $(BIN_DIR)/test_v2_adaptive_san $(BIN_DIR)/test_stage1_reliability_san $(BIN_DIR)/test_stage6_1_active_memory_san
 	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_v2_adaptive_san
 	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_stage1_reliability_san
+	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_stage6_1_active_memory_san
 
-test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage2_3_regressions stage7 stage11
+test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)
