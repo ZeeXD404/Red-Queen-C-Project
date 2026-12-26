@@ -29,7 +29,7 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
+.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize sanitize-build sanitize-stage1 sanitize-stage6_1 sanitize-v2 test clean
 
 all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
@@ -190,29 +190,83 @@ gen12: $(BIN_DIR)/generalization_suite_12cat
 	./$(BIN_DIR)/generalization_suite_12cat
 	python3 scripts/verify_lab_logs.py --gen12
 
-SAN_CXXFLAGS := -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
-SAN_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj_san/%.o,$(CORE_SRCS))
+SAN_OPT ?= -O1
+SAN_JOBS ?= 3
+SAN_DEBUG ?= -g1
+SAN_LDFLAGS := -std=c++20 $(SAN_OPT) $(SAN_DEBUG) -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer
+SAN_CXXFLAGS := $(SAN_LDFLAGS) -Iinclude -MMD -MP
+SAN_OBJ_DIR := $(BUILD_DIR)/obj_san$(if $(filter -O0,$(SAN_OPT)),_o0,)
+SAN_BIN_SUFFIX := $(if $(filter -O0,$(SAN_OPT)),_o0_san,_san)
+# Longest-processing-time-first ordering eliminates idle cores waiting on heavy TUs.
+SAN_CORE_SRCS := \
+	src/engine/red_queen_agent.cpp \
+	src/reasoning/math_processor.cpp \
+	src/simulation/world_model.cpp \
+	src/diag/diagnostics.cpp \
+	src/reasoning/mechanism_synthesizer.cpp \
+	src/control/cognitive_controller.cpp \
+	src/diag/replay.cpp \
+	src/memory/associative_memory.cpp \
+	src/reasoning/vsa_reasoning.cpp \
+	src/diag/state_inspector.cpp \
+	src/neural/cfc_cell.cpp \
+	src/neural/predictive_coding.cpp \
+	src/neural/eprop_rnn.cpp \
+	src/memory/working_memory.cpp \
+	src/math/linalg.cpp
+SAN_TEST_SRCS := \
+	tests/test_v2_adaptive.cpp \
+	tests/test_stage1_reliability.cpp \
+	tests/test_stage6_1_active_memory.cpp
+SAN_OBJS := $(patsubst src/%.cpp,$(SAN_OBJ_DIR)/%.o,$(SAN_CORE_SRCS))
+SAN_TEST_OBJS := $(patsubst tests/%.cpp,$(SAN_OBJ_DIR)/tests/%.o,$(SAN_TEST_SRCS))
+SAN_DEPS := $(patsubst src/%.cpp,$(SAN_OBJ_DIR)/%.d,$(SAN_CORE_SRCS)) \
+            $(patsubst tests/%.cpp,$(SAN_OBJ_DIR)/tests/%.d,$(SAN_TEST_SRCS))
+SAN_ENV := ASAN_OPTIONS=detect_leaks=1:symbolize=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
-$(BUILD_DIR)/obj_san/%.o: src/%.cpp
+-include $(SAN_DEPS)
+
+$(SAN_OBJ_DIR)/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(SAN_CXXFLAGS) -c $< -o $@
 
-$(BIN_DIR)/test_v2_adaptive_san: tests/test_v2_adaptive.cpp $(SAN_OBJS)
+$(SAN_OBJ_DIR)/tests/%.o: tests/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+	$(CXX) $(SAN_CXXFLAGS) -c $< -o $@
 
-$(BIN_DIR)/test_stage1_reliability_san: tests/test_stage1_reliability.cpp $(SAN_OBJS)
+$(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/test_v2_adaptive.o $(SAN_OBJS)
 	@mkdir -p $(dir $@)
-	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
 
-$(BIN_DIR)/test_stage6_1_active_memory_san: tests/test_stage6_1_active_memory.cpp $(SAN_OBJS)
+$(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/test_stage1_reliability.o $(SAN_OBJS)
 	@mkdir -p $(dir $@)
-	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
 
-sanitize: $(BIN_DIR)/test_v2_adaptive_san $(BIN_DIR)/test_stage1_reliability_san $(BIN_DIR)/test_stage6_1_active_memory_san
-	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_v2_adaptive_san
-	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_stage1_reliability_san
-	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_stage6_1_active_memory_san
+$(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/test_stage6_1_active_memory.o $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
+
+sanitize-build: $(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+
+sanitize-stage1: $(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
+
+sanitize-stage6_1: $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+
+sanitize-v2: $(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
+
+# Use -j$(SAN_JOBS) automatically when invoked without an explicit -j flag so clean builds avoid timeouts.
+sanitize:
+ifeq (,$(filter -j%,$(MAKEFLAGS)))
+	$(MAKE) --no-print-directory -j$(SAN_JOBS) sanitize-build
+else
+	$(MAKE) --no-print-directory sanitize-build
+endif
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
 
 test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests stage7 stage11
 
