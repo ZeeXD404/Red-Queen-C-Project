@@ -1,0 +1,92 @@
+{
+  "fingerprint": {
+    "suite": "stage6_2_continual_learning",
+    "source_hash": "e826b4d0a6a56e4e (66 files)",
+    "binary_hash": "4bac70bafca734a3",
+    "compiler": "g++/clang 12.2.0",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
+    "fp_contract": "ieee754_no_fma_contraction",
+    "avx2": true,
+    "fma": false,
+    "asan": false,
+    "arch": "x86_64",
+    "cwd": "/app/applet/redqueen",
+    "timestamp_utc": "2026-12-26T14:50:47Z",
+    "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
+    "params": "CL-1..CL-10",
+    "seeds": [202610, 202620, 202630]
+  },
+  "cl1_overlapping": {
+    "stabilized_a_before": 0.020102,
+    "stabilized_a_after": 0.732906,
+    "stabilized_b_after": 0.161365,
+    "stabilized_forgetting": 0.712804,
+    "baseline_a_before": 0.023890,
+    "baseline_a_after": 0.980994,
+    "baseline_b_after": 0.059532,
+    "baseline_forgetting": 0.957104
+  },
+  "cl2_collinear": {
+    "dam_mse_0": 0.000000, "dam_mse_8": 0.000000, "dam_mse_16": 0.000636,
+    "agent_mse_0": 0.058319, "agent_mse_8": 0.208573, "agent_mse_16": 0.045739, "agent_mean_mse": 0.104210
+  },
+  "cl3_disjoint_4task": {
+    "stabilized_avg_forgetting": 0.084690,
+    "stabilized_avg_final_mse": 0.122701,
+    "baseline_avg_forgetting": 0.113743,
+    "baseline_avg_final_mse": 0.143121
+  },
+  "cl4_conflict": {
+    "deferred_count": 1,
+    "unresolved_before_resolve": 2,
+    "unresolved_after_resolve": 0,
+    "selected_conflicted_in_replay": false,
+    "dam_has_conflict": true,
+    "resolved_ok": true
+  },
+  "cl5_ablations": [
+    {"mode": "SelectivePriority", "ewc": true, "a_after": 0.732906, "b_after": 0.161365, "forgetting": 0.712804, "mean_ab": 0.447136},
+    {"mode": "SelectivePriority", "ewc": false, "a_after": 0.749459, "b_after": 0.152523, "forgetting": 0.729356, "mean_ab": 0.450991},
+    {"mode": "UniformRandom", "ewc": true, "a_after": 0.826761, "b_after": 0.117252, "forgetting": 0.806786, "mean_ab": 0.472006},
+    {"mode": "UniformRandom", "ewc": false, "a_after": 0.834636, "b_after": 0.113951, "forgetting": 0.814661, "mean_ab": 0.474293},
+    {"mode": "FifoRecency", "ewc": true, "a_after": 0.708337, "b_after": 0.188597, "forgetting": 0.689561, "mean_ab": 0.448467},
+    {"mode": "FifoRecency", "ewc": false, "a_after": 0.708575, "b_after": 0.186986, "forgetting": 0.689801, "mean_ab": 0.447780},
+    {"mode": "RecentOnly", "ewc": true, "a_after": 0.987919, "b_after": 0.066869, "forgetting": 0.968119, "mean_ab": 0.527394},
+    {"mode": "RecentOnly", "ewc": false, "a_after": 0.979896, "b_after": 0.069719, "forgetting": 0.960108, "mean_ab": 0.524808},
+    {"mode": "NoReplay", "ewc": true, "a_after": 0.979550, "b_after": 0.059105, "forgetting": 0.955658, "mean_ab": 0.519328},
+    {"mode": "NoReplay", "ewc": false, "a_after": 0.980994, "b_after": 0.059532, "forgetting": 0.957104, "mean_ab": 0.520263}
+  ],
+  "cl6_subsystems": {
+    "pc_importance": 0.150200, "pc_hidden_after": 16,
+    "cfc_state_drift": 0.000000,
+    "eprop_importance": 4.996664, "eprop_active_syn": 232,
+    "wm_state_drift": 0.000000, "wm_replay_loss": 0.338159
+  },
+  "cl7_routing": {
+    "routing_summary": "pc=2,cfc=2,eprop=2,wm=1,vsa=2,deferred=0",
+    "symbolic_promotions": 2,
+    "total_replayed": 17
+  },
+  "cl8_validation": {
+    "rejected_invalid": 5,
+    "deduplicated": 1,
+    "bank_size": 1
+  },
+  "cl9_bounded_horizon": {
+    "steps": 5000,
+    "max_bank_size": 128,
+    "max_memory_bytes": 108768,
+    "total_evicted": 4872,
+    "total_replayed": 160
+  },
+  "cl10_determinism": {
+    "exact_predictions": true,
+    "exact_stats": true,
+    "unique_cl_events": 5,
+    "total_cl_events": 52
+  },
+  "summary": {
+    "passed": 16,
+    "failed": 0
+  }
+}

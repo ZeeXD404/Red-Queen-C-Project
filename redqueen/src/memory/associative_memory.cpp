@@ -62,6 +62,11 @@ double compute_value_cosine(const math::Vector& a, const math::Vector& b) noexce
   return math::cosine_similarity(a.span(), b.span());
 }
 
+double compute_retention_priority(double confidence, double surprise, std::uint64_t obs_count) noexcept {
+  return std::clamp(confidence, 0.05, 1.0) * (1.0 + 0.12 * std::log1p(static_cast<double>(obs_count))) +
+         0.15 * std::clamp(surprise, 0.0, 5.0);
+}
+
 }  // namespace
 
 DenseAssociativeMemory::DenseAssociativeMemory(const DamConfig& cfg) : cfg_(cfg) {
@@ -114,6 +119,11 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
           base.observation_count = existing.observation_count;
           base.provenance = existing.provenance;
           base.active = true;
+          base.is_current = true;
+          base.role = existing.has_conflict ? DamVersionRole::Current : DamVersionRole::Current;
+          base.protected_conflict = existing.has_conflict;
+          base.retention_priority =
+              compute_retention_priority(base.confidence, base.surprise_score, base.observation_count);
           hist.push_back(std::move(base));
         }
 
@@ -139,6 +149,8 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
         info.record_id = existing.id;
         info.value_cosine = val_cos;
         info.value_l2_delta = l2_delta;
+        info.history_truncated = (rec_truncated_reasons_.find(existing.id) != rec_truncated_reasons_.end());
+        info.truncation_reason = truncation_reason(existing.id);
 
         if (same_val || matched_hist_idx >= 0) {
           info.exact_duplicate = true;
@@ -153,6 +165,8 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
             entry.confidence = std::clamp(
                 1.0 - (1.0 - entry.confidence) * (1.0 - 0.25 * clamped_conf), 0.0, 1.0);
             entry.timestamp_step = step;
+            entry.retention_priority =
+                compute_retention_priority(entry.confidence, entry.surprise_score, entry.observation_count);
             if (same_val) {
               existing.confidence = entry.confidence;
               existing.surprise_score = std::max(existing.surprise_score, surprise);
@@ -161,14 +175,103 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
             }
           }
           info.version_count = hist.size();
+          info.versions_retained = hist.size();
           if (out_info) *out_info = info;
           return existing.id;
         }
 
-        // Distinct conflicting value for the exact same key: NEVER silently discard old value!
+        // Distinct conflicting value for the exact same key: NEVER silently discard old or protected versions!
+        ++total_versions_seen_;
+        ++rec_total_seen_versions_[existing.id];
         const bool is_contradiction =
             (val_cos < cfg_.contradiction_cos_thresh) ||
             (cfg_.value_dim == 1 && existing.value_pattern[0] * value[0] < -1e-9);
+
+        // Protect currently active version when entering/continuing an unresolved conflict.
+        for (auto& h : hist) {
+          if (h.active || h.is_current) {
+            h.active = true;
+            h.is_current = true;
+            h.role = DamVersionRole::Current;
+            h.protected_conflict = true;
+          } else if (h.protected_conflict) {
+            h.role = DamVersionRole::ConflictCandidate;
+          } else {
+            h.role = DamVersionRole::Historical;
+          }
+        }
+
+        // Enforce max_versions_per_key explicitly without silent erasure of Current or ConflictCandidate entries.
+        std::size_t evicted_delta = 0;
+        if (hist.size() >= cfg_.max_versions_per_key) {
+          // 1) First look for an unprotected Historical version (not current, not part of active unresolved conflict).
+          std::size_t drop_idx = hist.size();
+          double min_prio = std::numeric_limits<double>::infinity();
+          std::uint64_t oldest_step = std::numeric_limits<std::uint64_t>::max();
+          for (std::size_t vi = 0; vi < hist.size(); ++vi) {
+            const auto& h = hist[vi];
+            if (h.active || h.is_current || h.protected_conflict || h.role != DamVersionRole::Historical) {
+              continue;
+            }
+            if (h.retention_priority < min_prio ||
+                (std::abs(h.retention_priority - min_prio) <= 1e-12 && h.timestamp_step < oldest_step)) {
+              min_prio = h.retention_priority;
+              oldest_step = h.timestamp_step;
+              drop_idx = vi;
+            }
+          }
+
+          if (drop_idx < hist.size()) {
+            hist.erase(hist.begin() + static_cast<std::ptrdiff_t>(drop_idx));
+            evicted_delta = 1;
+            ++versions_evicted_;
+            ++rec_evicted_versions_[existing.id];
+            rec_truncated_reasons_[existing.id] = "evicted_oldest_historical_version";
+          } else if (cfg_.overflow_policy == DamOverflowPolicy::CompactLowestPriorityCandidate &&
+                     hist.size() >= 2) {
+            // Opt-in compaction when all remaining entries are protected candidates: preserve Current!
+            std::size_t compact_idx = hist.size();
+            double min_c_prio = std::numeric_limits<double>::infinity();
+            std::uint64_t min_c_step = std::numeric_limits<std::uint64_t>::max();
+            for (std::size_t vi = 0; vi < hist.size(); ++vi) {
+              const auto& h = hist[vi];
+              if (h.active || h.is_current) continue;
+              if (h.retention_priority < min_c_prio ||
+                  (std::abs(h.retention_priority - min_c_prio) <= 1e-12 && h.timestamp_step < min_c_step)) {
+                min_c_prio = h.retention_priority;
+                min_c_step = h.timestamp_step;
+                compact_idx = vi;
+              }
+            }
+            if (compact_idx < hist.size()) {
+              hist.erase(hist.begin() + static_cast<std::ptrdiff_t>(compact_idx));
+              evicted_delta = 1;
+              ++versions_evicted_;
+              ++rec_evicted_versions_[existing.id];
+              rec_truncated_reasons_[existing.id] = "compacted_lowest_priority_conflict_candidate";
+            }
+          } else {
+            // Reject cleanly without overwriting or dropping protected unresolved conflict entries!
+            ++versions_rejected_;
+            ++rec_rejected_versions_[existing.id];
+            rec_truncated_reasons_[existing.id] = "version_capacity_full_all_protected";
+            info.version_count = hist.size();
+            info.versions_retained = hist.size();
+            info.versions_evicted_delta = 0;
+            info.versions_rejected_delta = 1;
+            info.conflict_detected = true;
+            info.contradiction_detected = is_contradiction;
+            info.active_value_changed = false;
+            info.rejected = true;
+            info.history_truncated = true;
+            info.status = "REJECTED_CAPACITY";
+            info.resolution_basis = "protected_conflict_history_full";
+            info.truncation_reason = "version_capacity_full_all_protected";
+            if (out_info) *out_info = info;
+            return existing.id;
+          }
+        }
+
         const std::uint64_t new_ver = existing.version + 1;
         existing.version = new_ver;
         existing.has_conflict = true;
@@ -182,15 +285,25 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
         next_entry.observation_count = 1;
         next_entry.provenance = provenance;
         next_entry.active = false;
+        next_entry.is_current = false;
+        next_entry.role = DamVersionRole::ConflictCandidate;
+        next_entry.protected_conflict = true;
+        next_entry.retention_priority = compute_retention_priority(clamped_conf, surprise, 1);
 
         // Provisional active update only under explicit legacy high-surprise policy,
-        // while keeping existing.has_conflict = true and preserving the old version in history.
+        // while keeping existing.has_conflict = true and preserving old versions in history.
         bool changed_active = false;
         std::string basis = "preserved_anchored_unresolved";
         if (policy == DamConflictPolicy::UpdateIfHigherSurprise &&
             surprise > existing.surprise_score * 1.5) {
-          for (auto& h : hist) h.active = false;
+          for (auto& h : hist) {
+            h.active = false;
+            h.is_current = false;
+            if (h.protected_conflict) h.role = DamVersionRole::ConflictCandidate;
+          }
           next_entry.active = true;
+          next_entry.is_current = true;
+          next_entry.role = DamVersionRole::Current;
           existing.value_pattern = value;
           existing.raw_key_pattern = key;
           existing.surprise_score = surprise;
@@ -200,21 +313,10 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
           changed_active = true;
           basis = "legacy_high_surprise_provisional_keep_unresolved";
         } else {
-          // Keep existing timestamp/surprise ceiling updated without destroying anchored value
+          // Keep existing surprise ceiling updated without destroying anchored value
           existing.surprise_score = std::max(existing.surprise_score, surprise);
         }
 
-        if (hist.size() >= cfg_.max_versions_per_key && hist.size() > 2) {
-          // Preserve oldest (index 0), currently active entry, and newest entries.
-          std::size_t drop_idx = 1;
-          for (std::size_t vi = 1; vi < hist.size(); ++vi) {
-            if (!hist[vi].active) {
-              drop_idx = vi;
-              break;
-            }
-          }
-          hist.erase(hist.begin() + static_cast<std::ptrdiff_t>(drop_idx));
-        }
         hist.push_back(std::move(next_entry));
 
         double min_c = 1.0, max_c = 0.0;
@@ -225,15 +327,52 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
         resolution_reasons_[existing.id] = basis;
 
         info.version_count = hist.size();
+        info.versions_retained = hist.size();
+        info.versions_evicted_delta = evicted_delta;
+        info.versions_rejected_delta = 0;
         info.conflict_detected = true;
         info.contradiction_detected = is_contradiction;
         info.active_value_changed = changed_active;
+        info.history_truncated = (rec_truncated_reasons_.find(existing.id) != rec_truncated_reasons_.end());
+        info.truncation_reason = truncation_reason(existing.id);
         info.confidence_spread = std::max(0.0, max_c - min_c);
         info.status = "CONFLICT_UNRESOLVED";
         info.resolution_basis = basis;
         if (out_info) *out_info = info;
         return existing.id;
       }
+    }
+  }
+
+  // Inserting a brand-new pattern key: enforce bounded pattern storage without silently evicting unresolved conflicts.
+  std::size_t evict_idx = records_.size();
+  if (records_.size() >= cfg_.max_patterns) {
+    double min_score = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < records_.size(); ++i) {
+      if (records_[i].has_conflict) continue;  // Never silently evict unresolved conflict records!
+      const std::uint64_t age =
+          (step >= records_[i].timestamp_step) ? (step - records_[i].timestamp_step) : 0ULL;
+      const double age_penalty = 1e-4 * static_cast<double>(age);
+      const double score = records_[i].surprise_score - age_penalty;
+      if (score < min_score) {
+        min_score = score;
+        evict_idx = i;
+      }
+    }
+    if (evict_idx >= records_.size()) {
+      ++patterns_rejected_;
+      if (out_info) {
+        DamConflictInfo info;
+        info.record_id = 0;
+        info.version_count = 0;
+        info.versions_retained = 0;
+        info.rejected = true;
+        info.status = "REJECTED_CAPACITY";
+        info.resolution_basis = "pattern_capacity_full_all_protected";
+        info.truncation_reason = "pattern_capacity_full_all_protected";
+        *out_info = info;
+      }
+      return 0ULL;
     }
   }
 
@@ -259,35 +398,40 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
   init_ver.observation_count = 1;
   init_ver.provenance = provenance;
   init_ver.active = true;
+  init_ver.is_current = true;
+  init_ver.role = DamVersionRole::Current;
+  init_ver.protected_conflict = false;
+  init_ver.retention_priority = compute_retention_priority(clamped_conf, surprise, 1);
 
   const std::uint64_t inserted_id = rec.id;
   if (records_.size() < cfg_.max_patterns) {
     records_.push_back(std::move(rec));
   } else {
-    // Bounded capacity eviction: replace oldest/lowest-surprise pattern
-    std::size_t evict_idx = 0;
-    double min_score = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < records_.size(); ++i) {
-      const std::uint64_t age =
-          (step >= records_[i].timestamp_step) ? (step - records_[i].timestamp_step) : 0ULL;
-      const double age_penalty = 1e-4 * static_cast<double>(age);
-      const double score = records_[i].surprise_score - age_penalty;
-      if (score < min_score) {
-        min_score = score;
-        evict_idx = i;
-      }
-    }
     const std::uint64_t evicted_id = records_[evict_idx].id;
+    auto ev_it = version_history_.find(evicted_id);
+    if (ev_it != version_history_.end()) {
+      versions_evicted_ += ev_it->second.size();
+    }
+    ++patterns_evicted_;
     version_history_.erase(evicted_id);
     resolution_reasons_.erase(evicted_id);
+    rec_total_seen_versions_.erase(evicted_id);
+    rec_evicted_versions_.erase(evicted_id);
+    rec_rejected_versions_.erase(evicted_id);
+    rec_truncated_reasons_.erase(evicted_id);
     records_[evict_idx] = std::move(rec);
   }
   version_history_[inserted_id] = {std::move(init_ver)};
+  ++total_versions_seen_;
+  rec_total_seen_versions_[inserted_id] = 1;
+  rec_evicted_versions_[inserted_id] = 0;
+  rec_rejected_versions_[inserted_id] = 0;
 
   if (out_info) {
     DamConflictInfo info;
     info.record_id = inserted_id;
     info.version_count = 1;
+    info.versions_retained = 1;
     info.status = "NEW";
     info.resolution_basis = "initial_encoding";
     *out_info = info;
@@ -483,12 +627,49 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
     return out;
   }
 
+  // Radial disambiguation: when multiple patterns lie on nearly collinear rays
+  // (e.g., [0.5,...], [8,...], [16,...]), tie-break and evaluate ambiguity using Euclidean distance.
+  const double q_norm = math::l2_norm(query.span());
+  std::vector<double> rad_d2(M, std::numeric_limits<double>::infinity());
+  double best_rad_d2 = std::numeric_limits<double>::infinity();
+  double second_rad_d2 = std::numeric_limits<double>::infinity();
+  std::size_t near_collinear_count = 0;
+  for (std::size_t i = 0; i < M; ++i) {
+    if (best_cos - overlaps[i] <= 5e-3 && records_[i].raw_key_pattern.size() == cfg_.key_dim) {
+      double d2 = 0.0;
+      for (std::size_t d = 0; d < cfg_.key_dim; ++d) {
+        const double diff = query[d] - records_[i].raw_key_pattern[d];
+        d2 += diff * diff;
+      }
+      rad_d2[i] = d2;
+      ++near_collinear_count;
+      if (d2 < best_rad_d2) {
+        second_rad_d2 = best_rad_d2;
+        best_rad_d2 = d2;
+        best_idx = i;
+      } else if (d2 < second_rad_d2) {
+        second_rad_d2 = d2;
+      }
+    }
+  }
+
   const auto& best_rec = records_[best_idx];
   out.found = true;
   out.matched_id = best_rec.id;
+  out.raw_key = best_rec.raw_key_pattern;
   out.has_conflict = best_rec.has_conflict;
+
+  const double best_key_norm =
+      best_rec.raw_key_pattern.empty() ? 1.0 : math::l2_norm(best_rec.raw_key_pattern.span());
+  const double rad_scale = std::max({1.0, q_norm, best_key_norm});
+  double radial_rel_gap = 0.0;
+  if (near_collinear_count >= 2 && std::isfinite(best_rad_d2) && std::isfinite(second_rad_d2)) {
+    radial_rel_gap = (std::sqrt(second_rad_d2) - std::sqrt(best_rad_d2)) / rad_scale;
+  }
+  const bool radial_disambiguated = (radial_rel_gap > 0.25);
+
   out.ambiguous = (M >= 2 && second_cos >= cfg_.min_recall_similarity &&
-                   out.margin < cfg_.ambiguity_margin);
+                   out.margin < cfg_.ambiguity_margin && !radial_disambiguated);
 
   auto hit_it = version_history_.find(best_rec.id);
   if (hit_it != version_history_.end()) {
@@ -496,6 +677,17 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
     out.version_count = out.versions.size();
   } else {
     out.version_count = 1;
+  }
+  {
+    auto sit = rec_total_seen_versions_.find(best_rec.id);
+    out.total_seen_versions = (sit != rec_total_seen_versions_.end()) ? sit->second : out.version_count;
+    auto eit = rec_evicted_versions_.find(best_rec.id);
+    out.evicted_versions = (eit != rec_evicted_versions_.end()) ? eit->second : 0;
+    auto rit = rec_rejected_versions_.find(best_rec.id);
+    out.rejected_versions = (rit != rec_rejected_versions_.end()) ? rit->second : 0;
+    out.history_truncated = is_history_truncated(best_rec.id);
+    out.truncation_reason = truncation_reason(best_rec.id);
+    out.resolution_reason = resolution_reason(best_rec.id);
   }
 
   if (out.has_conflict && out.versions.size() >= 2) {
@@ -515,6 +707,29 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
     out.conflict_status = "CONFLICT_UNRESOLVED";
     // Do NOT silently blend conflicting values across neighbors or versions.
     out.value = best_rec.value_pattern;
+  } else if (radial_disambiguated) {
+    out.value = math::Vector(cfg_.value_dim, 0.0);
+    double weight_sum = 0.0;
+    const double scale2 = rad_scale * rad_scale;
+    for (std::size_t i = 0; i < M; ++i) {
+      if (overlaps[i] <= 0.0 || !std::isfinite(rad_d2[i])) continue;
+      const double exponent = beta * (overlaps[i] - best_cos);
+      const double rad_pen = 16.0 * std::max(0.0, rad_d2[i] - best_rad_d2) / scale2;
+      if (exponent - rad_pen > -40.0) {
+        const double w = std::exp(exponent - rad_pen);
+        math::axpy(w, records_[i].value_pattern.span(), out.value.span());
+        weight_sum += w;
+      }
+    }
+    if (weight_sum > 1e-12) {
+      const double inv = 1.0 / weight_sum;
+      for (std::size_t i = 0; i < out.value.size(); ++i) {
+        out.value[i] *= inv;
+      }
+    } else {
+      out.value = best_rec.value_pattern;
+    }
+    out.conflict_status = "CLEAR";
   } else {
     out.value = math::Vector(cfg_.value_dim, 0.0);
     double weight_sum = 0.0;
@@ -548,8 +763,10 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
     out.conflict_status = out.ambiguous ? "AMBIGUOUS" : "CLEAR";
   }
 
+  const double eff_margin =
+      radial_disambiguated ? std::max(out.margin, std::clamp(radial_rel_gap, 0.0, 1.0)) : out.margin;
   const double margin_factor =
-      (M >= 2) ? std::clamp(out.margin / std::max(0.04, cfg_.ambiguity_margin), 0.15, 1.0) : 1.0;
+      (M >= 2) ? std::clamp(eff_margin / std::max(0.04, cfg_.ambiguity_margin), 0.15, 1.0) : 1.0;
   double conf = best_rec.confidence * std::clamp(best_cos, 0.0, 1.0) * margin_factor;
   if (out.has_conflict) {
     conf *= 0.25;
@@ -580,8 +797,16 @@ bool DenseAssociativeMemory::resolve_conflict(std::uint64_t record_id,
   }
   for (auto& rec : records_) {
     if (rec.id == record_id) {
-      for (auto& h : hist) h.active = false;
+      for (auto& h : hist) {
+        h.active = false;
+        h.is_current = false;
+        h.role = DamVersionRole::Historical;
+        h.protected_conflict = false;
+      }
       hist[sel_idx].active = true;
+      hist[sel_idx].is_current = true;
+      hist[sel_idx].role = DamVersionRole::Current;
+      hist[sel_idx].protected_conflict = false;
       rec.value_pattern = hist[sel_idx].value_pattern;
       rec.confidence = hist[sel_idx].confidence;
       rec.surprise_score = hist[sel_idx].surprise_score;
@@ -603,6 +828,21 @@ std::vector<DamVersionEntry> DenseAssociativeMemory::version_history(
   return it->second;
 }
 
+bool DenseAssociativeMemory::get_version(std::uint64_t record_id, std::uint64_t version,
+                                         DamVersionEntry& out_entry) const {
+  auto it = version_history_.find(record_id);
+  if (it == version_history_.end()) {
+    return false;
+  }
+  for (const auto& entry : it->second) {
+    if (entry.version == version) {
+      out_entry = entry;
+      return true;
+    }
+  }
+  return false;
+}
+
 std::size_t DenseAssociativeMemory::conflict_count() const noexcept {
   std::size_t cnt = 0;
   for (const auto& rec : records_) {
@@ -617,6 +857,29 @@ std::size_t DenseAssociativeMemory::total_version_count() const noexcept {
     total += hist.size();
   }
   return total;
+}
+
+DamRetentionStats DenseAssociativeMemory::retention_stats() const noexcept {
+  DamRetentionStats s;
+  s.pattern_count = records_.size();
+  s.total_versions_retained = total_version_count();
+  s.total_versions_seen = total_versions_seen_;
+  s.versions_evicted = versions_evicted_;
+  s.versions_rejected = versions_rejected_;
+  s.patterns_evicted = patterns_evicted_;
+  s.patterns_rejected = patterns_rejected_;
+  s.truncated_record_count = rec_truncated_reasons_.size();
+  s.unresolved_conflict_count = conflict_count();
+  return s;
+}
+
+bool DenseAssociativeMemory::is_history_truncated(std::uint64_t record_id) const noexcept {
+  return rec_truncated_reasons_.find(record_id) != rec_truncated_reasons_.end();
+}
+
+std::string DenseAssociativeMemory::truncation_reason(std::uint64_t record_id) const {
+  auto it = rec_truncated_reasons_.find(record_id);
+  return (it != rec_truncated_reasons_.end()) ? it->second : "";
 }
 
 std::string DenseAssociativeMemory::resolution_reason(std::uint64_t record_id) const {
@@ -636,6 +899,15 @@ void DenseAssociativeMemory::clear() {
   records_.clear();
   version_history_.clear();
   resolution_reasons_.clear();
+  rec_total_seen_versions_.clear();
+  rec_evicted_versions_.clear();
+  rec_rejected_versions_.clear();
+  rec_truncated_reasons_.clear();
+  total_versions_seen_ = 0;
+  versions_evicted_ = 0;
+  versions_rejected_ = 0;
+  patterns_evicted_ = 0;
+  patterns_rejected_ = 0;
   next_id_ = 1;
 }
 

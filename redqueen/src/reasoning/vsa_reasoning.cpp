@@ -22,7 +22,20 @@ math::Vector normalize_vec(math::Vector v) {
   return v;
 }
 
+std::size_t string_extra_bytes(const std::string& s) noexcept {
+  // Small string optimization fits ~15 bytes inside sizeof(std::string); count heap capacity when allocated.
+  constexpr std::size_t kSsoMax = 15;
+  return (s.capacity() > kSsoMax) ? (s.capacity() + 1) : 0;
+}
+
 }  // namespace
+
+std::size_t VsaFactRecord::estimated_bytes() const noexcept {
+  return sizeof(VsaFactRecord) + encoded_vec.size() * sizeof(double) +
+         string_extra_bytes(subject) + string_extra_bytes(relation) +
+         string_extra_bytes(object) + string_extra_bytes(provenance) +
+         string_extra_bytes(resolution_reason);
+}
 
 VsaReasoningEngine::VsaReasoningEngine(const VsaConfig& cfg) : cfg_(cfg), rng_(cfg.seed) {
   if (cfg_.dim < 64) {
@@ -96,6 +109,30 @@ bool VsaReasoningEngine::has_symbol(const std::string& name) const {
 const math::Vector* VsaReasoningEngine::find_symbol(const std::string& name) const {
   auto it = symbols_.find(name);
   return (it != symbols_.end()) ? &it->second : nullptr;
+}
+
+bool VsaReasoningEngine::erase_symbol(const std::string& name) {
+  auto it = symbols_.find(name);
+  if (it == symbols_.end()) {
+    return false;
+  }
+  symbols_.erase(it);
+  auto oit = std::find(symbol_order_.begin(), symbol_order_.end(), name);
+  if (oit != symbol_order_.end()) {
+    symbol_order_.erase(oit);
+  }
+  return true;
+}
+
+std::size_t VsaReasoningEngine::estimated_memory_bytes() const noexcept {
+  std::size_t bytes = sizeof(*this) + symbol_order_.capacity() * sizeof(std::string);
+  for (const auto& [name, vec] : symbols_) {
+    bytes += sizeof(std::string) + string_extra_bytes(name) + vec.size() * sizeof(double) + 64;
+  }
+  for (const auto& name : symbol_order_) {
+    bytes += string_extra_bytes(name);
+  }
+  return bytes;
 }
 
 math::Vector VsaReasoningEngine::encode_relation(const std::string& subj, const std::string& rel,

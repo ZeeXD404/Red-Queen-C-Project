@@ -49,6 +49,14 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
   bool structural_reorganize(double growth_fe_thresh = 0.08, std::size_t max_hidden_dim = 64,
                              std::size_t growth_step = 4);
 
+  // Stage 6.2: Online diagonal Fisher / EWC synaptic stabilization
+  void set_ewc_lambda(double lambda);
+  double ewc_lambda() const noexcept { return ewc_lambda_; }
+  void accumulate_fisher_importance(double decay = 0.94);
+  void snapshot_consolidation_anchor(double ema_blend = 0.35);
+  void clear_importance();
+  double fisher_importance_sum() const noexcept;
+
   double last_free_energy() const noexcept { return last_free_energy_; }
   double free_energy_ema() const noexcept { return fe_ema_; }
   std::size_t num_layers() const noexcept { return cfg_.layer_dims.size(); }
@@ -61,6 +69,7 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
  private:
   void forward_init_from_top(const math::Vector& top_input);
   double compute_errors_and_energy();
+  void ensure_ewc_buffers();
 
   PredictiveCodingConfig cfg_;
   math::DeterministicRng struct_rng_;
@@ -78,6 +87,14 @@ class PredictiveCodingNetwork final : public arch::IPredictiveSystem {
   double fe_ema_ = 0.0;
   std::size_t learn_steps_ = 0;
   std::size_t neurogenesis_events_ = 0;
+
+  double ewc_lambda_ = 0.0;
+  bool ewc_initialized_ = false;
+  bool has_anchor_ = false;
+  std::vector<math::Matrix> omega_W_;
+  std::vector<math::Vector> omega_b_;
+  std::vector<math::Matrix> star_W_;
+  std::vector<math::Vector> star_b_;
 };
 
 }  // namespace redqueen::neural

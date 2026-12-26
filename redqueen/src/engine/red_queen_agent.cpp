@@ -271,6 +271,7 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
       self_eval_(0.12, 2.2),
       vsa_kb_(cfg.vsa_dim, 0.0),
       vsa_nonfact_kb_(cfg.vsa_dim, 0.0),
+      vsa_facts_raw_(cfg.vsa_dim, 0.0),
       vsa_proj_(make_vsa_proj(cfg)),
       prev_obs_(cfg.obs_dim, 0.0),
       prev_spike_pred_(cfg.target_dim, 0.0),
@@ -283,7 +284,16 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
       obs_m2_(cfg.obs_dim, 0.0),
       active_subgoal_(cfg.obs_dim, 0.0),
       prev_err_(cfg.target_dim, 0.0),
-      max_auto_raw_expansions_(cfg.meta_max_auto_raw_expansions) {}
+      max_auto_raw_expansions_(cfg.meta_max_auto_raw_expansions),
+      cl_bank_(cfg.continual),
+      cl_rng_(cfg.seed + 131ULL) {
+  if (cfg_.continual.enable_synaptic_stabilization) {
+    pc_net_.set_ewc_lambda(cfg_.continual.ewc_lambda_pc);
+    cfc_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_cfc);
+    eprop_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_eprop);
+    world_model_.set_ewc_lambda(cfg_.continual.ewc_lambda_wm);
+  }
+}
 
 void RedQueenAgent::reset_temporal_state() {
   cfc_core_.reset_state();
@@ -373,7 +383,20 @@ void RedQueenAgent::merge_or_prune_concepts() {
         concepts_[i].transition_novelty =
             std::max(concepts_[i].transition_novelty, concepts_[j].transition_novelty);
         concepts_[i].last_active_step = std::max(concepts_[i].last_active_step, concepts_[j].last_active_step);
+        const std::string dead_sym = concepts_[j].symbol_name;
+        if (has_prev_concept_) {
+          if (prev_concept_id_ == j) {
+            prev_concept_id_ = i;
+          } else if (j < prev_concept_id_) {
+            --prev_concept_id_;
+          }
+        }
         concepts_.erase(concepts_.begin() + static_cast<std::ptrdiff_t>(j));
+        if (vsa_fact_sym_refs_.find(dead_sym) == vsa_fact_sym_refs_.end() &&
+            vsa_pinned_syms_.find(dead_sym) == vsa_pinned_syms_.end() &&
+            symbol_effects_.find(dead_sym) == symbol_effects_.end()) {
+          vsa_.erase_symbol(dead_sym);
+        }
       } else {
         ++j;
       }
@@ -392,7 +415,20 @@ void RedQueenAgent::merge_or_prune_concepts() {
         worst_idx = i;
       }
     }
+    const std::string dead_sym = concepts_[worst_idx].symbol_name;
+    if (has_prev_concept_) {
+      if (prev_concept_id_ == worst_idx) {
+        has_prev_concept_ = false;
+      } else if (worst_idx < prev_concept_id_) {
+        --prev_concept_id_;
+      }
+    }
     concepts_.erase(concepts_.begin() + static_cast<std::ptrdiff_t>(worst_idx));
+    if (vsa_fact_sym_refs_.find(dead_sym) == vsa_fact_sym_refs_.end() &&
+        vsa_pinned_syms_.find(dead_sym) == vsa_pinned_syms_.end() &&
+        symbol_effects_.find(dead_sym) == symbol_effects_.end()) {
+      vsa_.erase_symbol(dead_sym);
+    }
   }
 }
 
@@ -884,10 +920,43 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     cfc_core_.online_learn_step(observation, dt, target, eff_lr * 0.5, eff_lr * 0.12);
 
     const bool shift_shock = res.eval.anomaly_detected || (res.eval.surprise_spike > 0.85);
-    const std::size_t cls_rep = shift_shock ? 0 : 2;
+    const std::size_t cls_rep =
+        (cfg_.continual.replay_mode == learning::ReplaySelectionMode::NoReplay || shift_shock)
+            ? 0
+            : 2;
     cls_.learn_experience(observation, target, eff_lr, cls_rep, step_count_);
 
-    if (!shift_shock && (pre_mse < 0.08) && (step_count_ % 20 == 0)) {
+    // Stage 6.2: ingest into ConsolidationBank (validated, deduplicated, conflict-flagged)
+    // Note: continual online replay runs in deliberate_step() and explicit consolidate()/consolidate_budgeted()
+    // so cognitive_step()'s reactive shift-adaptation loop and CLS consolidation ablation (F-01) stay clean.
+    learning::ExperienceRecord cre;
+    cre.observation = observation;
+    cre.target = target;
+    cre.dt = dt;
+    cre.step_created = step_count_;
+    cre.prediction_error = std::max(0.0, pre_mse);
+    cre.surprise = std::max(0.0, res.eval.surprise_spike);
+    cre.novelty = shift_shock ? 1.0 : std::tanh(pre_mse);
+    cre.confidence = std::clamp(std::exp(-1.5 * pre_mse), 0.1, 1.0);
+    cre.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
+    cre.relevance_score = 0.65;
+    cre.context_signature = learning::build_autonomous_context_signature(observation, 0, false);
+    cl_bank_.ingest(std::move(cre));
+
+    if (cfg_.continual.enable_synaptic_stabilization && !shift_shock && pre_mse < 0.06) {
+      pc_net_.accumulate_fisher_importance(cfg_.continual.fisher_decay);
+      cfc_core_.accumulate_importance(cfg_.continual.fisher_decay);
+      eprop_core_.accumulate_importance(cfg_.continual.fisher_decay);
+      if (step_count_ % 8 == 0) {
+        pc_net_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+        cfc_core_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+        eprop_core_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+        cl_bank_.record_stabilization_snapshot();
+      }
+    }
+
+    if (!shift_shock && (pre_mse < 0.08) && (step_count_ % 20 == 0) &&
+        cfg_.continual.replay_mode != learning::ReplaySelectionMode::NoReplay) {
       cls_.consolidate_replay(4, eff_lr * 0.5);
       cls_.consolidate_replay_into(pc_net_, 2, eff_lr * 0.25);
     }
@@ -1065,7 +1134,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.dam_log_abs_energy = dam_det.log_abs_energy;
 
   if (dam_hit && dam_key.size() == cfg_.obs_dim) {
-    // Compare normalized query direction against unit-normalized converged DAM attractor.
+    // Compare normalized query direction against unit-normalized converged DAM attractor,
+    // modulated by radial shell proximity when raw_key is available (disambiguates collinear scales).
     const double q_norm = math::l2_norm(input.observation.span());
     double drift_cos = 0.0;
     if (q_norm > 1e-12) {
@@ -1075,9 +1145,21 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
     const double drift_sq = std::max(0.0, 2.0 * (1.0 - std::clamp(drift_cos, -1.0, 1.0)));
     const double prox = std::exp(-drift_sq / 0.05);
+    double rad_prox = 1.0;
+    if (dam_det.raw_key.size() == cfg_.obs_dim) {
+      const double k_norm = math::l2_norm(dam_det.raw_key.span());
+      const double scale = std::max({1.0, q_norm, k_norm});
+      double rd2 = 0.0;
+      for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+        const double df = input.observation[d] - dam_det.raw_key[d];
+        rd2 += df * df;
+      }
+      const double rel_rad = std::sqrt(rd2) / scale;
+      rad_prox = std::exp(-(rel_rad * rel_rad) / 0.18);
+    }
     const double ang = std::clamp(dam_cos, 0.0, 1.0);
     // Higher power mirrors Hopfield/DAM energy selectivity between tight attractors and novel points.
-    out.dam_familiarity = prox * std::pow(ang, 8.0);
+    out.dam_familiarity = prox * rad_prox * std::pow(ang, 8.0);
   } else {
     out.dam_familiarity = 0.0;
   }
@@ -1617,25 +1699,128 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
     const bool active_shift =
         out.base_cycle.eval.anomaly_detected || (err_fast_ema_ > err_slow_ema_ * 1.65);
+
+    // Stage 6.2: Build validated ExperienceRecord & ingest into ConsolidationBank
+    learning::ExperienceRecord cl_rec;
+    cl_rec.observation = input.observation;
+    cl_rec.target = input.target;
+    cl_rec.action = input.prev_action;
+    cl_rec.dt = input.dt;
+    cl_rec.reward = input.prev_reward;
+    if (has_prev_obs_ && input.prev_action.size() == cfg_.action_dim) {
+      cl_rec.has_transition = true;
+      cl_rec.prev_observation = prev_obs_;
+      cl_rec.next_observation = input.observation;
+    }
+    cl_rec.step_created = step_count_;
+    cl_rec.prediction_error = std::max(0.0, pre_neural_step_mse);
+    cl_rec.surprise = std::max(0.0, out.base_cycle.eval.surprise_spike);
+    cl_rec.novelty = std::max(0.0, transition_nov);
+    cl_rec.confidence = std::clamp(1.0 - std::tanh(pre_mse), 0.1, 1.0);
+    cl_rec.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
+    cl_rec.relevance_score = std::clamp(0.4 + 0.6 * g_mem, 0.0, 1.0);
+    cl_rec.conflict_flag = dam_det.has_conflict;
+    cl_rec.dam_record_id = dam_det.matched_id;
+    cl_rec.concept_id = out.active_concept_id;
+    cl_rec.has_concept = out.has_active_concept;
+    cl_rec.context_signature = learning::build_autonomous_context_signature(
+        input.observation, out.active_concept_id, out.has_active_concept);
+    cl_rec.provenance = dam_det.has_conflict ? "conflict_flagged" : "observed";
+    const auto ing = cl_bank_.ingest(std::move(cl_rec));
+    if (diag_) {
+      if (ing.rejected_invalid &&
+          diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::WARN,
+                            diag::EventCategory::LearningUpdate)) {
+        diag_->emit_event(diag::DiagLevel::WARN, diag::Subsystem::Learning,
+                          diag::EventCategory::LearningUpdate, "cl.experience_rejected", "WARN",
+                          "step=" + std::to_string(step_count_), ing.reason, "{}", "",
+                          diag::EvidenceOrigin::Observed);
+      } else if (ing.deferred_conflict &&
+                 diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::WARN,
+                                   diag::EventCategory::LearningUpdate)) {
+        diag_->emit_event(diag::DiagLevel::WARN, diag::Subsystem::Learning,
+                          diag::EventCategory::LearningUpdate, "cl.conflict_deferred", "WARN",
+                          "id=" + std::to_string(ing.record_id), ing.reason,
+                          "{\"priority\":" + std::to_string(ing.priority_score) + "}", "",
+                          diag::EvidenceOrigin::Observed);
+      } else if (ing.admitted &&
+                 diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::TRACE,
+                                   diag::EventCategory::LearningUpdate)) {
+        diag_->emit_event(diag::DiagLevel::TRACE, diag::Subsystem::Learning,
+                          diag::EventCategory::LearningUpdate, "cl.experience_admitted", "OK",
+                          "id=" + std::to_string(ing.record_id), ing.reason,
+                          "{\"priority\":" + std::to_string(ing.priority_score) +
+                              ",\"dedup\":" + (ing.deduplicated ? "true" : "false") + "}",
+                          "", diag::EvidenceOrigin::Computed);
+      }
+    }
+
+    const bool replay_enabled = (cfg_.continual.replay_mode != learning::ReplaySelectionMode::NoReplay);
     const std::size_t replay_k =
-        active_shift
+        (!replay_enabled || active_shift)
             ? std::size_t{0}
             : static_cast<std::size_t>(std::round(1.0 + 2.5 * g_replay + 2.5 * obj_replay_boost));
     cls_.learn_experience(input.observation, input.target, eff_lr, replay_k, step_count_);
-    if (!active_shift && !collecting_post_falsification_ && (pre_mse < 0.08) &&
+
+    // Protective selective replay stays active even during regime shifts (unless NoReplay ablation).
+    if (replay_enabled && !collecting_post_falsification_) {
+      const std::size_t prot_k =
+          active_shift ? std::min<std::size_t>(cfg_.continual.replays_per_online_step, 2)
+                       : std::min<std::size_t>(cfg_.continual.replays_per_online_step,
+                                               std::max<std::size_t>(1, replay_k));
+      const auto batch = cl_bank_.select_replay_batch(prot_k, step_count_, cl_rng_);
+      const double rep_lr = eff_lr * (active_shift ? 0.25 : 0.35);
+      for (std::size_t idx : batch.indices) {
+        const auto& r = cl_bank_.records()[idx];
+        const double r_fe = pc_net_.learn_step(r.observation, r.target, rep_lr);
+        if (cfg_.continual.enable_cross_subsystem_routing) {
+          if (input.use_cfc_pathway) {
+            cfc_core_.consolidate_replay_step(r.observation, r.dt, r.target,
+                                              rep_lr * 0.30, rep_lr * 0.08, true);
+          }
+          if (input.use_spiking_pathway) {
+            eprop_core_.consolidate_replay_step(r.observation, r.target,
+                                                rep_lr * 0.12, rep_lr * 0.22, true);
+          }
+        }
+        cl_bank_.record_replayed(idx, step_count_, r_fe);
+      }
+      if (diag_ && !batch.indices.empty() &&
+          diag_->is_enabled(diag::Subsystem::Replay, diag::DiagLevel::TRACE,
+                            diag::EventCategory::Replay)) {
+        diag_->emit_event(diag::DiagLevel::TRACE, diag::Subsystem::Replay,
+                          diag::EventCategory::Replay, "cl.replay_selected", "OK",
+                          "k=" + std::to_string(batch.indices.size()),
+                          "deferred=" + std::to_string(batch.deferred_conflict_count),
+                          "{\"skipped\":" + std::to_string(batch.skipped_low_priority) + "}", "",
+                          diag::EvidenceOrigin::Computed);
+      }
+    }
+
+    if (cfg_.continual.enable_synaptic_stabilization && !active_shift && pre_mse < 0.08) {
+      pc_net_.accumulate_fisher_importance(cfg_.continual.fisher_decay);
+      if (input.use_cfc_pathway) cfc_core_.accumulate_importance(cfg_.continual.fisher_decay);
+      if (input.use_spiking_pathway) eprop_core_.accumulate_importance(cfg_.continual.fisher_decay);
+      world_model_.accumulate_importance(cfg_.continual.fisher_decay);
+      if (step_count_ % 8 == 0) {
+        snapshot_consolidation_anchors();
+      }
+    }
+
+    if (replay_enabled && !active_shift && !collecting_post_falsification_ && (pre_mse < 0.08) &&
         (err_fast_ema_ < 0.12) && replay_k > 0) {
       cls_.consolidate_replay_into(pc_net_, std::min<std::size_t>(4, std::max<std::size_t>(2, replay_k)),
                                    eff_lr * 0.35);
     }
     refresh_neural_pred(final_pred);
     post_neural_step_mse = math::mse_loss(final_pred.span(), input.target.span());
-  } else if (!out.base_cycle.eval.anomaly_detected && !collecting_post_falsification_ &&
+  } else if (cfg_.continual.replay_mode != learning::ReplaySelectionMode::NoReplay &&
+             !out.base_cycle.eval.anomaly_detected && !collecting_post_falsification_ &&
              (err_fast_ema_ <= err_slow_ema_ * 1.65) && (err_fast_ema_ < 0.15) &&
              (g_replay + obj_replay_boost + dyn_ch_replay_mod) > 0.45 && input.enable_plasticity) {
     const std::size_t rep_n =
         static_cast<std::size_t>(std::round(4.0 * (g_replay + obj_replay_boost + dyn_ch_replay_mod)));
-    cls_.consolidate_replay(rep_n, input.base_lr * 0.5);
-    cls_.consolidate_replay_into(pc_net_, std::min<std::size_t>(4, rep_n), input.base_lr * 0.40);
+    consolidate_budgeted(rep_n, input.base_lr * 0.45, cfg_.continual.consolidation_budget_ms);
   }
 
   // (b) Self-Generated Learning Objectives drive structural plasticity & dynamic topology evolution
@@ -2154,7 +2339,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       if (out.has_active_concept) {
         const std::string hyp_name =
             (active_hyp_.kind == HypothesisKind::SymbolicExpression)
-                ? ("HYP_SYM_" + std::to_string(active_hyp_.revisions_count))
+                ? ("HYP_SYM_" + std::to_string(active_hyp_.revisions_count % 16))
                 : ("HYP_POLY_" + std::to_string(active_hyp_.poly.degree));
         const math::Vector tr = vsa_.encode_relation(
             concepts_[out.active_concept_id].symbol_name, "REVISED_TO", hyp_name);
@@ -2236,6 +2421,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
     if (!q_subj.empty() && !q_rel.empty()) {
       const auto vsa_q = query_relation_detailed(q_subj, q_rel, 5);
+      if (vsa_q.status != reasoning::VsaQueryStatus::NoMatch) {
+        touch_vsa_facts(q_subj, q_rel);
+      }
       out.vsa_query_status = vsa_q.status;
       out.vsa_candidates = vsa_q.raw_candidates;
       out.vsa_retrieval_symbol = vsa_q.top_symbol;
@@ -2902,26 +3090,217 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   return out;
 }
 
+void RedQueenAgent::set_continual_config(const learning::ContinualLearningConfig& cfg) {
+  cfg_.continual = cfg;
+  cl_bank_.set_config(cfg);
+  if (cfg_.continual.enable_synaptic_stabilization) {
+    pc_net_.set_ewc_lambda(cfg_.continual.ewc_lambda_pc);
+    cfc_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_cfc);
+    eprop_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_eprop);
+    world_model_.set_ewc_lambda(cfg_.continual.ewc_lambda_wm);
+  } else {
+    pc_net_.set_ewc_lambda(0.0);
+    cfc_core_.set_ewc_lambda(0.0);
+    eprop_core_.set_ewc_lambda(0.0);
+    world_model_.set_ewc_lambda(0.0);
+  }
+}
+
+void RedQueenAgent::snapshot_consolidation_anchors() {
+  pc_net_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+  cfc_core_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+  eprop_core_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+  world_model_.snapshot_consolidation_anchor(cfg_.continual.anchor_ema_blend);
+  cl_bank_.record_stabilization_snapshot();
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::LearningUpdate)) {
+    diag_->emit_event(
+        diag::DiagLevel::DEBUG, diag::Subsystem::Learning, diag::EventCategory::LearningUpdate,
+        "cl.stabilization_updated", "OK", "step=" + std::to_string(step_count_), "anchor_snapshot",
+        "{\"pc_omega\":" + std::to_string(pc_net_.fisher_importance_sum()) +
+            ",\"cfc_omega\":" + std::to_string(cfc_core_.fisher_importance_sum()) +
+            ",\"eprop_omega\":" + std::to_string(eprop_core_.fisher_importance_sum()) +
+            ",\"wm_omega\":" + std::to_string(world_model_.fisher_importance_sum()) + "}",
+        "", diag::EvidenceOrigin::Computed);
+  }
+}
+
+bool RedQueenAgent::resolve_dam_conflict(std::uint64_t record_id, std::uint64_t selected_version,
+                                         const std::string& reason) {
+  math::Vector raw_key;
+  for (const auto& rec : cls_.hippocampus().records()) {
+    if (rec.id == record_id) {
+      raw_key = rec.raw_key_pattern;
+      break;
+    }
+  }
+  const bool ok = cls_.hippocampus_mut().resolve_conflict(record_id, selected_version, reason);
+  if (ok && !raw_key.empty()) {
+    cl_bank_.mark_conflict_resolved(raw_key);
+    if (diag_ && diag_->is_enabled(diag::Subsystem::Memory, diag::DiagLevel::INFO,
+                                   diag::EventCategory::MemoryOp)) {
+      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Memory,
+                        diag::EventCategory::MemoryOp, "cl.conflict_resolved", "OK",
+                        "dam_id=" + std::to_string(record_id), "ver=" + std::to_string(selected_version),
+                        "{\"reason\":\"" + diag::DiagnosticSession::json_escape(reason) + "\"}", "",
+                        diag::EvidenceOrigin::Observed);
+    }
+  }
+  return ok;
+}
+
 double RedQueenAgent::consolidate(std::size_t num_replays, double lr) {
+  return consolidate_budgeted(num_replays, lr, cfg_.continual.consolidation_budget_ms);
+}
+
+double RedQueenAgent::consolidate_budgeted(std::size_t max_replays, double lr, double budget_ms) {
   diag::ScopedTrace span(diag_, diag::Subsystem::Memory, diag::DiagLevel::INFO,
                          diag::EventCategory::MemoryOp, "memory.consolidate",
-                         "replays=" + std::to_string(num_replays));
-  cls_.consolidate_replay(num_replays, lr);
-  const double res = cls_.consolidate_replay_into(pc_net_, num_replays, lr);
-  if (diag_ && diag_->is_enabled(diag::Subsystem::Replay, diag::DiagLevel::INFO,
+                         "replays=" + std::to_string(max_replays));
+  if (max_replays == 0 || !std::isfinite(lr) || lr <= 0.0 ||
+      cfg_.continual.replay_mode == learning::ReplaySelectionMode::NoReplay) {
+    return 0.0;
+  }
+
+  const std::size_t eff_limit = (cfg_.continual.max_replays_per_consolidate > 0)
+                                    ? std::min(max_replays, cfg_.continual.max_replays_per_consolidate)
+                                    : max_replays;
+  const double eff_budget = (budget_ms >= 0.0) ? budget_ms : cfg_.continual.consolidation_budget_ms;
+  core::Stopwatch sw;
+
+  if (cl_bank_.records().empty()) {
+    cls_.consolidate_replay(eff_limit, lr);
+    const double res = cls_.consolidate_replay_into(pc_net_, eff_limit, lr);
+    if (diag_ && diag_->is_enabled(diag::Subsystem::Replay, diag::DiagLevel::INFO,
+                                   diag::EventCategory::Replay)) {
+      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Replay, diag::EventCategory::Replay,
+                        "replay.consolidated", "OK", "replays=" + std::to_string(eff_limit),
+                        "loss=" + std::to_string(res),
+                        "{\"episodes\":" + std::to_string(cls_.hippocampus().episodic_count()) +
+                            ",\"lr\":" + std::to_string(lr) +
+                            ",\"replay_loss\":" + std::to_string(res) + "}",
+                        "", diag::EvidenceOrigin::Computed);
+    }
+    if (span.active()) {
+      span.set_output_ref("replay_loss=" + std::to_string(res));
+    }
+    return res;
+  }
+
+  const auto batch = cl_bank_.select_replay_batch(eff_limit, step_count_, cl_rng_);
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Replay, diag::DiagLevel::DEBUG,
                                  diag::EventCategory::Replay)) {
-    diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Replay, diag::EventCategory::Replay,
-                      "replay.consolidated", "OK", "replays=" + std::to_string(num_replays),
-                      "loss=" + std::to_string(res),
-                      "{\"episodes\":" + std::to_string(cls_.hippocampus().episodic_count()) +
-                          ",\"lr\":" + std::to_string(lr) +
-                          ",\"replay_loss\":" + std::to_string(res) + "}",
-                      "", diag::EvidenceOrigin::Computed);
+    diag_->emit_event(diag::DiagLevel::DEBUG, diag::Subsystem::Replay, diag::EventCategory::Replay,
+                      "cl.replay_selected", "OK", "selected=" + std::to_string(batch.indices.size()),
+                      "deferred=" + std::to_string(batch.deferred_conflict_count),
+                      "{\"skipped\":" + std::to_string(batch.skipped_low_priority) + "}", "",
+                      diag::EvidenceOrigin::Computed);
+  }
+
+  double loss_sum = 0.0;
+  std::size_t executed = 0;
+  std::size_t wm_replayed = 0;
+  std::size_t cfc_replayed = 0;
+  std::size_t eprop_replayed = 0;
+  std::size_t vsa_promoted = 0;
+
+  for (std::size_t i = 0; i < batch.indices.size(); ++i) {
+    if (eff_budget > 0.0 && i > 0 && sw.elapsed_ms() >= eff_budget) {
+      break;
+    }
+    const std::size_t idx = batch.indices[i];
+    const auto rec_copy = cl_bank_.records()[idx];
+    if (rec_copy.conflict_flag && !rec_copy.conflict_resolved) {
+      continue;
+    }
+
+    const double pc_loss = pc_net_.learn_step(rec_copy.observation, rec_copy.target, lr);
+    if (cfg_.continual.enable_synaptic_stabilization) {
+      pc_net_.accumulate_fisher_importance(cfg_.continual.fisher_decay);
+    }
+
+    if (cfg_.continual.enable_cross_subsystem_routing) {
+      cfc_core_.consolidate_replay_step(rec_copy.observation, rec_copy.dt, rec_copy.target,
+                                        lr * 0.40, lr * 0.12, true);
+      ++cfc_replayed;
+      eprop_core_.consolidate_replay_step(rec_copy.observation, rec_copy.target,
+                                          lr * 0.15, lr * 0.30, true);
+      ++eprop_replayed;
+      if (rec_copy.has_transition &&
+          wm_replayed < cfg_.continual.max_world_model_replays_per_cycle &&
+          rec_copy.prev_observation.size() == cfg_.obs_dim &&
+          rec_copy.next_observation.size() == cfg_.obs_dim &&
+          rec_copy.action.size() == cfg_.action_dim) {
+        world_model_.consolidate_transition_replay(
+            rec_copy.prev_observation, rec_copy.action, rec_copy.next_observation,
+            rec_copy.reward, rec_copy.dt, lr * 0.25);
+        ++wm_replayed;
+      }
+      if (!rec_copy.vsa_promoted && rec_copy.has_concept &&
+          rec_copy.concept_id < concepts_.size() && rec_copy.support_count >= 3 &&
+          rec_copy.confidence >= 0.75 && rec_copy.stability_score >= 0.65 &&
+          vsa_facts_.size() < cfg_.vsa_capacity.max_facts) {
+        const std::string& sym = concepts_[rec_copy.concept_id].symbol_name;
+        const auto wr = register_relation_checked(sym, "CONSOLIDATED_AS", "STABLE_ANCHOR",
+                                                  rec_copy.confidence, "consolidated", false);
+        if (wr.stored || wr.reinforced) {
+          cl_bank_.record_symbolic_promotion(idx);
+          ++vsa_promoted;
+        }
+      }
+    }
+
+    cl_bank_.record_replayed(idx, step_count_, pc_loss);
+    loss_sum += pc_loss;
+    ++executed;
+  }
+
+  // Keep CLS neocortex lightly aligned with DAM episodic buffer as well
+  cls_.consolidate_replay(std::min<std::size_t>(executed, 4), lr * 0.5);
+
+  if (cfg_.continual.enable_synaptic_stabilization && executed > 0) {
+    snapshot_consolidation_anchors();
+  }
+
+  const double mean_loss = (executed > 0) ? (loss_sum / static_cast<double>(executed)) : 0.0;
+  const std::string routing_summary =
+      "pc=" + std::to_string(executed) + ",cfc=" + std::to_string(cfc_replayed) +
+      ",eprop=" + std::to_string(eprop_replayed) + ",wm=" + std::to_string(wm_replayed) +
+      ",vsa=" + std::to_string(vsa_promoted) +
+      ",deferred=" + std::to_string(batch.deferred_conflict_count);
+  cl_bank_.record_consolidation_cycle(mean_loss, routing_summary);
+
+  if (diag_) {
+    if (diag_->is_enabled(diag::Subsystem::Replay, diag::DiagLevel::INFO,
+                          diag::EventCategory::Replay)) {
+      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Replay, diag::EventCategory::Replay,
+                        "cl.consolidation_executed", "OK", "executed=" + std::to_string(executed),
+                        "loss=" + std::to_string(mean_loss),
+                        "{\"episodes\":" + std::to_string(cl_bank_.records().size()) +
+                            ",\"lr\":" + std::to_string(lr) +
+                            ",\"elapsed_ms\":" + std::to_string(sw.elapsed_ms()) +
+                            ",\"routing\":\"" + routing_summary + "\"}",
+                        "", diag::EvidenceOrigin::Computed);
+      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Replay, diag::EventCategory::Replay,
+                        "replay.consolidated", "OK", "replays=" + std::to_string(executed),
+                        "loss=" + std::to_string(mean_loss),
+                        "{\"episodes\":" + std::to_string(cls_.hippocampus().episodic_count()) +
+                            ",\"lr\":" + std::to_string(lr) +
+                            ",\"replay_loss\":" + std::to_string(mean_loss) + "}",
+                        "", diag::EvidenceOrigin::Computed);
+    }
+    if (diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
+                          diag::EventCategory::LearningUpdate)) {
+      diag_->emit_event(diag::DiagLevel::DEBUG, diag::Subsystem::Learning,
+                        diag::EventCategory::LearningUpdate, "cl.routing_decision", "OK",
+                        "step=" + std::to_string(step_count_), routing_summary, "{}", "",
+                        diag::EvidenceOrigin::Computed);
+    }
   }
   if (span.active()) {
-    span.set_output_ref("replay_loss=" + std::to_string(res));
+    span.set_output_ref("replay_loss=" + std::to_string(mean_loss));
   }
-  return res;
+  return mean_loss;
 }
 
 bool RedQueenAgent::solve_math(const std::string& expr, double& out_result) {
@@ -2966,35 +3345,60 @@ void RedQueenAgent::cap_vsa_kb_norm(double max_norm) {
   }
 }
 
+void RedQueenAgent::sync_vsa_kb_view() {
+  if (vsa_kb_.size() != cfg_.vsa_dim) return;
+  bool any_nonzero = false;
+  for (std::size_t i = 0; i < cfg_.vsa_dim; ++i) {
+    const double nf = (i < vsa_nonfact_kb_.size()) ? vsa_nonfact_kb_[i] : 0.0;
+    const double fr = (i < vsa_facts_raw_.size()) ? vsa_facts_raw_[i] : 0.0;
+    const double v = nf + fr;
+    vsa_kb_[i] = v;
+    if (v != 0.0) any_nonzero = true;
+  }
+  cap_vsa_kb_norm(cfg_.vsa_capacity.kb_max_norm);
+  has_vsa_kb_ = any_nonzero && (math::l2_norm(vsa_kb_.span()) > 0.0);
+}
+
 void RedQueenAgent::add_vsa_nonfact_binding(const math::Vector& vec, double scale) {
   if (vec.size() != vsa_kb_.size() || !std::isfinite(scale)) return;
   if (vsa_nonfact_kb_.size() == vsa_kb_.size()) {
+    constexpr double kMaxNonfactNorm = 2.5;
     const double nf_norm = math::l2_norm(vsa_nonfact_kb_.span());
-    const double eff_scale = (nf_norm > 10.0) ? (0.5 * scale) : scale;
-    if (nf_norm > 12.0) {
-      const double decay = 12.0 / nf_norm;
+    const double eff_scale = (nf_norm > 2.0) ? (0.4 * scale) : scale;
+    math::axpy(eff_scale, vec.span(), vsa_nonfact_kb_.span());
+    const double post_norm = math::l2_norm(vsa_nonfact_kb_.span());
+    if (!std::isfinite(post_norm)) {
+      vsa_nonfact_kb_.zero();
+    } else if (post_norm > kMaxNonfactNorm) {
+      const double decay = kMaxNonfactNorm / post_norm;
       for (std::size_t i = 0; i < vsa_nonfact_kb_.size(); ++i) vsa_nonfact_kb_[i] *= decay;
     }
-    math::axpy(eff_scale, vec.span(), vsa_nonfact_kb_.span());
   }
-  math::axpy(scale, vec.span(), vsa_kb_.span());
-  cap_vsa_kb_norm(16.0);
-  has_vsa_kb_ = true;
+  sync_vsa_kb_view();
 }
 
 void RedQueenAgent::rebuild_vsa_kb_from_facts() {
-  for (std::size_t i = 0; i < vsa_kb_.size(); ++i) {
-    vsa_kb_[i] = (i < vsa_nonfact_kb_.size()) ? vsa_nonfact_kb_[i] : 0.0;
+  if (vsa_facts_raw_.size() != cfg_.vsa_dim) {
+    vsa_facts_raw_ = math::Vector(cfg_.vsa_dim, 0.0);
+  } else {
+    vsa_facts_raw_.zero();
   }
-  bool any_nonzero = (math::l2_norm(vsa_nonfact_kb_.span()) > 0.0);
-  for (const auto& f : vsa_facts_) {
-    if (!f.active || f.encoded_vec.size() != vsa_kb_.size()) continue;
+  for (auto& f : vsa_facts_) {
+    if (!f.active || f.encoded_vec.size() != cfg_.vsa_dim) {
+      f.kb_weight = 0.0;
+      continue;
+    }
     const double w = std::clamp(f.confidence, 0.15, 1.0);
-    math::axpy(w, f.encoded_vec.span(), vsa_kb_.span());
-    any_nonzero = true;
+    f.kb_weight = w;
+    math::axpy(w, f.encoded_vec.span(), vsa_facts_raw_.span());
   }
-  cap_vsa_kb_norm(16.0);
-  has_vsa_kb_ = any_nonzero;
+  vsa_kb_mutations_since_reconcile_ = 0;
+  ++vsa_stats_.full_rebuilds;
+  sync_vsa_kb_view();
+}
+
+void RedQueenAgent::reconcile_vsa_kb() {
+  rebuild_vsa_kb_from_facts();
 }
 
 bool RedQueenAgent::lookup_symbol_effect(const std::string& sym, math::Vector& out_effect) const {
@@ -3051,30 +3455,140 @@ std::size_t RedQueenAgent::vsa_conflict_count() const noexcept {
   return count;
 }
 
+std::size_t RedQueenAgent::vsa_estimated_memory_bytes() const noexcept {
+  std::size_t bytes = vsa_.estimated_memory_bytes() +
+                      (vsa_kb_.size() + vsa_nonfact_kb_.size() + vsa_facts_raw_.size()) * sizeof(double) +
+                      vsa_facts_.capacity() * sizeof(reasoning::VsaFactRecord);
+  for (const auto& f : vsa_facts_) {
+    bytes += f.estimated_bytes() - sizeof(reasoning::VsaFactRecord);
+  }
+  return bytes;
+}
+
+reasoning::VsaStorageStats RedQueenAgent::vsa_storage_stats() const noexcept {
+  reasoning::VsaStorageStats s = vsa_stats_;
+  s.fact_count = vsa_facts_.size();
+  s.active_fact_count = 0;
+  s.protected_fact_count = 0;
+  s.unresolved_conflict_count = 0;
+  for (const auto& f : vsa_facts_) {
+    if (f.active) ++s.active_fact_count;
+    const bool unresolved = (f.has_conflict && !f.resolved);
+    if (unresolved) ++s.unresolved_conflict_count;
+    if (unresolved || f.reasoning_critical) ++s.protected_fact_count;
+  }
+  s.estimated_memory_bytes = vsa_estimated_memory_bytes();
+  s.vocab_size = vsa_.vocab_size();
+  return s;
+}
+
+double RedQueenAgent::compute_vsa_fact_retention_score(
+    const reasoning::VsaFactRecord& f) const noexcept {
+  const std::uint64_t ref_step = std::max(step_count_, f.last_accessed_step);
+  const std::uint64_t last_step = std::max(f.timestamp_step, f.last_accessed_step);
+  const std::uint64_t age = (ref_step >= last_step) ? (ref_step - last_step) : 0ULL;
+
+  const double conf_term = 0.35 * std::clamp(f.confidence, 0.0, 1.0);
+  const double ret_term =
+      0.25 * std::min(1.0, std::log1p(static_cast<double>(f.retrieval_count)) / 3.0);
+  const std::uint64_t extra_sup = (f.support_count > 1) ? (f.support_count - 1) : 0;
+  const double sup_term =
+      0.15 * std::min(1.0, std::log1p(static_cast<double>(extra_sup)) / 2.5);
+  double prov_w = 0.65;
+  if (f.provenance == "verified" || f.provenance == "ground_truth" || f.provenance == "direct") {
+    prov_w = 1.0;
+  } else if (f.provenance == "noisy" || f.provenance == "low_trust" ||
+             f.provenance == "tentative") {
+    prov_w = 0.30;
+  }
+  const double prov_term = 0.15 * prov_w;
+  const double rec_term = 0.10 / (1.0 + 0.002 * static_cast<double>(age));
+  const double active_bonus = f.active ? 0.50 : 0.0;
+  return active_bonus + conf_term + ret_term + sup_term + prov_term + rec_term;
+}
+
+void RedQueenAgent::touch_vsa_facts(const std::string& subj, const std::string& rel) {
+  for (auto& f : vsa_facts_) {
+    if (f.subject == subj && f.relation == rel && f.active) {
+      ++f.retrieval_count;
+      f.last_accessed_step = step_count_;
+    }
+  }
+}
+
+void RedQueenAgent::release_fact_symbol_refs(const reasoning::VsaFactRecord& f,
+                                             const std::string& keep_s,
+                                             const std::string& keep_r,
+                                             const std::string& keep_o) {
+  const std::string* syms[3] = {&f.subject, &f.relation, &f.object};
+  for (const std::string* sp : syms) {
+    auto it = vsa_fact_sym_refs_.find(*sp);
+    if (it != vsa_fact_sym_refs_.end()) {
+      if (it->second > 1) {
+        --it->second;
+      } else {
+        vsa_fact_sym_refs_.erase(it);
+        const bool needed_incoming = (*sp == keep_s || *sp == keep_r || *sp == keep_o);
+        const bool pinned = (vsa_pinned_syms_.find(*sp) != vsa_pinned_syms_.end());
+        if (!needed_incoming && !pinned && symbol_effects_.find(*sp) == symbol_effects_.end()) {
+          vsa_.erase_symbol(*sp);
+        }
+      }
+    }
+  }
+}
+
 void RedQueenAgent::register_relation(const std::string& subj, const std::string& rel,
                                       const std::string& obj) {
-  register_relation_with_meta(subj, rel, obj, 1.0, "direct");
+  register_relation_checked(subj, rel, obj, 1.0, "direct", false);
 }
 
 void RedQueenAgent::register_relation_with_meta(const std::string& subj, const std::string& rel,
                                                 const std::string& obj, double confidence,
                                                 const std::string& provenance) {
+  register_relation_checked(subj, rel, obj, confidence, provenance, false);
+}
+
+bool RedQueenAgent::mark_fact_reasoning_critical(const std::string& subj, const std::string& rel,
+                                                 const std::string& obj, bool critical) {
+  for (auto& f : vsa_facts_) {
+    if (f.subject == subj && f.relation == rel && f.object == obj) {
+      f.reasoning_critical = critical;
+      return true;
+    }
+  }
+  return false;
+}
+
+reasoning::VsaWriteResult RedQueenAgent::register_relation_checked(
+    const std::string& subj, const std::string& rel, const std::string& obj, double confidence,
+    const std::string& provenance, bool reasoning_critical) {
+  ++vsa_stats_.total_writes;
+  reasoning::VsaWriteResult res;
   const double clamped_conf = std::isfinite(confidence) ? std::clamp(confidence, 0.0, 1.0) : 0.0;
+
+  if (subj.empty() || rel.empty() || obj.empty()) {
+    res.rejected = true;
+    res.reason = "empty_symbol_field";
+    res.estimated_bytes = vsa_estimated_memory_bytes();
+    ++vsa_stats_.total_rejected;
+    return res;
+  }
+
   // 1) Check existing structured facts sharing (subj, rel)
-  std::vector<std::size_t> same_sr_indices;
   std::size_t exact_idx = vsa_facts_.size();
+  std::size_t same_sr_count = 0;
   for (std::size_t i = 0; i < vsa_facts_.size(); ++i) {
     if (vsa_facts_[i].subject == subj && vsa_facts_[i].relation == rel) {
-      same_sr_indices.push_back(i);
+      ++same_sr_count;
       if (vsa_facts_[i].object == obj) {
         exact_idx = i;
       }
     }
   }
 
-  bool conflict_triggered = false;
   if (exact_idx < vsa_facts_.size()) {
-    // Repeated identical fact: reinforce support & version without double-adding vector amplitude.
+    // Repeated identical fact: reinforce support & version without consuming a new slot
     auto& f = vsa_facts_[exact_idx];
     ++f.support_count;
     ++f.version;
@@ -3082,35 +3596,254 @@ void RedQueenAgent::register_relation_with_meta(const std::string& subj, const s
     f.confidence = (f.provenance == provenance)
                        ? std::max(f.confidence, clamped_conf)
                        : std::clamp(1.0 - (1.0 - f.confidence) * (1.0 - clamped_conf), 0.0, 1.0);
+    if (reasoning_critical) f.reasoning_critical = true;
     if (!provenance.empty()) f.provenance = provenance;
-  } else {
-    reasoning::VsaFactRecord rec;
-    rec.id = next_vsa_fact_id_++;
-    rec.subject = subj;
-    rec.relation = rel;
-    rec.object = obj;
-    rec.confidence = clamped_conf;
-    rec.timestamp_step = step_count_;
-    rec.provenance = provenance.empty() ? "direct" : provenance;
-    rec.version = same_sr_indices.size() + 1;
-    rec.support_count = 1;
-    rec.encoded_vec = vsa_.encode_relation(subj, rel, obj);
-    rec.active = true;
-    rec.resolved = true;
 
-    if (!same_sr_indices.empty()) {
-      conflict_triggered = true;
-      rec.has_conflict = true;
-      rec.resolved = false;
-      for (std::size_t idx : same_sr_indices) {
-        vsa_facts_[idx].has_conflict = true;
-        vsa_facts_[idx].resolved = false;
-        vsa_facts_[idx].active = true;
+    const double new_w = f.active ? std::clamp(f.confidence, 0.15, 1.0) : 0.0;
+    const double delta_w = new_w - f.kb_weight;
+    if (std::abs(delta_w) > 0.0 && f.encoded_vec.size() == cfg_.vsa_dim) {
+      math::axpy(delta_w, f.encoded_vec.span(), vsa_facts_raw_.span());
+      f.kb_weight = new_w;
+      ++vsa_stats_.incremental_kb_updates;
+      if (cfg_.vsa_capacity.auto_reconcile_interval > 0 &&
+          ++vsa_kb_mutations_since_reconcile_ >= cfg_.vsa_capacity.auto_reconcile_interval) {
+        rebuild_vsa_kb_from_facts();
+      } else {
+        sync_vsa_kb_view();
       }
     }
-    vsa_facts_.push_back(std::move(rec));
-    rebuild_vsa_kb_from_facts();
+    res.stored = true;
+    res.reinforced = true;
+    res.fact_id = f.id;
+    res.estimated_bytes = vsa_estimated_memory_bytes();
+    res.reason = "reinforced_existing_fact";
+    if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::TRACE,
+                                    diag::EventCategory::MemoryOp)) {
+      diag_->emit_event(diag::DiagLevel::TRACE, diag::Subsystem::Reasoning,
+                        diag::EventCategory::MemoryOp, "vsa.register_relation", "OK",
+                        subj + ":" + rel, obj,
+                        "{\"reinforced\":true,\"confidence\":" + std::to_string(f.confidence) + "}",
+                        "", diag::EvidenceOrigin::Observed);
+    }
+    return res;
   }
+
+  // 2) New distinct fact: check BOTH max_facts AND max_memory_bytes before mutating vocab/RNG/storage!
+  auto extra_str = [](const std::string& s) -> std::size_t {
+    return (s.capacity() > 15) ? (s.capacity() + 1) : 0;
+  };
+  const std::string eff_prov = provenance.empty() ? std::string("direct") : provenance;
+  std::size_t new_sym_cnt = 0;
+  if (!vsa_.has_symbol(subj)) ++new_sym_cnt;
+  if (rel != subj && !vsa_.has_symbol(rel)) ++new_sym_cnt;
+  if (obj != subj && obj != rel && !vsa_.has_symbol(obj)) ++new_sym_cnt;
+  const std::size_t per_sym_bytes = cfg_.vsa_dim * sizeof(double) + 128;
+  const std::size_t incoming_record_bytes =
+      sizeof(reasoning::VsaFactRecord) + cfg_.vsa_dim * sizeof(double) +
+      extra_str(subj) + extra_str(rel) + extra_str(obj) + extra_str(eff_prov);
+  const std::size_t cur_bytes = vsa_estimated_memory_bytes();
+  const std::size_t vector_grow_pad =
+      (vsa_facts_.size() == vsa_facts_.capacity())
+          ? std::max<std::size_t>(1, vsa_facts_.capacity()) * sizeof(reasoning::VsaFactRecord)
+          : 0;
+  const std::size_t incoming_delta_bytes =
+      incoming_record_bytes + new_sym_cnt * per_sym_bytes + vector_grow_pad;
+
+  const bool over_facts = (vsa_facts_.size() + 1 > cfg_.vsa_capacity.max_facts);
+  const bool over_bytes = (cur_bytes + incoming_delta_bytes > cfg_.vsa_capacity.max_memory_bytes);
+
+  std::vector<std::size_t> victims_to_evict;
+  if (over_facts || over_bytes) {
+    if (cfg_.vsa_capacity.max_facts == 0 ||
+        cfg_.vsa_capacity.overflow_policy == reasoning::VsaOverflowPolicy::StrictRejectOnCapacity) {
+      res.rejected = true;
+      res.reason = over_facts ? "strict_max_facts_reached" : "strict_max_memory_bytes_reached";
+      res.estimated_bytes = cur_bytes;
+      ++vsa_stats_.total_rejected;
+      if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::WARN,
+                                      diag::EventCategory::MemoryOp)) {
+        diag_->emit_event(diag::DiagLevel::WARN, diag::Subsystem::Reasoning,
+                          diag::EventCategory::MemoryOp, "vsa.capacity_rejected", "WARN",
+                          subj + ":" + rel, obj, "{\"reason\":\"" + res.reason + "\"}", "",
+                          diag::EvidenceOrigin::Observed);
+      }
+      return res;
+    }
+
+    // Score unprotected eviction candidates (never evict unresolved conflicts, critical facts, or conflict partner)
+    struct EvictCand {
+      std::size_t idx = 0;
+      double score = 0.0;
+      std::uint64_t id = 0;
+    };
+    std::vector<EvictCand> cands;
+    cands.reserve(vsa_facts_.size());
+    for (std::size_t i = 0; i < vsa_facts_.size(); ++i) {
+      const auto& f = vsa_facts_[i];
+      const bool unresolved_conf = (f.has_conflict && !f.resolved);
+      const bool same_sr_partner = (f.subject == subj && f.relation == rel);
+      if (unresolved_conf || f.reasoning_critical || same_sr_partner) continue;
+      cands.push_back({i, compute_vsa_fact_retention_score(f), f.id});
+    }
+    std::sort(cands.begin(), cands.end(), [](const EvictCand& a, const EvictCand& b) {
+      if (std::abs(a.score - b.score) > 1e-12) return a.score < b.score;
+      return a.id < b.id;
+    });
+
+    std::size_t sim_count = vsa_facts_.size();
+    std::size_t sim_bytes = cur_bytes + incoming_record_bytes + new_sym_cnt * per_sym_bytes;
+    // Simulate reference counts so freed orphan symbol bytes are accounted accurately
+    std::unordered_map<std::string, std::size_t> sim_refs = vsa_fact_sym_refs_;
+    for (const auto& c : cands) {
+      if (sim_count + 1 <= cfg_.vsa_capacity.max_facts &&
+          sim_bytes <= cfg_.vsa_capacity.max_memory_bytes) {
+        break;
+      }
+      const auto& vf = vsa_facts_[c.idx];
+      victims_to_evict.push_back(c.idx);
+      --sim_count;
+      const std::size_t vf_bytes = std::min(sim_bytes, vf.estimated_bytes());
+      sim_bytes -= vf_bytes;
+      const std::string* vsyms[3] = {&vf.subject, &vf.relation, &vf.object};
+      for (const std::string* sp : vsyms) {
+        auto rit = sim_refs.find(*sp);
+        if (rit != sim_refs.end()) {
+          if (rit->second > 1) {
+            --rit->second;
+          } else {
+            sim_refs.erase(rit);
+            const bool keep = (*sp == subj || *sp == rel || *sp == obj) ||
+                              (vsa_pinned_syms_.find(*sp) != vsa_pinned_syms_.end()) ||
+                              (symbol_effects_.find(*sp) != symbol_effects_.end());
+            if (!keep && sim_bytes > per_sym_bytes) {
+              sim_bytes -= per_sym_bytes;
+            }
+          }
+        }
+      }
+    }
+
+    if (sim_count + 1 > cfg_.vsa_capacity.max_facts ||
+        sim_bytes > cfg_.vsa_capacity.max_memory_bytes) {
+      res.rejected = true;
+      res.reason = (sim_count + 1 > cfg_.vsa_capacity.max_facts)
+                       ? "capacity_full_all_protected"
+                       : "memory_budget_full_all_protected";
+      res.estimated_bytes = cur_bytes;
+      ++vsa_stats_.total_rejected;
+      if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::WARN,
+                                      diag::EventCategory::MemoryOp)) {
+        diag_->emit_event(diag::DiagLevel::WARN, diag::Subsystem::Reasoning,
+                          diag::EventCategory::MemoryOp, "vsa.capacity_rejected", "WARN",
+                          subj + ":" + rel, obj,
+                          "{\"reason\":\"" + res.reason + "\",\"bytes\":" +
+                              std::to_string(cur_bytes) + "}",
+                          "", diag::EvidenceOrigin::Observed);
+      }
+      return res;
+    }
+  }
+
+  // Execute approved evictions cleanly in descending index order (keep vector compact!)
+  if (!victims_to_evict.empty()) {
+    std::sort(victims_to_evict.begin(), victims_to_evict.end(), std::greater<std::size_t>());
+    for (std::size_t v_idx : victims_to_evict) {
+      const auto victim = std::move(vsa_facts_[v_idx]);
+      if (victim.kb_weight != 0.0 && victim.encoded_vec.size() == cfg_.vsa_dim) {
+        math::axpy(-victim.kb_weight, victim.encoded_vec.span(), vsa_facts_raw_.span());
+        ++vsa_stats_.incremental_kb_updates;
+      }
+      release_fact_symbol_refs(victim, subj, rel, obj);
+      vsa_facts_.erase(vsa_facts_.begin() + static_cast<std::ptrdiff_t>(v_idx));
+      ++vsa_stats_.total_evicted;
+      ++res.evicted_count;
+      if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::INFO,
+                                      diag::EventCategory::MemoryOp)) {
+        diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Reasoning,
+                          diag::EventCategory::MemoryOp, "vsa.fact_evicted", "OK",
+                          victim.subject + ":" + victim.relation, victim.object,
+                          "{\"fact_id\":" + std::to_string(victim.id) +
+                              ",\"conf\":" + std::to_string(victim.confidence) +
+                              ",\"retrievals\":" + std::to_string(victim.retrieval_count) + "}",
+                          "", diag::EvidenceOrigin::Computed);
+      }
+    }
+    if (vsa_facts_.capacity() > std::max<std::size_t>(64, vsa_facts_.size() * 2)) {
+      vsa_facts_.shrink_to_fit();
+    }
+  }
+
+  // Track externally pre-existing unreferenced symbols as pinned before encoding
+  const std::string* new_syms[3] = {&subj, &rel, &obj};
+  for (const std::string* sp : new_syms) {
+    if (vsa_.has_symbol(*sp) && vsa_fact_sym_refs_.find(*sp) == vsa_fact_sym_refs_.end()) {
+      vsa_pinned_syms_[*sp] = true;
+    }
+  }
+
+  reasoning::VsaFactRecord rec;
+  rec.id = next_vsa_fact_id_++;
+  rec.subject = subj;
+  rec.relation = rel;
+  rec.object = obj;
+  rec.confidence = clamped_conf;
+  rec.timestamp_step = step_count_;
+  rec.last_accessed_step = step_count_;
+  rec.provenance = eff_prov;
+  rec.version = same_sr_count + 1;
+  rec.support_count = 1;
+  rec.reasoning_critical = reasoning_critical;
+  rec.encoded_vec = vsa_.encode_relation(subj, rel, obj);
+  rec.active = true;
+  rec.resolved = true;
+
+  ++vsa_fact_sym_refs_[subj];
+  ++vsa_fact_sym_refs_[rel];
+  ++vsa_fact_sym_refs_[obj];
+
+  bool conflict_triggered = false;
+  for (auto& existing_f : vsa_facts_) {
+    if (existing_f.subject == subj && existing_f.relation == rel) {
+      conflict_triggered = true;
+      existing_f.has_conflict = true;
+      existing_f.resolved = false;
+      if (!existing_f.active) {
+        existing_f.active = true;
+        const double w_ex = std::clamp(existing_f.confidence, 0.15, 1.0);
+        const double dw = w_ex - existing_f.kb_weight;
+        if (std::abs(dw) > 0.0 && existing_f.encoded_vec.size() == cfg_.vsa_dim) {
+          math::axpy(dw, existing_f.encoded_vec.span(), vsa_facts_raw_.span());
+          existing_f.kb_weight = w_ex;
+          ++vsa_stats_.incremental_kb_updates;
+        }
+      }
+    }
+  }
+  if (conflict_triggered) {
+    rec.has_conflict = true;
+    rec.resolved = false;
+  }
+
+  const double w_new = std::clamp(rec.confidence, 0.15, 1.0);
+  rec.kb_weight = w_new;
+  if (rec.encoded_vec.size() == cfg_.vsa_dim) {
+    math::axpy(w_new, rec.encoded_vec.span(), vsa_facts_raw_.span());
+    ++vsa_stats_.incremental_kb_updates;
+  }
+
+  res.stored = true;
+  res.conflict_triggered = conflict_triggered;
+  res.fact_id = rec.id;
+  vsa_facts_.push_back(std::move(rec));
+
+  if (cfg_.vsa_capacity.auto_reconcile_interval > 0 &&
+      ++vsa_kb_mutations_since_reconcile_ >= cfg_.vsa_capacity.auto_reconcile_interval) {
+    rebuild_vsa_kb_from_facts();
+  } else {
+    sync_vsa_kb_view();
+  }
+  res.estimated_bytes = vsa_estimated_memory_bytes();
+  res.reason = conflict_triggered ? "stored_with_conflict" : "stored";
 
   if (diag_) {
     if (diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::TRACE,
@@ -3119,7 +3852,8 @@ void RedQueenAgent::register_relation_with_meta(const std::string& subj, const s
           diag::DiagLevel::TRACE, diag::Subsystem::Reasoning, diag::EventCategory::MemoryOp,
           "vsa.register_relation", conflict_triggered ? "WARN" : "OK", subj + ":" + rel, obj,
           "{\"confidence\":" + std::to_string(clamped_conf) +
-              ",\"provenance\":\"" + provenance + "\"" +
+              ",\"provenance\":\"" + eff_prov + "\"" +
+              ",\"evicted\":" + std::to_string(res.evicted_count) +
               ",\"conflict\":" + std::string(conflict_triggered ? "true" : "false") + "}",
           "", diag::EvidenceOrigin::Observed);
     }
@@ -3129,10 +3863,11 @@ void RedQueenAgent::register_relation_with_meta(const std::string& subj, const s
       diag_->emit_event(diag::DiagLevel::WARN, diag::Subsystem::Reasoning,
                         diag::EventCategory::MemoryOp, "vsa.conflict_detected", "WARN",
                         subj + ":" + rel, obj,
-                        "{\"conflicting_count\":" + std::to_string(same_sr_indices.size() + 1) + "}",
-                        "", diag::EvidenceOrigin::Observed);
+                        "{\"conflicting_count\":" + std::to_string(same_sr_count + 1) + "}", "",
+                        diag::EvidenceOrigin::Observed);
     }
   }
+  return res;
 }
 
 bool RedQueenAgent::resolve_relation_conflict(const std::string& subj, const std::string& rel,
@@ -3151,9 +3886,21 @@ bool RedQueenAgent::resolve_relation_conflict(const std::string& subj, const std
       f.resolved = true;
       f.resolution_reason = reason;
       f.active = (f.object == chosen_obj);
+      const double target_w = f.active ? std::clamp(f.confidence, 0.15, 1.0) : 0.0;
+      const double dw = target_w - f.kb_weight;
+      if (std::abs(dw) > 0.0 && f.encoded_vec.size() == cfg_.vsa_dim) {
+        math::axpy(dw, f.encoded_vec.span(), vsa_facts_raw_.span());
+        f.kb_weight = target_w;
+        ++vsa_stats_.incremental_kb_updates;
+      }
     }
   }
-  rebuild_vsa_kb_from_facts();
+  if (cfg_.vsa_capacity.auto_reconcile_interval > 0 &&
+      ++vsa_kb_mutations_since_reconcile_ >= cfg_.vsa_capacity.auto_reconcile_interval) {
+    rebuild_vsa_kb_from_facts();
+  } else {
+    sync_vsa_kb_view();
+  }
   if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::INFO,
                                  diag::EventCategory::MemoryOp)) {
     diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Reasoning,
@@ -3186,7 +3933,11 @@ reasoning::VsaQueryResult RedQueenAgent::query_relation_detailed(const std::stri
 std::vector<reasoning::CleanupResult> RedQueenAgent::query_relation(const std::string& subj,
                                                                     const std::string& rel,
                                                                     std::size_t top_k) {
-  return query_relation_detailed(subj, rel, top_k).raw_candidates;
+  const auto res = query_relation_detailed(subj, rel, top_k);
+  if (res.status != reasoning::VsaQueryStatus::NoMatch) {
+    touch_vsa_facts(subj, rel);
+  }
+  return res.raw_candidates;
 }
 
 math::Vector RedQueenAgent::infer_relational_operator(

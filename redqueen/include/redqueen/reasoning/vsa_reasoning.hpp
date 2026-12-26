@@ -30,6 +30,44 @@ enum class VsaQueryStatus : std::uint8_t {
   UnresolvedConflict = 3
 };
 
+enum class VsaOverflowPolicy : std::uint8_t {
+  RejectWhenProtectedFull = 0,  // Default safe: evict lowest-score unprotected facts; reject when only protected remain
+  StrictRejectOnCapacity = 1    // Never auto-evict once max_facts or max_memory_bytes is reached
+};
+
+struct VsaCapacityConfig {
+  std::size_t max_facts = 2048;
+  std::size_t max_memory_bytes = 32ULL * 1024ULL * 1024ULL;
+  double kb_max_norm = 16.0;
+  std::size_t auto_reconcile_interval = 256;
+  VsaOverflowPolicy overflow_policy = VsaOverflowPolicy::RejectWhenProtectedFull;
+};
+
+struct VsaStorageStats {
+  std::size_t fact_count = 0;
+  std::size_t active_fact_count = 0;
+  std::size_t protected_fact_count = 0;
+  std::size_t unresolved_conflict_count = 0;
+  std::size_t estimated_memory_bytes = 0;
+  std::size_t vocab_size = 0;
+  std::uint64_t total_writes = 0;
+  std::uint64_t total_evicted = 0;
+  std::uint64_t total_rejected = 0;
+  std::uint64_t incremental_kb_updates = 0;
+  std::uint64_t full_rebuilds = 0;
+};
+
+struct VsaWriteResult {
+  bool stored = false;
+  bool reinforced = false;
+  bool conflict_triggered = false;
+  bool rejected = false;
+  std::size_t evicted_count = 0;
+  std::size_t estimated_bytes = 0;
+  std::uint64_t fact_id = 0;
+  std::string reason;
+};
+
 struct VsaFactRecord {
   std::uint64_t id = 0;
   std::string subject;
@@ -40,11 +78,17 @@ struct VsaFactRecord {
   std::string provenance = "direct";
   std::uint64_t version = 1;
   std::uint64_t support_count = 1;
+  std::uint64_t retrieval_count = 0;
+  std::uint64_t last_accessed_step = 0;
+  bool reasoning_critical = false;
   bool has_conflict = false;
   bool resolved = true;
   bool active = true;
+  double kb_weight = 0.0;
   std::string resolution_reason;
   math::Vector encoded_vec;  // Role-bound distributed HDV for debundling & interference-aware verification
+
+  std::size_t estimated_bytes() const noexcept;
 };
 
 struct VsaQueryResult {
@@ -81,6 +125,7 @@ class VsaReasoningEngine final : public arch::IReasoningEngine {
   const math::Vector& symbol(const std::string& name);
   bool has_symbol(const std::string& name) const;
   const math::Vector* find_symbol(const std::string& name) const;
+  bool erase_symbol(const std::string& name);
 
   // Encodes a structured relational record (subj, rel, obj) into a composite distributed vector
   math::Vector encode_relation(const std::string& subj, const std::string& rel,
@@ -110,6 +155,7 @@ class VsaReasoningEngine final : public arch::IReasoningEngine {
 
   std::size_t dim() const noexcept { return cfg_.dim; }
   std::size_t vocab_size() const noexcept { return symbols_.size(); }
+  std::size_t estimated_memory_bytes() const noexcept;
 
  private:
   VsaConfig cfg_;

@@ -57,6 +57,17 @@ class EpropRecurrentNetwork {
                                                double prune_threshold = 1e-3,
                                                double rewire_fraction = 0.04);
 
+  // Stage 6.2: Continual learning replay & synaptic stabilization (EWC + pruning protection)
+  void set_ewc_lambda(double lambda);
+  double ewc_lambda() const noexcept { return ewc_lambda_; }
+  void accumulate_importance(double decay = 0.94);
+  void snapshot_consolidation_anchor(double ema_blend = 0.35);
+  void clear_importance();
+  double fisher_importance_sum() const noexcept;
+  double consolidate_replay_step(const math::Vector& input, const math::Vector& target,
+                                 double lr_rec, double lr_out, bool preserve_live_state = true,
+                                 std::size_t settle_steps = 1);
+
   double last_firing_rate() const noexcept { return last_firing_rate_; }
   double firing_rate_ema() const noexcept { return firing_rate_ema_; }
   std::size_t active_rec_synapses() const noexcept;
@@ -65,6 +76,8 @@ class EpropRecurrentNetwork {
   const EpropConfig& config() const noexcept { return cfg_; }
 
  private:
+  void ensure_ewc_buffers();
+
   EpropConfig cfg_;
   math::DeterministicRng struct_rng_;
 
@@ -102,6 +115,16 @@ class EpropRecurrentNetwork {
   double firing_rate_ema_ = 0.15;
   std::size_t total_pruned_ = 0;
   std::size_t total_rewired_ = 0;
+
+  // Stage 6.2 EWC buffers (allocated lazily)
+  double ewc_lambda_ = 0.0;
+  bool ewc_initialized_ = false;
+  bool has_anchor_ = false;
+  bool has_learned_step_ = false;
+  math::Matrix omega_W_in_, omega_W_rec_, omega_W_out_;
+  math::Vector omega_b_out_;
+  math::Matrix star_W_in_, star_W_rec_, star_W_out_;
+  math::Vector star_b_out_;
 };
 
 }  // namespace redqueen::neural

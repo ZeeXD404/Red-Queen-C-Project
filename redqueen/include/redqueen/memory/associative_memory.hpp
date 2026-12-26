@@ -19,6 +19,17 @@ enum class DamConflictPolicy : std::uint8_t {
   UpdateIfHigherSurprise = 1  // Legacy compatibility for explicit high-surprise updates (still preserves old version!)
 };
 
+enum class DamVersionRole : std::uint8_t {
+  Current = 0,
+  Historical = 1,
+  ConflictCandidate = 2
+};
+
+enum class DamOverflowPolicy : std::uint8_t {
+  RejectWhenProtectedFull = 0,         // Default safe: evict only unprotected Historical versions; reject when all protected
+  CompactLowestPriorityCandidate = 1   // Explicit opt-in: compact lowest-priority non-Current entry & mark history_truncated
+};
+
 struct DamVersionEntry {
   std::uint64_t version = 1;
   math::Vector value_pattern;
@@ -28,26 +39,37 @@ struct DamVersionEntry {
   std::uint64_t observation_count = 1;
   std::string provenance = "direct";
   bool active = false;
+  bool is_current = false;
+  DamVersionRole role = DamVersionRole::Historical;
+  bool protected_conflict = false;
+  double retention_priority = 1.0;
 };
 
 struct DamConflictInfo {
   std::uint64_t record_id = 0;
   std::uint64_t version_count = 1;
+  std::uint64_t versions_retained = 1;
+  std::uint64_t versions_evicted_delta = 0;
+  std::uint64_t versions_rejected_delta = 0;
   bool exact_duplicate = false;
   bool conflict_detected = false;
   bool contradiction_detected = false;
   bool active_value_changed = false;
+  bool rejected = false;
+  bool history_truncated = false;
   double value_cosine = 1.0;
   double value_l2_delta = 0.0;
   double confidence_spread = 0.0;
-  std::string status = "NEW";  // NEW | REINFORCED | CONFLICT_UNRESOLVED | RESOLVED
+  std::string status = "NEW";  // NEW | REINFORCED | CONFLICT_UNRESOLVED | RESOLVED | REJECTED_CAPACITY
   std::string resolution_basis;
+  std::string truncation_reason;
 };
 
 struct DamRetrievalResult {
   bool found = false;
   std::uint64_t matched_id = 0;
   math::Vector key;
+  math::Vector raw_key;
   math::Vector value;
   double energy = 0.0;
   double log_abs_energy = -std::numeric_limits<double>::infinity();
@@ -58,9 +80,27 @@ struct DamRetrievalResult {
   bool ambiguous = false;
   bool has_conflict = false;
   bool contradiction = false;
+  bool history_truncated = false;
   std::size_t version_count = 0;
+  std::size_t total_seen_versions = 0;
+  std::size_t evicted_versions = 0;
+  std::size_t rejected_versions = 0;
   std::string conflict_status = "NO_MATCH";
+  std::string truncation_reason;
+  std::string resolution_reason;
   std::vector<DamVersionEntry> versions;
+};
+
+struct DamRetentionStats {
+  std::size_t pattern_count = 0;
+  std::size_t total_versions_retained = 0;
+  std::uint64_t total_versions_seen = 0;
+  std::uint64_t versions_evicted = 0;
+  std::uint64_t versions_rejected = 0;
+  std::uint64_t patterns_evicted = 0;
+  std::uint64_t patterns_rejected = 0;
+  std::size_t truncated_record_count = 0;
+  std::size_t unresolved_conflict_count = 0;
 };
 
 struct DamConfig {
@@ -77,6 +117,7 @@ struct DamConfig {
   double conflict_value_tol = 1e-6;
   double contradiction_cos_thresh = -0.2;
   double ambiguity_margin = 0.06;
+  DamOverflowPolicy overflow_policy = DamOverflowPolicy::RejectWhenProtectedFull;
 };
 
 // Hippocampal Fast Episodic Store using Polynomial Dense Associative Memory (non-attention!)
@@ -116,8 +157,12 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
   double log_abs_energy(const math::Vector& normalized_state) const;
 
   std::vector<DamVersionEntry> version_history(std::uint64_t record_id) const;
+  bool get_version(std::uint64_t record_id, std::uint64_t version, DamVersionEntry& out_entry) const;
   std::size_t conflict_count() const noexcept;
   std::size_t total_version_count() const noexcept;
+  DamRetentionStats retention_stats() const noexcept;
+  bool is_history_truncated(std::uint64_t record_id) const noexcept;
+  std::string truncation_reason(std::uint64_t record_id) const;
   std::string resolution_reason(std::uint64_t record_id) const;
 
   std::size_t episodic_count() const noexcept override { return records_.size(); }
@@ -130,6 +175,15 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
   std::vector<arch::EpisodicRecord> records_;
   std::unordered_map<std::uint64_t, std::vector<DamVersionEntry>> version_history_;
   std::unordered_map<std::uint64_t, std::string> resolution_reasons_;
+  std::unordered_map<std::uint64_t, std::uint64_t> rec_total_seen_versions_;
+  std::unordered_map<std::uint64_t, std::uint64_t> rec_evicted_versions_;
+  std::unordered_map<std::uint64_t, std::uint64_t> rec_rejected_versions_;
+  std::unordered_map<std::uint64_t, std::string> rec_truncated_reasons_;
+  std::uint64_t total_versions_seen_ = 0;
+  std::uint64_t versions_evicted_ = 0;
+  std::uint64_t versions_rejected_ = 0;
+  std::uint64_t patterns_evicted_ = 0;
+  std::uint64_t patterns_rejected_ = 0;
   std::uint64_t next_id_ = 1;
 };
 

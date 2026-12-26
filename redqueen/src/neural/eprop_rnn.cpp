@@ -190,13 +190,20 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
 
   const std::size_t H = cfg_.hidden_dim;
   const std::size_t I = cfg_.input_dim;
+  const bool apply_ewc = (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_);
   for (std::size_t j = 0; j < H; ++j) {
     const double mod = -lr_rec * learning_sig_[j];
     double* w_in_row = W_in_.row_ptr(j);
     const double* e_in_row = e_in_.row_ptr(j);
     const double decay_in = std::max(0.0, 1.0 - lr_rec * cfg_.weight_decay);
     for (std::size_t i = 0; i < I; ++i) {
-      w_in_row[i] = w_in_row[i] * decay_in + mod * e_in_row[i];
+      double upd = w_in_row[i] * decay_in + mod * e_in_row[i];
+      if (apply_ewc) {
+        const double pen = std::clamp(
+            ewc_lambda_ * omega_W_in_(j, i) * (w_in_row[i] - star_W_in_(j, i)), -1.5, 1.5);
+        upd -= lr_rec * pen;
+      }
+      w_in_row[i] = upd;
     }
     double* w_rec_row = W_rec_.row_ptr(j);
     const double* e_rec_row = e_rec_.row_ptr(j);
@@ -205,14 +212,35 @@ double EpropRecurrentNetwork::learn_after_step(const math::Vector& target, doubl
     for (std::size_t k = 0; k < H; ++k) {
       if (j != k && mask_row[k] >= 0.5) {
         const double dw = mod * e_rec_row[k];
-        w_rec_row[k] = w_rec_row[k] * decay_in + dw;
+        double upd = w_rec_row[k] * decay_in + dw;
+        if (apply_ewc) {
+          const double pen = std::clamp(
+              ewc_lambda_ * omega_W_rec_(j, k) * (w_rec_row[k] - star_W_rec_(j, k)), -1.5, 1.5);
+          upd -= lr_rec * pen;
+        }
+        w_rec_row[k] = upd;
         util_row[k] = 0.96 * util_row[k] + 0.04 * (std::abs(w_rec_row[k]) + 2.0 * std::abs(dw));
       }
     }
   }
 
+  if (apply_ewc) {
+    for (std::size_t i = 0; i < W_out_.size(); ++i) {
+      const double pen = std::clamp(
+          ewc_lambda_ * omega_W_out_.data()[i] * (W_out_.data()[i] - star_W_out_.data()[i]),
+          -1.5, 1.5);
+      W_out_.data()[i] -= lr_out * pen;
+    }
+    for (std::size_t i = 0; i < b_out_.size(); ++i) {
+      const double pen = std::clamp(
+          ewc_lambda_ * omega_b_out_[i] * (b_out_[i] - star_b_out_[i]), -1.5, 1.5);
+      b_out_[i] -= lr_out * pen;
+    }
+  }
+
   math::ger(-lr_out, err_buf_.span(), y_filt_.span(), W_out_);
   math::axpy(-lr_out, err_buf_.span(), b_out_.span());
+  has_learned_step_ = true;
 
   return loss;
 }
@@ -273,7 +301,9 @@ EpropRecurrentNetwork::StructuralStats EpropRecurrentNetwork::structural_plastic
     for (std::size_t k = 0; k < H; ++k) {
       if (j == k) continue;
       if (rec_mask_(j, k) >= 0.5) {
-        if (std::abs(W_rec_(j, k)) < prune_threshold && rec_utility_(j, k) < prune_threshold * 2.0) {
+        const bool protected_syn = (ewc_initialized_ && omega_W_rec_(j, k) > 0.02);
+        if (!protected_syn && std::abs(W_rec_(j, k)) < prune_threshold &&
+            rec_utility_(j, k) < prune_threshold * 2.0) {
           rec_mask_(j, k) = 0.0;
           W_rec_(j, k) = 0.0;
           e_rec_(j, k) = 0.0;
@@ -309,6 +339,161 @@ EpropRecurrentNetwork::StructuralStats EpropRecurrentNetwork::structural_plastic
   stats.active_rec_synapses = active_rec_synapses();
   stats.firing_rate_ema = firing_rate_ema_;
   return stats;
+}
+
+void EpropRecurrentNetwork::ensure_ewc_buffers() {
+  if (ewc_initialized_) return;
+  const std::size_t H = cfg_.hidden_dim;
+  const std::size_t I = cfg_.input_dim;
+  const std::size_t O = cfg_.output_dim;
+  omega_W_in_ = math::Matrix(H, I, 0.0);
+  omega_W_rec_ = math::Matrix(H, H, 0.0);
+  omega_W_out_ = math::Matrix(O, H, 0.0);
+  omega_b_out_ = math::Vector(O, 0.0);
+  star_W_in_ = W_in_;
+  star_W_rec_ = W_rec_;
+  star_W_out_ = W_out_;
+  star_b_out_ = b_out_;
+  ewc_initialized_ = true;
+}
+
+void EpropRecurrentNetwork::set_ewc_lambda(double lambda) {
+  if (!std::isfinite(lambda) || lambda < 0.0) {
+    throw std::invalid_argument("EpropRecurrentNetwork::set_ewc_lambda: invalid lambda");
+  }
+  ewc_lambda_ = lambda;
+  if (ewc_lambda_ > 0.0) {
+    ensure_ewc_buffers();
+  }
+}
+
+void EpropRecurrentNetwork::accumulate_importance(double decay) {
+  if (!std::isfinite(decay) || decay < 0.0 || decay >= 1.0 || !has_learned_step_) return;
+  ensure_ewc_buffers();
+  const double alpha = 1.0 - decay;
+  const std::size_t H = cfg_.hidden_dim;
+  const std::size_t I = cfg_.input_dim;
+  const std::size_t O = cfg_.output_dim;
+
+  for (std::size_t j = 0; j < H; ++j) {
+    const double ls = learning_sig_[j];
+    for (std::size_t i = 0; i < I; ++i) {
+      const double g = ls * e_in_(j, i);
+      const double g2 = std::min(16.0, g * g);
+      omega_W_in_(j, i) = std::min(50.0, decay * omega_W_in_(j, i) + alpha * g2);
+    }
+    for (std::size_t k = 0; k < H; ++k) {
+      if (j == k || rec_mask_(j, k) < 0.5) continue;
+      const double g = ls * e_rec_(j, k);
+      const double g2 = std::min(16.0, g * g);
+      omega_W_rec_(j, k) = std::min(50.0, decay * omega_W_rec_(j, k) + alpha * g2);
+    }
+  }
+  for (std::size_t o = 0; o < O; ++o) {
+    const double eo = err_buf_[o];
+    omega_b_out_[o] = std::min(50.0, decay * omega_b_out_[o] + alpha * std::min(16.0, eo * eo));
+    for (std::size_t j = 0; j < H; ++j) {
+      const double g = eo * y_filt_[j];
+      const double g2 = std::min(16.0, g * g);
+      omega_W_out_(o, j) = std::min(50.0, decay * omega_W_out_(o, j) + alpha * g2);
+    }
+  }
+}
+
+void EpropRecurrentNetwork::snapshot_consolidation_anchor(double ema_blend) {
+  if (!std::isfinite(ema_blend)) return;
+  const double b = std::clamp(ema_blend, 0.0, 1.0);
+  ensure_ewc_buffers();
+  auto snap = [&](std::span<double> st, std::span<const double> w) {
+    for (std::size_t i = 0; i < st.size(); ++i) {
+      st[i] = (!has_anchor_ || b >= 1.0) ? w[i] : ((1.0 - b) * st[i] + b * w[i]);
+    }
+  };
+  snap(star_W_in_.span(), W_in_.span());
+  snap(star_W_rec_.span(), W_rec_.span());
+  snap(star_W_out_.span(), W_out_.span());
+  snap(star_b_out_.span(), b_out_.span());
+  has_anchor_ = true;
+}
+
+void EpropRecurrentNetwork::clear_importance() {
+  if (!ewc_initialized_) return;
+  omega_W_in_.zero();
+  omega_W_rec_.zero();
+  omega_W_out_.zero();
+  omega_b_out_.zero();
+  has_anchor_ = false;
+  has_learned_step_ = false;
+}
+
+double EpropRecurrentNetwork::fisher_importance_sum() const noexcept {
+  if (!ewc_initialized_) return 0.0;
+  double s = 0.0;
+  for (double v : omega_W_in_.span()) s += v;
+  for (double v : omega_W_rec_.span()) s += v;
+  for (double v : omega_W_out_.span()) s += v;
+  for (double v : omega_b_out_.span()) s += v;
+  return s;
+}
+
+double EpropRecurrentNetwork::consolidate_replay_step(const math::Vector& input,
+                                                       const math::Vector& target, double lr_rec,
+                                                       double lr_out, bool preserve_live_state,
+                                                       std::size_t settle_steps) {
+  struct SavedState {
+    math::Vector v, a, z, z_prev, psi, y_filt, eps_v_in, eps_v_rec, learning_sig, pred_buf, err_buf;
+    math::Matrix eps_a_in, eps_a_rec, e_in, e_rec;
+    double last_fr = 0.0;
+    double fr_ema = 0.0;
+  };
+  SavedState saved;
+  if (preserve_live_state) {
+    saved.v = v_;
+    saved.a = a_;
+    saved.z = z_;
+    saved.z_prev = z_prev_;
+    saved.psi = psi_;
+    saved.y_filt = y_filt_;
+    saved.eps_v_in = eps_v_in_;
+    saved.eps_v_rec = eps_v_rec_;
+    saved.eps_a_in = eps_a_in_;
+    saved.eps_a_rec = eps_a_rec_;
+    saved.e_in = e_in_;
+    saved.e_rec = e_rec_;
+    saved.learning_sig = learning_sig_;
+    saved.pred_buf = pred_buf_;
+    saved.err_buf = err_buf_;
+    saved.last_fr = last_firing_rate_;
+    saved.fr_ema = firing_rate_ema_;
+    reset_state();
+  }
+
+  const std::size_t steps = std::max<std::size_t>(1, settle_steps);
+  for (std::size_t s = 0; s + 1 < steps; ++s) {
+    step(input, pred_buf_);
+  }
+  const double loss = step_and_learn(input, target, true, lr_rec, lr_out);
+
+  if (preserve_live_state) {
+    v_ = std::move(saved.v);
+    a_ = std::move(saved.a);
+    z_ = std::move(saved.z);
+    z_prev_ = std::move(saved.z_prev);
+    psi_ = std::move(saved.psi);
+    y_filt_ = std::move(saved.y_filt);
+    eps_v_in_ = std::move(saved.eps_v_in);
+    eps_v_rec_ = std::move(saved.eps_v_rec);
+    eps_a_in_ = std::move(saved.eps_a_in);
+    eps_a_rec_ = std::move(saved.eps_a_rec);
+    e_in_ = std::move(saved.e_in);
+    e_rec_ = std::move(saved.e_rec);
+    learning_sig_ = std::move(saved.learning_sig);
+    pred_buf_ = std::move(saved.pred_buf);
+    err_buf_ = std::move(saved.err_buf);
+    last_firing_rate_ = saved.last_fr;
+    firing_rate_ema_ = saved.fr_ema;
+  }
+  return loss;
 }
 
 }  // namespace redqueen::neural

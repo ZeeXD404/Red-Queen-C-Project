@@ -21,6 +21,7 @@ CORE_SRCS := \
 	src/diag/diagnostics.cpp \
 	src/diag/state_inspector.cpp \
 	src/diag/replay.cpp \
+	src/learning/continual_learning.cpp \
 	src/engine/red_queen_agent.cpp
 
 STAGE1_CORE_SRCS := src/math/linalg.cpp
@@ -29,9 +30,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize sanitize-build sanitize-stage1 sanitize-stage6_1 sanitize-v2 test clean
+.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions stage6_1_tests stage6_1_hardening stage6_2_tests gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize sanitize-build sanitize-stage1 sanitize-stage6_1 sanitize-hardening sanitize-stage6_2 sanitize-v2 test clean
 
-all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
+all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests stage6_1_hardening stage6_2_tests gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -88,6 +89,14 @@ $(BIN_DIR)/test_stage2_3_regressions: tests/test_stage2_3_regressions.cpp $(CORE
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
 $(BIN_DIR)/test_stage6_1_active_memory: tests/test_stage6_1_active_memory.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage6_1_hardening: tests/test_stage6_1_hardening.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
+$(BIN_DIR)/test_stage6_2_continual_learning: tests/test_stage6_2_continual_learning.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
@@ -168,6 +177,12 @@ stage2_3_regressions: $(BIN_DIR)/test_stage2_3_regressions
 stage6_1_tests: $(BIN_DIR)/test_stage6_1_active_memory
 	./$(BIN_DIR)/test_stage6_1_active_memory
 
+stage6_1_hardening: $(BIN_DIR)/test_stage6_1_hardening
+	./$(BIN_DIR)/test_stage6_1_hardening
+
+stage6_2_tests: $(BIN_DIR)/test_stage6_2_continual_learning
+	./$(BIN_DIR)/test_stage6_2_continual_learning
+
 reengineering_lab: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab
 
@@ -213,11 +228,14 @@ SAN_CORE_SRCS := \
 	src/neural/predictive_coding.cpp \
 	src/neural/eprop_rnn.cpp \
 	src/memory/working_memory.cpp \
+	src/learning/continual_learning.cpp \
 	src/math/linalg.cpp
 SAN_TEST_SRCS := \
 	tests/test_v2_adaptive.cpp \
 	tests/test_stage1_reliability.cpp \
-	tests/test_stage6_1_active_memory.cpp
+	tests/test_stage6_1_active_memory.cpp \
+	tests/test_stage6_1_hardening.cpp \
+	tests/test_stage6_2_continual_learning.cpp
 SAN_OBJS := $(patsubst src/%.cpp,$(SAN_OBJ_DIR)/%.o,$(SAN_CORE_SRCS))
 SAN_TEST_OBJS := $(patsubst tests/%.cpp,$(SAN_OBJ_DIR)/tests/%.o,$(SAN_TEST_SRCS))
 SAN_DEPS := $(patsubst src/%.cpp,$(SAN_OBJ_DIR)/%.d,$(SAN_CORE_SRCS)) \
@@ -246,13 +264,27 @@ $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/te
 	@mkdir -p $(dir $@)
 	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
 
-sanitize-build: $(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+$(BIN_DIR)/test_stage6_1_hardening$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/test_stage6_1_hardening.o $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
+
+$(BIN_DIR)/test_stage6_2_continual_learning$(SAN_BIN_SUFFIX): $(SAN_OBJ_DIR)/tests/test_stage6_2_continual_learning.o $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_LDFLAGS) $< $(SAN_OBJS) -o $@
+
+sanitize-build: $(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage6_1_hardening$(SAN_BIN_SUFFIX) $(BIN_DIR)/test_stage6_2_continual_learning$(SAN_BIN_SUFFIX)
 
 sanitize-stage1: $(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
 	$(SAN_ENV) ./$(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
 
 sanitize-stage6_1: $(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
 	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+
+sanitize-hardening: $(BIN_DIR)/test_stage6_1_hardening$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_hardening$(SAN_BIN_SUFFIX)
+
+sanitize-stage6_2: $(BIN_DIR)/test_stage6_2_continual_learning$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_2_continual_learning$(SAN_BIN_SUFFIX)
 
 sanitize-v2: $(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
 	$(SAN_ENV) ./$(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
@@ -266,6 +298,8 @@ else
 endif
 	$(SAN_ENV) ./$(BIN_DIR)/test_stage1_reliability$(SAN_BIN_SUFFIX)
 	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_active_memory$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_1_hardening$(SAN_BIN_SUFFIX)
+	$(SAN_ENV) ./$(BIN_DIR)/test_stage6_2_continual_learning$(SAN_BIN_SUFFIX)
 	$(SAN_ENV) ./$(BIN_DIR)/test_v2_adaptive$(SAN_BIN_SUFFIX)
 
 test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage2_3_regressions stage6_1_tests stage7 stage11

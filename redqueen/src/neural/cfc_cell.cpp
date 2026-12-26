@@ -317,6 +317,23 @@ void ContinuousTimeModel::learn_ltc_rk4_grad(const math::Vector& input, double d
   math::clip_norm(db_f.span(), 5.0);
   math::clip_norm(dW_h.span(), 5.0);
   math::clip_norm(db_h.span(), 5.0);
+  if (ewc_initialized_) {
+    last_gW_f_ = dW_f;
+    last_gb_f_ = db_f;
+    last_gW_h_ = dW_h;
+    last_gb_h_ = db_h;
+    has_last_grad_ = true;
+  }
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    for (std::size_t i = 0; i < W_f_.size(); ++i) {
+      W_f_.data()[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_W_f_.data()[i] * (W_f_.data()[i] - star_W_f_.data()[i]), -2.0, 2.0);
+      W_h_.data()[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_W_h_.data()[i] * (W_h_.data()[i] - star_W_h_.data()[i]), -2.0, 2.0);
+    }
+    for (std::size_t i = 0; i < b_f_.size(); ++i) {
+      b_f_[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_b_f_[i] * (b_f_[i] - star_b_f_[i]), -2.0, 2.0);
+      b_h_[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_b_h_[i] * (b_h_[i] - star_b_h_[i]), -2.0, 2.0);
+    }
+  }
   math::axpy(-lr_backbone, dW_f.span(), W_f_.span());
   math::axpy(-lr_backbone, db_f.span(), b_f_.span());
   math::axpy(-lr_backbone, dW_h.span(), W_h_.span());
@@ -371,6 +388,31 @@ void ContinuousTimeModel::learn_from_state_grad(const math::Vector& input, doubl
     df[i] = dh[i] * (target_h - h_prev[i]) * (decay * safe_dt) * d_rate;
   }
 
+  if (ewc_initialized_) {
+    last_gW_f_.zero();
+    last_gW_g_.zero();
+    last_gW_h_.zero();
+    math::ger(1.0, df.span(), concat_buf_.span(), last_gW_f_);
+    last_gb_f_ = df;
+    math::ger(1.0, dg.span(), concat_buf_.span(), last_gW_g_);
+    last_gb_g_ = dg;
+    math::ger(1.0, dhh.span(), concat_buf_.span(), last_gW_h_);
+    last_gb_h_ = dhh;
+    has_last_grad_ = true;
+  }
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    for (std::size_t i = 0; i < W_f_.size(); ++i) {
+      W_f_.data()[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_W_f_.data()[i] * (W_f_.data()[i] - star_W_f_.data()[i]), -2.0, 2.0);
+      W_g_.data()[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_W_g_.data()[i] * (W_g_.data()[i] - star_W_g_.data()[i]), -2.0, 2.0);
+      W_h_.data()[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_W_h_.data()[i] * (W_h_.data()[i] - star_W_h_.data()[i]), -2.0, 2.0);
+    }
+    for (std::size_t i = 0; i < b_f_.size(); ++i) {
+      b_f_[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_b_f_[i] * (b_f_[i] - star_b_f_[i]), -2.0, 2.0);
+      b_g_[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_b_g_[i] * (b_g_[i] - star_b_g_[i]), -2.0, 2.0);
+      b_h_[i] -= lr_backbone * std::clamp(ewc_lambda_ * omega_b_h_[i] * (b_h_[i] - star_b_h_[i]), -2.0, 2.0);
+    }
+  }
+
   math::ger(-lr_backbone, df.span(), concat_buf_.span(), W_f_);
   math::axpy(-lr_backbone, df.span(), b_f_.span());
   math::ger(-lr_backbone, dg.span(), concat_buf_.span(), W_g_);
@@ -402,6 +444,20 @@ double ContinuousTimeModel::online_learn_step(const math::Vector& input, double 
     math::Vector dh(cfg_.hidden_dim, 0.0);
     math::gemv_t(1.0, W_out_, err.span(), 0.0, dh.span());
     learn_from_state_grad(input, dt, h_prev, dh, lr_backbone);
+  }
+  if (ewc_initialized_) {
+    last_gW_out_.zero();
+    math::ger(1.0, err.span(), h_.span(), last_gW_out_);
+    last_gb_out_ = err;
+    has_last_grad_ = true;
+  }
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    for (std::size_t i = 0; i < W_out_.size(); ++i) {
+      W_out_.data()[i] -= lr_readout * std::clamp(ewc_lambda_ * omega_W_out_.data()[i] * (W_out_.data()[i] - star_W_out_.data()[i]), -2.0, 2.0);
+    }
+    for (std::size_t i = 0; i < b_out_.size(); ++i) {
+      b_out_[i] -= lr_readout * std::clamp(ewc_lambda_ * omega_b_out_[i] * (b_out_[i] - star_b_out_[i]), -2.0, 2.0);
+    }
   }
   math::ger(-lr_readout, err.span(), h_.span(), W_out_);
   math::axpy(-lr_readout, err.span(), b_out_.span());
@@ -531,10 +587,15 @@ void ContinuousTimeModel::apply_adam_grads(const CfcParamGrads& grads, double lr
   const double bc2 = 1.0 - std::pow(b2, static_cast<double>(adam_step_));
 
   auto upd_vec = [&](std::span<double> w, std::span<const double> g, std::span<double> m,
-                     std::span<double> v, double wd) {
+                     std::span<double> v, double wd,
+                     const double* om_ptr, const double* st_ptr) {
     for (std::size_t i = 0; i < w.size(); ++i) {
       if (!std::isfinite(g[i]) || !std::isfinite(w[i])) continue;
-      const double gi = std::clamp(g[i], -5.0, 5.0);
+      const double ewc_g =
+          (om_ptr && st_ptr && ewc_lambda_ > 0.0 && has_anchor_)
+              ? std::clamp(ewc_lambda_ * om_ptr[i] * (w[i] - st_ptr[i]), -2.0, 2.0)
+              : 0.0;
+      const double gi = std::clamp(g[i] + ewc_g, -5.0, 5.0);
       m[i] = b1 * m[i] + (1.0 - b1) * gi;
       v[i] = b2 * v[i] + (1.0 - b2) * gi * gi;
       const double mh = m[i] / bc1;
@@ -543,16 +604,169 @@ void ContinuousTimeModel::apply_adam_grads(const CfcParamGrads& grads, double lr
       w[i] -= lr * (mh / (std::sqrt(vh) + eps) + wd * w[i]);
     }
   };
-  auto upd_mat = [&](math::Matrix& w, const math::Matrix& g, math::Matrix& m, math::Matrix& v) {
-    upd_vec(w.span(), g.span(), m.span(), v.span(), weight_decay);
+  auto upd_mat = [&](math::Matrix& w, const math::Matrix& g, math::Matrix& m, math::Matrix& v,
+                     const math::Matrix* om, const math::Matrix* st) {
+    upd_vec(w.span(), g.span(), m.span(), v.span(), weight_decay,
+            (ewc_initialized_ && om) ? om->data() : nullptr,
+            (ewc_initialized_ && st) ? st->data() : nullptr);
   };
 
-  upd_mat(W_f_, grads.dW_f, mW_f_, vW_f_);
-  upd_mat(W_g_, grads.dW_g, mW_g_, vW_g_);
-  upd_mat(W_h_, grads.dW_h, mW_h_, vW_h_);
-  upd_vec(b_f_.span(), grads.db_f.span(), mb_f_.span(), vb_f_.span(), 0.0);
-  upd_vec(b_g_.span(), grads.db_g.span(), mb_g_.span(), vb_g_.span(), 0.0);
-  upd_vec(b_h_.span(), grads.db_h.span(), mb_h_.span(), vb_h_.span(), 0.0);
+  if (ewc_initialized_) {
+    last_gW_f_ = grads.dW_f;
+    last_gW_g_ = grads.dW_g;
+    last_gW_h_ = grads.dW_h;
+    last_gb_f_ = grads.db_f;
+    last_gb_g_ = grads.db_g;
+    last_gb_h_ = grads.db_h;
+    has_last_grad_ = true;
+  }
+
+  upd_mat(W_f_, grads.dW_f, mW_f_, vW_f_, &omega_W_f_, &star_W_f_);
+  upd_mat(W_g_, grads.dW_g, mW_g_, vW_g_, &omega_W_g_, &star_W_g_);
+  upd_mat(W_h_, grads.dW_h, mW_h_, vW_h_, &omega_W_h_, &star_W_h_);
+  upd_vec(b_f_.span(), grads.db_f.span(), mb_f_.span(), vb_f_.span(), 0.0,
+          ewc_initialized_ ? omega_b_f_.span().data() : nullptr,
+          ewc_initialized_ ? star_b_f_.span().data() : nullptr);
+  upd_vec(b_g_.span(), grads.db_g.span(), mb_g_.span(), vb_g_.span(), 0.0,
+          ewc_initialized_ ? omega_b_g_.span().data() : nullptr,
+          ewc_initialized_ ? star_b_g_.span().data() : nullptr);
+  upd_vec(b_h_.span(), grads.db_h.span(), mb_h_.span(), vb_h_.span(), 0.0,
+          ewc_initialized_ ? omega_b_h_.span().data() : nullptr,
+          ewc_initialized_ ? star_b_h_.span().data() : nullptr);
+}
+
+void ContinuousTimeModel::ensure_ewc_buffers() {
+  if (ewc_initialized_) return;
+  const std::size_t hid = cfg_.hidden_dim;
+  const std::size_t in_cat = cfg_.input_dim + hid;
+  omega_W_f_ = math::Matrix(hid, in_cat, 0.0);
+  omega_W_g_ = math::Matrix(hid, in_cat, 0.0);
+  omega_W_h_ = math::Matrix(hid, in_cat, 0.0);
+  omega_W_out_ = math::Matrix(cfg_.output_dim, hid, 0.0);
+  omega_b_f_ = math::Vector(hid, 0.0);
+  omega_b_g_ = math::Vector(hid, 0.0);
+  omega_b_h_ = math::Vector(hid, 0.0);
+  omega_b_out_ = math::Vector(cfg_.output_dim, 0.0);
+
+  star_W_f_ = W_f_;
+  star_W_g_ = W_g_;
+  star_W_h_ = W_h_;
+  star_W_out_ = W_out_;
+  star_b_f_ = b_f_;
+  star_b_g_ = b_g_;
+  star_b_h_ = b_h_;
+  star_b_out_ = b_out_;
+
+  last_gW_f_ = math::Matrix(hid, in_cat, 0.0);
+  last_gW_g_ = math::Matrix(hid, in_cat, 0.0);
+  last_gW_h_ = math::Matrix(hid, in_cat, 0.0);
+  last_gW_out_ = math::Matrix(cfg_.output_dim, hid, 0.0);
+  last_gb_f_ = math::Vector(hid, 0.0);
+  last_gb_g_ = math::Vector(hid, 0.0);
+  last_gb_h_ = math::Vector(hid, 0.0);
+  last_gb_out_ = math::Vector(cfg_.output_dim, 0.0);
+  ewc_initialized_ = true;
+}
+
+void ContinuousTimeModel::set_ewc_lambda(double lambda) {
+  if (!std::isfinite(lambda) || lambda < 0.0) {
+    throw std::invalid_argument("ContinuousTimeModel::set_ewc_lambda: invalid lambda");
+  }
+  ewc_lambda_ = lambda;
+  if (ewc_lambda_ > 0.0) {
+    ensure_ewc_buffers();
+  }
+}
+
+void ContinuousTimeModel::accumulate_importance(double decay) {
+  if (!std::isfinite(decay) || decay < 0.0 || decay >= 1.0) return;
+  ensure_ewc_buffers();
+  if (!has_last_grad_) return;
+  const double alpha = 1.0 - decay;
+  auto acc = [&](std::span<double> om, std::span<const double> g) {
+    for (std::size_t i = 0; i < om.size(); ++i) {
+      const double g2 = std::min(16.0, g[i] * g[i]);
+      om[i] = std::min(50.0, decay * om[i] + alpha * g2);
+    }
+  };
+  acc(omega_W_f_.span(), last_gW_f_.span());
+  acc(omega_W_g_.span(), last_gW_g_.span());
+  acc(omega_W_h_.span(), last_gW_h_.span());
+  acc(omega_W_out_.span(), last_gW_out_.span());
+  acc(omega_b_f_.span(), last_gb_f_.span());
+  acc(omega_b_g_.span(), last_gb_g_.span());
+  acc(omega_b_h_.span(), last_gb_h_.span());
+  acc(omega_b_out_.span(), last_gb_out_.span());
+}
+
+void ContinuousTimeModel::snapshot_consolidation_anchor(double ema_blend) {
+  if (!std::isfinite(ema_blend)) return;
+  const double b = std::clamp(ema_blend, 0.0, 1.0);
+  ensure_ewc_buffers();
+  auto snap = [&](std::span<double> st, std::span<const double> w) {
+    for (std::size_t i = 0; i < st.size(); ++i) {
+      st[i] = (!has_anchor_ || b >= 1.0) ? w[i] : ((1.0 - b) * st[i] + b * w[i]);
+    }
+  };
+  snap(star_W_f_.span(), W_f_.span());
+  snap(star_W_g_.span(), W_g_.span());
+  snap(star_W_h_.span(), W_h_.span());
+  snap(star_W_out_.span(), W_out_.span());
+  snap(star_b_f_.span(), b_f_.span());
+  snap(star_b_g_.span(), b_g_.span());
+  snap(star_b_h_.span(), b_h_.span());
+  snap(star_b_out_.span(), b_out_.span());
+  has_anchor_ = true;
+}
+
+void ContinuousTimeModel::clear_importance() {
+  if (!ewc_initialized_) return;
+  omega_W_f_.zero();
+  omega_W_g_.zero();
+  omega_W_h_.zero();
+  omega_W_out_.zero();
+  omega_b_f_.zero();
+  omega_b_g_.zero();
+  omega_b_h_.zero();
+  omega_b_out_.zero();
+  has_anchor_ = false;
+  has_last_grad_ = false;
+}
+
+double ContinuousTimeModel::fisher_importance_sum() const noexcept {
+  if (!ewc_initialized_) return 0.0;
+  double s = 0.0;
+  for (double v : omega_W_f_.span()) s += v;
+  for (double v : omega_W_g_.span()) s += v;
+  for (double v : omega_W_h_.span()) s += v;
+  for (double v : omega_W_out_.span()) s += v;
+  for (double v : omega_b_f_.span()) s += v;
+  for (double v : omega_b_g_.span()) s += v;
+  for (double v : omega_b_h_.span()) s += v;
+  for (double v : omega_b_out_.span()) s += v;
+  return s;
+}
+
+void ContinuousTimeModel::restore_hidden_state(const math::Vector& saved_h) {
+  if (saved_h.size() != cfg_.hidden_dim || !saved_h.is_finite()) {
+    throw std::invalid_argument("ContinuousTimeModel::restore_hidden_state: invalid state");
+  }
+  std::copy(saved_h.span().begin(), saved_h.span().end(), h_.span().begin());
+}
+
+double ContinuousTimeModel::consolidate_replay_step(const math::Vector& input, double dt,
+                                                     const math::Vector& target, double lr_readout,
+                                                     double lr_backbone, bool preserve_live_state) {
+  math::Vector saved_h;
+  if (preserve_live_state) {
+    saved_h = h_;
+    reset_state();
+  }
+  const double loss = online_learn_step(input, dt, target, lr_readout, lr_backbone);
+  if (preserve_live_state) {
+    h_ = std::move(saved_h);
+  }
+  return loss;
 }
 
 }  // namespace redqueen::neural

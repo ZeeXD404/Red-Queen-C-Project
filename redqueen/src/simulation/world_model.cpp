@@ -424,6 +424,19 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   math::gemv_t(1.0, W_dec_obs_, err_obs_post.span(), 0.0, d_lat_post.span());
   math::gemv_t(1.0, W_dec_obs_, err_obs_prior.span(), 0.0, d_lat_prior.span());
 
+  if (ewc_initialized_) {
+    last_gW_dec_obs_.zero();
+    math::ger(0.5, err_obs_post.span(), lat_post.span(), last_gW_dec_obs_);
+    math::ger(0.5, err_obs_prior.span(), lat_prior.span(), last_gW_dec_obs_);
+    for (std::size_t i = 0; i < b_dec_obs_.size(); ++i) {
+      last_gb_dec_obs_[i] = 0.5 * (err_obs_post[i] + err_obs_prior[i]);
+    }
+    last_gW_dec_rew1_.zero();
+    last_gb_dec_rew1_.zero();
+    last_gw_dec_rew2_.zero();
+    last_gb_dec_rew2_ = 0.5 * (c_rew_post + c_rew_prior);
+  }
+
   auto rew_backprop = [&](const math::Vector& lat, double c_rew, math::Vector& d_lat) {
     math::Vector r_hid(kRewardHiddenDim);
     math::gemv(1.0, W_dec_rew1_, lat.span(), 0.0, r_hid.span());
@@ -438,6 +451,12 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
     }
     math::gemv_t(1.0, W_dec_rew1_, d_pre.span(), 1.0, d_lat.span());
 
+    if (ewc_initialized_) {
+      math::axpy(0.5 * c_rew, r_hid.span(), last_gw_dec_rew2_.span());
+      math::ger(0.5, d_pre.span(), lat.span(), last_gW_dec_rew1_);
+      math::axpy(0.5, d_pre.span(), last_gb_dec_rew1_.span());
+    }
+
     math::axpy(-0.5 * lr * c_rew, r_hid.span(), w_dec_rew2_.span());
     b_dec_rew2_ -= 0.5 * lr * c_rew;
     math::ger(-0.5 * lr, d_pre.span(), lat.span(), W_dec_rew1_);
@@ -446,6 +465,20 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
 
   rew_backprop(lat_post, c_rew_post, d_lat_post);
   rew_backprop(lat_prior, c_rew_prior, d_lat_prior);
+
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    auto apply_ewc_vec = [&](std::span<double> w, std::span<const double> om, std::span<const double> st) {
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] -= lr * std::clamp(ewc_lambda_ * om[i] * (w[i] - st[i]), -2.0, 2.0);
+      }
+    };
+    apply_ewc_vec(W_dec_obs_.span(), omega_W_dec_obs_.span(), star_W_dec_obs_.span());
+    apply_ewc_vec(b_dec_obs_.span(), omega_b_dec_obs_.span(), star_b_dec_obs_.span());
+    apply_ewc_vec(W_dec_rew1_.span(), omega_W_dec_rew1_.span(), star_W_dec_rew1_.span());
+    apply_ewc_vec(b_dec_rew1_.span(), omega_b_dec_rew1_.span(), star_b_dec_rew1_.span());
+    apply_ewc_vec(w_dec_rew2_.span(), omega_w_dec_rew2_.span(), star_w_dec_rew2_.span());
+    b_dec_rew2_ -= lr * std::clamp(ewc_lambda_ * omega_b_dec_rew2_ * (b_dec_rew2_ - star_b_dec_rew2_), -2.0, 2.0);
+  }
 
   math::ger(-0.5 * lr, err_obs_post.span(), lat_post.span(), W_dec_obs_);
   math::axpy(-0.5 * lr, err_obs_post.span(), b_dec_obs_.span());
@@ -467,6 +500,27 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
   math::clip_norm(d_mu_post.span(), 5.0);
   math::clip_norm(d_mu_prior.span(), 5.0);
 
+  if (ewc_initialized_) {
+    last_gW_post_mu_.zero();
+    math::ger(1.0, d_mu_post.span(), post_in.span(), last_gW_post_mu_);
+    last_gb_post_mu_ = d_mu_post;
+    last_gW_prior_mu_.zero();
+    math::ger(1.0, d_mu_prior.span(), h_.span(), last_gW_prior_mu_);
+    last_gb_prior_mu_ = d_mu_prior;
+    has_last_grad_ = true;
+  }
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    auto apply_ewc_vec = [&](std::span<double> w, std::span<const double> om, std::span<const double> st) {
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] -= lr * std::clamp(ewc_lambda_ * om[i] * (w[i] - st[i]), -2.0, 2.0);
+      }
+    };
+    apply_ewc_vec(W_post_mu_.span(), omega_W_post_mu_.span(), star_W_post_mu_.span());
+    apply_ewc_vec(b_post_mu_.span(), omega_b_post_mu_.span(), star_b_post_mu_.span());
+    apply_ewc_vec(W_prior_mu_.span(), omega_W_prior_mu_.span(), star_W_prior_mu_.span());
+    apply_ewc_vec(b_prior_mu_.span(), omega_b_prior_mu_.span(), star_b_prior_mu_.span());
+  }
+
   math::ger(-lr, d_mu_post.span(), post_in.span(), W_post_mu_);
   math::axpy(-lr, d_mu_post.span(), b_post_mu_.span());
   math::ger(-lr, d_mu_prior.span(), h_.span(), W_prior_mu_);
@@ -487,6 +541,330 @@ WorldModelLoss LatentWorldModel::observe_and_learn(const math::Vector& prev_acti
 
   det_core_.learn_from_state_grad(cfc_in, dt, h_prev, d_h, lr);
 
+  return loss;
+}
+
+void LatentWorldModel::ensure_ewc_buffers() {
+  if (ewc_initialized_) return;
+  omega_W_prior_mu_ = math::Matrix(W_prior_mu_.rows(), W_prior_mu_.cols(), 0.0);
+  omega_W_post_mu_ = math::Matrix(W_post_mu_.rows(), W_post_mu_.cols(), 0.0);
+  omega_W_dec_obs_ = math::Matrix(W_dec_obs_.rows(), W_dec_obs_.cols(), 0.0);
+  omega_W_dec_rew1_ = math::Matrix(W_dec_rew1_.rows(), W_dec_rew1_.cols(), 0.0);
+  omega_b_prior_mu_ = math::Vector(b_prior_mu_.size(), 0.0);
+  omega_b_post_mu_ = math::Vector(b_post_mu_.size(), 0.0);
+  omega_b_dec_obs_ = math::Vector(b_dec_obs_.size(), 0.0);
+  omega_b_dec_rew1_ = math::Vector(b_dec_rew1_.size(), 0.0);
+  omega_w_dec_rew2_ = math::Vector(w_dec_rew2_.size(), 0.0);
+  omega_b_dec_rew2_ = 0.0;
+
+  star_W_prior_mu_ = W_prior_mu_;
+  star_W_post_mu_ = W_post_mu_;
+  star_W_dec_obs_ = W_dec_obs_;
+  star_W_dec_rew1_ = W_dec_rew1_;
+  star_b_prior_mu_ = b_prior_mu_;
+  star_b_post_mu_ = b_post_mu_;
+  star_b_dec_obs_ = b_dec_obs_;
+  star_b_dec_rew1_ = b_dec_rew1_;
+  star_w_dec_rew2_ = w_dec_rew2_;
+  star_b_dec_rew2_ = b_dec_rew2_;
+
+  last_gW_prior_mu_ = math::Matrix(W_prior_mu_.rows(), W_prior_mu_.cols(), 0.0);
+  last_gW_post_mu_ = math::Matrix(W_post_mu_.rows(), W_post_mu_.cols(), 0.0);
+  last_gW_dec_obs_ = math::Matrix(W_dec_obs_.rows(), W_dec_obs_.cols(), 0.0);
+  last_gW_dec_rew1_ = math::Matrix(W_dec_rew1_.rows(), W_dec_rew1_.cols(), 0.0);
+  last_gb_prior_mu_ = math::Vector(b_prior_mu_.size(), 0.0);
+  last_gb_post_mu_ = math::Vector(b_post_mu_.size(), 0.0);
+  last_gb_dec_obs_ = math::Vector(b_dec_obs_.size(), 0.0);
+  last_gb_dec_rew1_ = math::Vector(b_dec_rew1_.size(), 0.0);
+  last_gw_dec_rew2_ = math::Vector(w_dec_rew2_.size(), 0.0);
+  last_gb_dec_rew2_ = 0.0;
+  ewc_initialized_ = true;
+}
+
+void LatentWorldModel::set_ewc_lambda(double lambda) {
+  if (!std::isfinite(lambda) || lambda < 0.0) {
+    throw std::invalid_argument("LatentWorldModel::set_ewc_lambda: invalid lambda");
+  }
+  ewc_lambda_ = lambda;
+  det_core_.set_ewc_lambda(lambda);
+  if (ewc_lambda_ > 0.0) {
+    ensure_ewc_buffers();
+  }
+}
+
+void LatentWorldModel::accumulate_importance(double decay) {
+  det_core_.accumulate_importance(decay);
+  if (!std::isfinite(decay) || decay < 0.0 || decay >= 1.0) return;
+  ensure_ewc_buffers();
+  if (!has_last_grad_) return;
+  const double alpha = 1.0 - decay;
+  auto acc = [&](std::span<double> om, std::span<const double> g) {
+    for (std::size_t i = 0; i < om.size(); ++i) {
+      const double g2 = std::min(16.0, g[i] * g[i]);
+      om[i] = std::min(50.0, decay * om[i] + alpha * g2);
+    }
+  };
+  acc(omega_W_prior_mu_.span(), last_gW_prior_mu_.span());
+  acc(omega_W_post_mu_.span(), last_gW_post_mu_.span());
+  acc(omega_W_dec_obs_.span(), last_gW_dec_obs_.span());
+  acc(omega_W_dec_rew1_.span(), last_gW_dec_rew1_.span());
+  acc(omega_b_prior_mu_.span(), last_gb_prior_mu_.span());
+  acc(omega_b_post_mu_.span(), last_gb_post_mu_.span());
+  acc(omega_b_dec_obs_.span(), last_gb_dec_obs_.span());
+  acc(omega_b_dec_rew1_.span(), last_gb_dec_rew1_.span());
+  acc(omega_w_dec_rew2_.span(), last_gw_dec_rew2_.span());
+  omega_b_dec_rew2_ = std::min(
+      50.0, decay * omega_b_dec_rew2_ + alpha * std::min(16.0, last_gb_dec_rew2_ * last_gb_dec_rew2_));
+}
+
+void LatentWorldModel::snapshot_consolidation_anchor(double ema_blend) {
+  det_core_.snapshot_consolidation_anchor(ema_blend);
+  if (!std::isfinite(ema_blend)) return;
+  const double b = std::clamp(ema_blend, 0.0, 1.0);
+  ensure_ewc_buffers();
+  auto snap = [&](std::span<double> st, std::span<const double> w) {
+    for (std::size_t i = 0; i < st.size(); ++i) {
+      st[i] = (!has_anchor_ || b >= 1.0) ? w[i] : ((1.0 - b) * st[i] + b * w[i]);
+    }
+  };
+  snap(star_W_prior_mu_.span(), W_prior_mu_.span());
+  snap(star_W_post_mu_.span(), W_post_mu_.span());
+  snap(star_W_dec_obs_.span(), W_dec_obs_.span());
+  snap(star_W_dec_rew1_.span(), W_dec_rew1_.span());
+  snap(star_b_prior_mu_.span(), b_prior_mu_.span());
+  snap(star_b_post_mu_.span(), b_post_mu_.span());
+  snap(star_b_dec_obs_.span(), b_dec_obs_.span());
+  snap(star_b_dec_rew1_.span(), b_dec_rew1_.span());
+  snap(star_w_dec_rew2_.span(), w_dec_rew2_.span());
+  star_b_dec_rew2_ = (!has_anchor_ || b >= 1.0)
+                         ? b_dec_rew2_
+                         : ((1.0 - b) * star_b_dec_rew2_ + b * b_dec_rew2_);
+  has_anchor_ = true;
+}
+
+void LatentWorldModel::clear_importance() {
+  det_core_.clear_importance();
+  if (!ewc_initialized_) return;
+  omega_W_prior_mu_.zero();
+  omega_W_post_mu_.zero();
+  omega_W_dec_obs_.zero();
+  omega_W_dec_rew1_.zero();
+  omega_b_prior_mu_.zero();
+  omega_b_post_mu_.zero();
+  omega_b_dec_obs_.zero();
+  omega_b_dec_rew1_.zero();
+  omega_w_dec_rew2_.zero();
+  omega_b_dec_rew2_ = 0.0;
+  has_anchor_ = false;
+  has_last_grad_ = false;
+}
+
+double LatentWorldModel::fisher_importance_sum() const noexcept {
+  double s = det_core_.fisher_importance_sum();
+  if (!ewc_initialized_) return s;
+  for (double v : omega_W_prior_mu_.span()) s += v;
+  for (double v : omega_W_post_mu_.span()) s += v;
+  for (double v : omega_W_dec_obs_.span()) s += v;
+  for (double v : omega_W_dec_rew1_.span()) s += v;
+  for (double v : omega_b_prior_mu_.span()) s += v;
+  for (double v : omega_b_post_mu_.span()) s += v;
+  for (double v : omega_b_dec_obs_.span()) s += v;
+  for (double v : omega_b_dec_rew1_.span()) s += v;
+  for (double v : omega_w_dec_rew2_.span()) s += v;
+  s += omega_b_dec_rew2_;
+  return s;
+}
+
+WorldModelLoss LatentWorldModel::consolidate_transition_replay(
+    const math::Vector& prev_obs, const math::Vector& action, const math::Vector& next_obs,
+    double reward, double dt, double lr) {
+  if (prev_obs.size() != cfg_.obs_dim || action.size() != cfg_.action_dim ||
+      next_obs.size() != cfg_.obs_dim) {
+    throw std::invalid_argument("LatentWorldModel::consolidate_transition_replay dimension mismatch");
+  }
+  if (!prev_obs.is_finite() || !action.is_finite() || !next_obs.is_finite() ||
+      !std::isfinite(reward) || !std::isfinite(dt) || dt < 0.0 ||
+      !std::isfinite(lr) || lr < 0.0) {
+    throw std::invalid_argument(
+        "LatentWorldModel::consolidate_transition_replay non-finite input or invalid dt/lr");
+  }
+
+  // Evaluate transition cleanly from neutral latent baseline without mutating live trajectory state,
+  // topology graph, or online RLS/MSE tracking.
+  math::Vector h_0(cfg_.det_dim, 0.0);
+  math::Vector z_0, std_0;
+  compute_posterior(h_0, prev_obs, z_0, std_0);
+
+  math::Vector cfc_in(cfg_.stoch_dim + cfg_.action_dim);
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) cfc_in[i] = z_0[i];
+  for (std::size_t i = 0; i < cfg_.action_dim; ++i) cfc_in[cfg_.stoch_dim + i] = action[i];
+
+  math::Vector h_1(cfg_.det_dim, 0.0);
+  det_core_.step_from_state(cfc_in, dt, h_0, h_1);
+
+  math::Vector mu_prior, std_prior, mu_post, std_post;
+  compute_prior(h_1, mu_prior, std_prior);
+  compute_posterior(h_1, next_obs, mu_post, std_post);
+
+  math::Vector z_1(cfg_.stoch_dim);
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    z_1[i] = mu_post[i] + std_post[i] * rng_.normal(0.0, 1.0);
+  }
+
+  math::Vector obs_hat_post, obs_hat_prior;
+  double rew_hat_post = 0.0, rew_hat_prior = 0.0;
+  decode_obs_and_reward(h_1, z_1, obs_hat_post, rew_hat_post);
+  decode_obs_and_reward(h_1, mu_prior, obs_hat_prior, rew_hat_prior);
+
+  math::Vector err_obs_post(cfg_.obs_dim), err_obs_prior(cfg_.obs_dim);
+  math::sub(obs_hat_post.span(), next_obs.span(), err_obs_post.span());
+  math::sub(obs_hat_prior.span(), next_obs.span(), err_obs_prior.span());
+  const double err_rew_post = rew_hat_post - reward;
+  const double err_rew_prior = rew_hat_prior - reward;
+
+  WorldModelLoss loss;
+  loss.obs_mse = math::mse_loss(obs_hat_prior.span(), next_obs.span());
+  loss.reward_mse = err_rew_prior * err_rew_prior;
+  double kl = 0.0;
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    const double vp = std_prior[i] * std_prior[i];
+    const double vq = std_post[i] * std_post[i];
+    const double dm = mu_post[i] - mu_prior[i];
+    kl += 0.5 * (std::log(vp / vq) + (vq + dm * dm) / vp - 1.0);
+  }
+  loss.kl_div = std::max(0.0, kl);
+  loss.total = loss.obs_mse + loss.reward_mse + cfg_.kl_beta * loss.kl_div;
+
+  math::Vector lat_post(cfg_.det_dim + cfg_.stoch_dim);
+  math::Vector lat_prior(cfg_.det_dim + cfg_.stoch_dim);
+  for (std::size_t i = 0; i < cfg_.det_dim; ++i) {
+    lat_post[i] = h_1[i];
+    lat_prior[i] = h_1[i];
+  }
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    lat_post[cfg_.det_dim + i] = z_1[i];
+    lat_prior[cfg_.det_dim + i] = mu_prior[i];
+  }
+
+  math::clip_norm(err_obs_post.span(), 5.0);
+  math::clip_norm(err_obs_prior.span(), 5.0);
+  const double c_rew_post = std::clamp(err_rew_post, -5.0, 5.0);
+  const double c_rew_prior = std::clamp(err_rew_prior, -5.0, 5.0);
+
+  math::Vector d_lat_post(lat_post.size(), 0.0), d_lat_prior(lat_prior.size(), 0.0);
+  math::gemv_t(1.0, W_dec_obs_, err_obs_post.span(), 0.0, d_lat_post.span());
+  math::gemv_t(1.0, W_dec_obs_, err_obs_prior.span(), 0.0, d_lat_prior.span());
+
+  if (ewc_initialized_) {
+    last_gW_dec_obs_.zero();
+    math::ger(0.5, err_obs_post.span(), lat_post.span(), last_gW_dec_obs_);
+    math::ger(0.5, err_obs_prior.span(), lat_prior.span(), last_gW_dec_obs_);
+    for (std::size_t i = 0; i < b_dec_obs_.size(); ++i) {
+      last_gb_dec_obs_[i] = 0.5 * (err_obs_post[i] + err_obs_prior[i]);
+    }
+    last_gW_dec_rew1_.zero();
+    last_gb_dec_rew1_.zero();
+    last_gw_dec_rew2_.zero();
+    last_gb_dec_rew2_ = 0.5 * (c_rew_post + c_rew_prior);
+  }
+
+  auto rew_backprop = [&](const math::Vector& lat, double c_rew, math::Vector& d_lat) {
+    math::Vector r_hid(kRewardHiddenDim);
+    math::gemv(1.0, W_dec_rew1_, lat.span(), 0.0, r_hid.span());
+    math::add(r_hid.span(), b_dec_rew1_.span(), r_hid.span());
+    for (std::size_t i = 0; i < kRewardHiddenDim; ++i) {
+      r_hid[i] = std::tanh(r_hid[i]);
+    }
+    math::Vector d_pre(kRewardHiddenDim);
+    for (std::size_t i = 0; i < kRewardHiddenDim; ++i) {
+      d_pre[i] = c_rew * w_dec_rew2_[i] * (1.0 - r_hid[i] * r_hid[i]);
+    }
+    math::gemv_t(1.0, W_dec_rew1_, d_pre.span(), 1.0, d_lat.span());
+    if (ewc_initialized_) {
+      math::axpy(0.5 * c_rew, r_hid.span(), last_gw_dec_rew2_.span());
+      math::ger(0.5, d_pre.span(), lat.span(), last_gW_dec_rew1_);
+      math::axpy(0.5, d_pre.span(), last_gb_dec_rew1_.span());
+    }
+    math::axpy(-0.5 * lr * c_rew, r_hid.span(), w_dec_rew2_.span());
+    b_dec_rew2_ -= 0.5 * lr * c_rew;
+    math::ger(-0.5 * lr, d_pre.span(), lat.span(), W_dec_rew1_);
+    math::axpy(-0.5 * lr, d_pre.span(), b_dec_rew1_.span());
+  };
+
+  rew_backprop(lat_post, c_rew_post, d_lat_post);
+  rew_backprop(lat_prior, c_rew_prior, d_lat_prior);
+
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    auto apply_ewc_vec = [&](std::span<double> w, std::span<const double> om, std::span<const double> st) {
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] -= lr * std::clamp(ewc_lambda_ * om[i] * (w[i] - st[i]), -2.0, 2.0);
+      }
+    };
+    apply_ewc_vec(W_dec_obs_.span(), omega_W_dec_obs_.span(), star_W_dec_obs_.span());
+    apply_ewc_vec(b_dec_obs_.span(), omega_b_dec_obs_.span(), star_b_dec_obs_.span());
+    apply_ewc_vec(W_dec_rew1_.span(), omega_W_dec_rew1_.span(), star_W_dec_rew1_.span());
+    apply_ewc_vec(b_dec_rew1_.span(), omega_b_dec_rew1_.span(), star_b_dec_rew1_.span());
+    apply_ewc_vec(w_dec_rew2_.span(), omega_w_dec_rew2_.span(), star_w_dec_rew2_.span());
+    b_dec_rew2_ -= lr * std::clamp(ewc_lambda_ * omega_b_dec_rew2_ * (b_dec_rew2_ - star_b_dec_rew2_), -2.0, 2.0);
+  }
+
+  math::ger(-0.5 * lr, err_obs_post.span(), lat_post.span(), W_dec_obs_);
+  math::axpy(-0.5 * lr, err_obs_post.span(), b_dec_obs_.span());
+  math::ger(-0.5 * lr, err_obs_prior.span(), lat_prior.span(), W_dec_obs_);
+  math::axpy(-0.5 * lr, err_obs_prior.span(), b_dec_obs_.span());
+
+  math::Vector post_in(cfg_.det_dim + cfg_.obs_dim);
+  for (std::size_t i = 0; i < cfg_.det_dim; ++i) post_in[i] = h_1[i];
+  for (std::size_t i = 0; i < cfg_.obs_dim; ++i) post_in[cfg_.det_dim + i] = next_obs[i];
+
+  math::Vector d_mu_post(cfg_.stoch_dim), d_mu_prior(cfg_.stoch_dim);
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) {
+    const double vp = std_prior[i] * std_prior[i];
+    const double dm = mu_post[i] - mu_prior[i];
+    d_mu_post[i] = d_lat_post[cfg_.det_dim + i] + cfg_.kl_beta * (dm / vp);
+    d_mu_prior[i] = d_lat_prior[cfg_.det_dim + i] + cfg_.kl_beta * (-dm / vp);
+  }
+  math::clip_norm(d_mu_post.span(), 5.0);
+  math::clip_norm(d_mu_prior.span(), 5.0);
+
+  if (ewc_initialized_) {
+    last_gW_post_mu_.zero();
+    math::ger(1.0, d_mu_post.span(), post_in.span(), last_gW_post_mu_);
+    last_gb_post_mu_ = d_mu_post;
+    last_gW_prior_mu_.zero();
+    math::ger(1.0, d_mu_prior.span(), h_1.span(), last_gW_prior_mu_);
+    last_gb_prior_mu_ = d_mu_prior;
+    has_last_grad_ = true;
+  }
+  if (ewc_lambda_ > 0.0 && ewc_initialized_ && has_anchor_) {
+    auto apply_ewc_vec = [&](std::span<double> w, std::span<const double> om, std::span<const double> st) {
+      for (std::size_t i = 0; i < w.size(); ++i) {
+        w[i] -= lr * std::clamp(ewc_lambda_ * om[i] * (w[i] - st[i]), -2.0, 2.0);
+      }
+    };
+    apply_ewc_vec(W_post_mu_.span(), omega_W_post_mu_.span(), star_W_post_mu_.span());
+    apply_ewc_vec(b_post_mu_.span(), omega_b_post_mu_.span(), star_b_post_mu_.span());
+    apply_ewc_vec(W_prior_mu_.span(), omega_W_prior_mu_.span(), star_W_prior_mu_.span());
+    apply_ewc_vec(b_prior_mu_.span(), omega_b_prior_mu_.span(), star_b_prior_mu_.span());
+  }
+
+  math::ger(-lr, d_mu_post.span(), post_in.span(), W_post_mu_);
+  math::axpy(-lr, d_mu_post.span(), b_post_mu_.span());
+  math::ger(-lr, d_mu_prior.span(), h_1.span(), W_prior_mu_);
+  math::axpy(-lr, d_mu_prior.span(), b_prior_mu_.span());
+
+  math::Vector d_h(cfg_.det_dim, 0.0);
+  for (std::size_t i = 0; i < cfg_.det_dim; ++i) {
+    d_h[i] = 0.5 * d_lat_post[i] + 0.5 * d_lat_prior[i];
+  }
+  math::gemv_t(1.0, W_prior_mu_, d_mu_prior.span(), 1.0, d_h.span());
+  for (std::size_t r = 0; r < cfg_.stoch_dim; ++r) {
+    const double* row = W_post_mu_.row_ptr(r);
+    for (std::size_t c = 0; c < cfg_.det_dim; ++c) {
+      d_h[c] += row[c] * d_mu_post[r];
+    }
+  }
+  det_core_.learn_from_state_grad(cfc_in, dt, h_0, d_h, lr);
   return loss;
 }
 

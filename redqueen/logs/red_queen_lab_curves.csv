@@ -1,62 +1,62 @@
 category_id,category_name,step,train_loss,eval_metric,elapsed_ms
-cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",0,3.9036467,51.103165,0.100674
-cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",1,1.9160487,118.536,0.10781
-cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",2,0.00019862015,0.00025144215,0.123383
-cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",3,0.00019862015,0.00025144215,0.166883
-cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",4,0.00019862015,0.00025144215,0.19688
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",0,0.1483095,0.28042059,1.886957
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",15,0.018797851,0.050114023,23.08633
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",30,0.0052735308,0.041820678,44.416263
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",45,0.0065005689,0.03877849,66.033164
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",60,0.0026537922,0.034568026,87.366936
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",75,0.0041607019,0.033099918,109.01465
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",90,0.0047505327,0.031370459,130.48076
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",105,0.0058362407,0.022649411,152.06534
-cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",119,0.002471544,0.018964448,171.7501
-cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",20,0,1,1.019632
-cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",40,0,1,3.550716
-cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",60,0,1,7.78423
-cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",80,0,1,13.840331
-cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",1,0.024482775,0.026849504,8.806632
-cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",20,0.0019259048,0.0066595296,126.17356
-cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",40,0.0012948764,0.0058003885,253.31482
-cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",60,0.0011503806,0.0055800622,384.87223
-cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",80,0.0010703832,0.0054242334,514.90413
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",0,1.4622802,0.75,0.32618
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",100,0.81682958,0.75,0.775827
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",200,0.0051946348,0.75,1.165636
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",300,0.90420177,0.75,1.611063
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",400,0.023826305,0.75,2.047966
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",500,4.6123093,0.75,2.502925
-cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",599,0.0084858016,1,2.965867
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",0,0.63970808,5.4106173,0.648268
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",200,0.025331527,0.22248201,116.59458
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",400,0.057500946,0.15658624,239.11608
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",600,0.038609716,0.013048702,364.57936
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",800,0.0070175108,0.028055361,494.41074
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1000,0.016818018,0.02368162,623.28756
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1200,0.0051325816,0.0037130537,755.86849
-cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1399,0.0042186583,0.015342509,889.60255
-cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",1,15.102346,0.48333333,42.205214
-cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",35,40.255667,0.88333333,361.57969
-cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",70,57.20431,0.91666667,699.22932
-cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",105,47.108858,0.98333333,1040.2867
-cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",140,49.706437,0.96666667,1381.3965
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",0,0.73373063,2.5220782,85.556604
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",40,0.20867053,0.3318383,94.066387
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",80,0.016438328,0,102.89643
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",120,0.0015928927,0,111.301
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",160,0.0097432012,0.860432,120.3541
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",200,0.0052626899,0.43938115,128.9176
-cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",239,0.0061443373,0.68266694,141.18348
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",0,0.68106979,0.0047991598,16.028091
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",70,0.012666218,0.0035784435,29.589444
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",140,0.0090970215,0.0022226003,43.975798
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",210,0.0061872157,0.0012725078,58.557336
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",280,0.0032712514,0.00062791531,72.916129
-cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",349,0.0017692386,0.00039755284,86.587478
-cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",0,0.11940447,2.2067567,0.930286
-cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",375,0.062987323,1.4361247,249.91952
-cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",750,0.015073971,0.025001805,512.76738
-cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",1125,0.039989631,0.056876485,771.5476
-cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",1499,0.0085844724,0.0056854671,1042.713
+cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",0,3.9036467,51.103165,0.118138
+cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",1,1.9160487,118.536,0.125428
+cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",2,0.00019862015,0.00025144215,0.134258
+cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",3,0.00019862015,0.00025144215,0.156548
+cat_01_mathematical_reasoning,"Penalaran Matematis & Penemuan Hukum",4,0.00019862015,0.00025144215,0.175297
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",0,0.1484352,0.28129034,2.604104
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",15,0.018805354,0.05009429,34.182802
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",30,0.0052692862,0.04180374,65.847887
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",45,0.0065029089,0.03877728,97.590672
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",60,0.0026637944,0.034583854,129.24969
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",75,0.0041789309,0.033060144,160.79175
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",90,0.004785997,0.031465878,192.32389
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",105,0.0058599037,0.022754729,223.80983
+cat_02_pattern_learning,"Pembelajaran Pola Non-Linear (Predictive Coding)",119,0.0024814643,0.01910109,253.294
+cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",20,0,1,1.373726
+cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",40,0,1,4.585929
+cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",60,0,1,10.29009
+cat_03_associative_memory,"Memori Asosiatif Berkapasitas Tinggi (DAM Polynomial)",80,0,1,19.057526
+cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",1,0.024482775,0.026849504,11.509279
+cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",20,0.0019259048,0.0066595296,164.51242
+cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",40,0.0012948764,0.0058003885,307.4155
+cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",60,0.0011503806,0.0055800622,473.36618
+cat_04_temporal_prediction,"Prediksi Waktu-Kontinu Irregular-dt (CfC & LTC)",80,0.0010703832,0.0054242334,613.92072
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",0,1.4622802,0.75,0.332684
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",100,0.81682958,0.75,0.76656
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",200,0.0051946348,0.75,1.197747
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",300,0.90420177,0.75,1.624925
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",400,0.023826305,0.75,2.063959
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",500,4.6123093,0.75,2.496926
+cat_05_abstract_problem_solving,"Pemecahan Masalah Abstrak (VSA + PBWM 1-2-AX)",599,0.0084858016,1,3.0684
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",0,0.63970808,5.4106173,0.684731
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",200,0.025331527,0.22248201,135.82341
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",400,0.057500946,0.15658624,305.22697
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",600,0.038609716,0.013048702,477.59147
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",800,0.0070175108,0.028055361,624.7997
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1000,0.016818018,0.02368162,792.32636
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1200,0.0051325816,0.0037130537,965.45181
+cat_06_internal_simulation,"Imajinasi & Simulasi Mental (RSSM + CEM)",1399,0.0042186583,0.015342509,1136.2266
+cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",1,15.102346,0.48333333,45.920592
+cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",35,40.255667,0.88333333,359.78283
+cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",70,57.20431,0.91666667,694.3082
+cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",105,47.108858,0.98333333,1039.8477
+cat_07_unseen_data_learning,"Pembelajaran Data Belum Dikenal (e-prop Spiking ALIF)",140,49.706437,0.96666667,1390.4527
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",0,0.73283875,2.5220833,104.11196
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",40,0.21087831,0.32245178,113.36378
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",80,0.01783056,0,122.64152
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",120,0.0021527801,0,132.72827
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",160,0.0043099304,0.045879897,143.88821
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",200,0.0061624306,0.68366146,157.68869
+cat_08_error_detection_self_correction,"Deteksi Kesalahan & Koreksi Mandiri",239,0.0061678709,0.53503255,172.27645
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",0,0.68243712,0.004826985,24.291165
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",70,0.012713415,0.0036200836,45.408489
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",140,0.0091667909,0.0022735165,66.292769
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",210,0.0062213082,0.0013267452,87.404593
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",280,0.0032843803,0.00065266491,108.16368
+cat_09_continual_learning,"Pembelajaran Berkelanjutan Tanpa Catastrophic Forgetting",349,0.0018293981,0.00037786027,130.47519
+cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",0,0.11940447,2.2067567,0.735294
+cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",375,0.062987323,1.4361247,225.27734
+cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",750,0.015073971,0.025001805,472.8841
+cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",1125,0.039989631,0.056876485,794.12237
+cat_10_novel_generalization,"Generalisasi Masalah Baru (OOD Dinamika & Timestep)",1499,0.0085844724,0.0056854671,1093.5079

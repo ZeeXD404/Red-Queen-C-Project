@@ -1,0 +1,9 @@
+{
+  "source_hash": "hardened_stage6_1",
+  "horizon_1k": {"vsa_facts": 64, "vsa_bytes": 2985014, "dam_patterns": 64, "uordblks_end": 0, "vmrss_kb_end": 944108, "anchor_acc": 1},
+  "horizon_5k": {"vsa_facts": 64, "vsa_bytes": 3067538, "dam_patterns": 64, "uordblks_end": 0, "vmrss_kb_end": 784876, "anchor_acc": 1},
+  "horizon_10k_seed1001": {"vsa_facts": 64, "vsa_bytes": 3182991, "vsa_kb_norm": 6.36748, "dam_patterns": 64, "dam_versions": 874, "aligned_2_5k": 3568320, "aligned_5k": 3577088, "aligned_7_5k": 3916224, "aligned_10k": 3703360, "uordblks_2_5k": 0, "uordblks_5k": 0, "uordblks_7_5k": 0, "uordblks_10k": 0, "fordblks_end": 0, "vmrss_kb_mid": 798036, "vmrss_kb_end": 791420, "aligned_growth_5k_10k": 126272, "uordblks_growth_5k_10k": 0, "anchor_acc": 1},
+  "horizon_10k_seed2002": {"vsa_facts": 64, "uordblks_end": 0, "anchor_acc": 1},
+  "horizon_10k_seed3003": {"vsa_facts": 64, "uordblks_end": 0, "anchor_acc": 1},
+  "determinism_10k_match": true
+}

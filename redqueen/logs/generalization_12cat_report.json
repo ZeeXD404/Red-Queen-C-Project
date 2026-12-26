@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "generalization_suite_12cat",
-    "source_hash": "9fd9606a4b345611 (62 files)",
-    "binary_hash": "eb405368a0464f1f",
+    "source_hash": "eeacc50065fb4cc1 (66 files)",
+    "binary_hash": "fa3b380673665f39",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,7 +11,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-26T11:21:18Z",
+    "timestamp_utc": "2026-12-26T14:33:45Z",
     "config": "12-Category Non-Leaky Multi-Seed (10 seeds/cat) Generalization & Ablation Suite",
     "params": "10_seeds_per_category_frozen_eval_with_ablation",
     "seeds": [51001, 52001, 53001, 54001, 55001, 56001, 57001, 58001, 59001, 60001, 61001, 62001]
@@ -24,8 +24,8 @@
     "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
     "excludes_stl_heap": true,
     "tracked_live_bytes": 0,
-    "tracked_peak_bytes": 2672576,
-    "os_vm_rss_kb": 8192
+    "tracked_peak_bytes": 3028736,
+    "os_vm_rss_kb": 10620
   },
   "categories": [
     {
@@ -36,17 +36,17 @@
       "seeds": 10,
       "passes": 10,
       "pass_rate": 1,
-      "full_mean": 0.021795762,
-      "full_std": 0.0079381601,
-      "full_ci95": 0.0049201226,
-      "full_min": 0.012095661,
-      "full_max": 0.03589989,
+      "full_mean": 0.021589955,
+      "full_std": 0.0079471323,
+      "full_ci95": 0.0049256836,
+      "full_min": 0.012172563,
+      "full_max": 0.035066405,
       "ablation_mean": 0.33726834,
       "ablation_std": 0.09932228,
       "baseline_mean": 0.34779257,
-      "compute_ms": 503.09745,
+      "compute_ms": 567.76719,
       "passed": true,
-      "notes": "unseen_mse=0.021796 vs abl=0.337268"
+      "notes": "unseen_mse=0.021590 vs abl=0.337268"
     },
     {
       "id": "cat02_unseen_feature_combinations",
@@ -64,7 +64,7 @@
       "ablation_mean": 1.0725185,
       "ablation_std": 0.123004,
       "baseline_mean": 0.13428795,
-      "compute_ms": 1881.8514,
+      "compute_ms": 1986.2122,
       "passed": true,
       "notes": "cross_quad_mse=0.004099 vs poly1d=1.072518"
     },
@@ -81,12 +81,12 @@
       "full_ci95": 0.08099709,
       "full_min": 1.9200533e-08,
       "full_max": 0.40529486,
-      "ablation_mean": 2.8788881,
-      "ablation_std": 0.45232513,
+      "ablation_mean": 2.8972755,
+      "ablation_std": 0.45808601,
       "baseline_mean": 5.0710358,
-      "compute_ms": 1566.6454,
+      "compute_ms": 1816.7811,
       "passed": true,
-      "notes": "ood_mse=0.096280 vs nn_only=2.878888"
+      "notes": "ood_mse=0.096280 vs nn_only=2.897275"
     },
     {
       "id": "cat04_sensor_noise",
@@ -96,17 +96,17 @@
       "seeds": 10,
       "passes": 9,
       "pass_rate": 0.9,
-      "full_mean": 0.050288734,
-      "full_std": 0.023753529,
-      "full_ci95": 0.01472259,
-      "full_min": 0.020416531,
-      "full_max": 0.085417374,
-      "ablation_mean": 0.1533013,
-      "ablation_std": 0.037242197,
+      "full_mean": 0.051282325,
+      "full_std": 0.02409086,
+      "full_ci95": 0.01493167,
+      "full_min": 0.020582138,
+      "full_max": 0.085868877,
+      "ablation_mean": 0.15326941,
+      "ablation_std": 0.037244856,
       "baseline_mean": 0.27062324,
-      "compute_ms": 1353.0926,
+      "compute_ms": 1293.8117,
       "passed": true,
-      "notes": "noisy_mse=0.050289 vs T0=0.153301"
+      "notes": "noisy_mse=0.051282 vs T0=0.153269"
     },
     {
       "id": "cat05_missing_channels",
@@ -116,17 +116,17 @@
       "seeds": 10,
       "passes": 10,
       "pass_rate": 1,
-      "full_mean": 0.0071734593,
-      "full_std": 0.0034112087,
-      "full_ci95": 0.002114289,
-      "full_min": 0.0020058729,
-      "full_max": 0.013663212,
+      "full_mean": 0.0073791256,
+      "full_std": 0.0035363133,
+      "full_ci95": 0.0021918297,
+      "full_min": 0.0020917522,
+      "full_max": 0.013908793,
       "ablation_mean": 0.41742848,
       "ablation_std": 0.12923968,
       "baseline_mean": 0.41742848,
-      "compute_ms": 467.21231,
+      "compute_ms": 458.48121,
       "passed": true,
-      "notes": "masked_mse=0.007173 vs baseline=0.417428"
+      "notes": "masked_mse=0.007379 vs baseline=0.417428"
     },
     {
       "id": "cat06_conflicting_cues",
@@ -144,7 +144,7 @@
       "ablation_mean": 0.4625,
       "ablation_std": 0.071807033,
       "baseline_mean": 0.5,
-      "compute_ms": 2585.2832,
+      "compute_ms": 2481.2361,
       "passed": true,
       "notes": "full_acc=1.000000 vs stateless_decoy=0.462500"
     },
@@ -164,7 +164,7 @@
       "ablation_mean": 0.65,
       "ablation_std": 0.10488088,
       "baseline_mean": 0.5,
-      "compute_ms": 4091.7486,
+      "compute_ms": 4103.7006,
       "passed": true,
       "notes": "alif_acc=0.940000 vs lif_beta0=0.650000"
     },
@@ -184,7 +184,7 @@
       "ablation_mean": 27.435967,
       "ablation_std": 2.3208533,
       "baseline_mean": 9.0026248,
-      "compute_ms": 620.4386,
+      "compute_ms": 960.82766,
       "passed": true,
       "notes": "return_A_mse=0.000000 vs unscoped=27.435967"
     },
@@ -201,12 +201,12 @@
       "full_ci95": 0,
       "full_min": 1,
       "full_max": 1,
-      "ablation_mean": 0,
-      "ablation_std": 0,
+      "ablation_mean": 0.0075,
+      "ablation_std": 0.011456439,
       "baseline_mean": 0.025,
-      "compute_ms": 16.708836,
+      "compute_ms": 16.18466,
       "passed": true,
-      "notes": "dam_p8=1.000000 vs hopfield_p2=0.000000"
+      "notes": "dam_p8=1.000000 vs hopfield_p2=0.007500"
     },
     {
       "id": "cat10_multistep_planning_hazards",
@@ -224,7 +224,7 @@
       "ablation_mean": -41.424587,
       "ablation_std": 4.0943112,
       "baseline_mean": -41.39408,
-      "compute_ms": 56753.355,
+      "compute_ms": 56892.75,
       "passed": true,
       "notes": "subgoal_ret=-14.872881 vs no_sub=-41.424587, greedy=-41.394080"
     },
@@ -244,7 +244,7 @@
       "ablation_mean": -0.15,
       "ablation_std": 2.7755576e-17,
       "baseline_mean": 1.05,
-      "compute_ms": 96.512124,
+      "compute_ms": 96.969949,
       "passed": true,
       "notes": "td_lambda_ret=2.250000 vs bandit=-0.150000"
     },
@@ -256,17 +256,17 @@
       "seeds": 10,
       "passes": 10,
       "pass_rate": 1,
-      "full_mean": 0.006515765,
-      "full_std": 0.0033034736,
-      "full_ci95": 0.0020475142,
-      "full_min": 0.001793012,
-      "full_max": 0.012007364,
-      "ablation_mean": 0.056784204,
-      "ablation_std": 0.035130216,
-      "baseline_mean": 0.0092391253,
-      "compute_ms": 1057.9583,
+      "full_mean": 0.011033473,
+      "full_std": 0.005552524,
+      "full_ci95": 0.00344149,
+      "full_min": 0.0032452266,
+      "full_max": 0.023912966,
+      "ablation_mean": 0.060596862,
+      "ablation_std": 0.039588005,
+      "baseline_mean": 0.0096753491,
+      "compute_ms": 1212.8141,
       "passed": true,
-      "notes": "A_after_B_mse=0.006516 vs no_consol=0.056784 (taskB_mse=0.009239)"
+      "notes": "A_after_B_mse=0.011033 vs no_consol=0.060597 (taskB_mse=0.009675)"
     }
   ],
   "all_passed": true

@@ -169,6 +169,18 @@ class LatentWorldModel final : public arch::ISimulationEngine {
     return (has_obs_stats_ && d < obs_max_.size()) ? obs_max_[d] : 1.5;
   }
 
+  // Stage 6.2: Continual learning transition replay & synaptic stabilization (EWC)
+  void set_ewc_lambda(double lambda);
+  double ewc_lambda() const noexcept { return ewc_lambda_; }
+  void accumulate_importance(double decay = 0.94);
+  void snapshot_consolidation_anchor(double ema_blend = 0.35);
+  void clear_importance();
+  double fisher_importance_sum() const noexcept;
+  WorldModelLoss consolidate_transition_replay(const math::Vector& prev_obs,
+                                               const math::Vector& action,
+                                               const math::Vector& next_obs,
+                                               double reward, double dt, double lr);
+
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
   std::size_t latent_dim() const noexcept { return cfg_.det_dim + cfg_.stoch_dim; }
@@ -176,6 +188,7 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   const std::vector<double>& obs_max() const noexcept { return obs_max_; }
 
  private:
+  void ensure_ewc_buffers();
   void compute_prior(const math::Vector& h, math::Vector& mu, math::Vector& std) const;
   void compute_posterior(const math::Vector& h, const math::Vector& obs, math::Vector& mu,
                          math::Vector& std) const;
@@ -271,6 +284,21 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   std::vector<std::vector<std::size_t>> graph_adj_;
   std::vector<HazardSample> hazard_samples_;
   std::vector<SwitchCluster> switch_clusters_;
+
+  // Stage 6.2 EWC buffers (allocated lazily)
+  double ewc_lambda_ = 0.0;
+  bool ewc_initialized_ = false;
+  bool has_anchor_ = false;
+  bool has_last_grad_ = false;
+  math::Matrix omega_W_prior_mu_, omega_W_post_mu_, omega_W_dec_obs_, omega_W_dec_rew1_;
+  math::Vector omega_b_prior_mu_, omega_b_post_mu_, omega_b_dec_obs_, omega_b_dec_rew1_, omega_w_dec_rew2_;
+  double omega_b_dec_rew2_ = 0.0;
+  math::Matrix star_W_prior_mu_, star_W_post_mu_, star_W_dec_obs_, star_W_dec_rew1_;
+  math::Vector star_b_prior_mu_, star_b_post_mu_, star_b_dec_obs_, star_b_dec_rew1_, star_w_dec_rew2_;
+  double star_b_dec_rew2_ = 0.0;
+  math::Matrix last_gW_prior_mu_, last_gW_post_mu_, last_gW_dec_obs_, last_gW_dec_rew1_;
+  math::Vector last_gb_prior_mu_, last_gb_post_mu_, last_gb_dec_obs_, last_gb_dec_rew1_, last_gw_dec_rew2_;
+  double last_gb_dec_rew2_ = 0.0;
 };
 
 }  // namespace redqueen::simulation

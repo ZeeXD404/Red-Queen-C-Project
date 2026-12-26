@@ -70,6 +70,18 @@ class ContinuousTimeModel final : public arch::INeuralCore {
                       math::Vector& d_input, math::Vector& d_h_in) const;
   void apply_adam_grads(const CfcParamGrads& grads, double lr, double weight_decay = 0.0);
 
+  // Stage 6.2: Continual learning replay & synaptic importance stabilization (EWC)
+  void set_ewc_lambda(double lambda);
+  double ewc_lambda() const noexcept { return ewc_lambda_; }
+  void accumulate_importance(double decay = 0.94);
+  void snapshot_consolidation_anchor(double ema_blend = 0.35);
+  void clear_importance();
+  double fisher_importance_sum() const noexcept;
+  double consolidate_replay_step(const math::Vector& input, double dt, const math::Vector& target,
+                                 double lr_readout, double lr_backbone,
+                                 bool preserve_live_state = true);
+  void restore_hidden_state(const math::Vector& saved_h);
+
   const math::Vector& hidden_state() const noexcept { return h_; }
   const ContinuousCellConfig& config() const noexcept { return cfg_; }
 
@@ -78,6 +90,7 @@ class ContinuousTimeModel final : public arch::INeuralCore {
   void eval_ltc_rk4_step(const math::Vector& input, double dt, const math::Vector& h_in, math::Vector& h_out) const;
   void learn_ltc_rk4_grad(const math::Vector& input, double dt, const math::Vector& h_prev,
                           const math::Vector& dh, double lr_backbone);
+  void ensure_ewc_buffers();
 
   ContinuousCellConfig cfg_;
   math::DeterministicRng rng_;
@@ -98,6 +111,18 @@ class ContinuousTimeModel final : public arch::INeuralCore {
   math::Vector h_;
   math::Vector h_next_;
   math::Vector concat_buf_;
+
+  // Stage 6.2 EWC buffers (allocated lazily)
+  double ewc_lambda_ = 0.0;
+  bool ewc_initialized_ = false;
+  bool has_anchor_ = false;
+  bool has_last_grad_ = false;
+  math::Matrix omega_W_f_, omega_W_g_, omega_W_h_, omega_W_out_;
+  math::Vector omega_b_f_, omega_b_g_, omega_b_h_, omega_b_out_;
+  math::Matrix star_W_f_, star_W_g_, star_W_h_, star_W_out_;
+  math::Vector star_b_f_, star_b_g_, star_b_h_, star_b_out_;
+  math::Matrix last_gW_f_, last_gW_g_, last_gW_h_, last_gW_out_;
+  math::Vector last_gb_f_, last_gb_g_, last_gb_h_, last_gb_out_;
 };
 
 }  // namespace redqueen::neural

@@ -3,6 +3,7 @@
 #include "redqueen/arch/cognitive_contracts.hpp"
 #include "redqueen/control/cognitive_controller.hpp"
 #include "redqueen/core/memory_arena.hpp"
+#include "redqueen/learning/continual_learning.hpp"
 #include "redqueen/math/tensor.hpp"
 #include "redqueen/memory/associative_memory.hpp"
 #include "redqueen/memory/working_memory.hpp"
@@ -44,6 +45,8 @@ struct RedQueenConfig {
   std::size_t meta_max_rep_dim = 24;
   std::size_t meta_max_operators = 16;           // Configurable resource constraint
   std::size_t meta_max_auto_raw_expansions = 4;  // Configurable resource constraint
+  reasoning::VsaCapacityConfig vsa_capacity{};
+  learning::ContinualLearningConfig continual{};
   arch::CognitiveBudget budget{};
   std::uint64_t seed = 202610ULL;
 };
@@ -326,6 +329,11 @@ class RedQueenAgent {
   DeliberationResult deliberate_step(const DeliberationInput& input);
 
   double consolidate(std::size_t num_replays, double lr);
+  double consolidate_budgeted(std::size_t max_replays, double lr, double budget_ms = -1.0);
+  void snapshot_consolidation_anchors();
+  void set_continual_config(const learning::ContinualLearningConfig& cfg);
+  bool resolve_dam_conflict(std::uint64_t record_id, std::uint64_t selected_version,
+                            const std::string& reason);
 
   bool solve_math(const std::string& expr, double& out_result);
   reasoning::PolynomialHypothesis discover_law(const std::vector<double>& xs,
@@ -336,6 +344,14 @@ class RedQueenAgent {
   void register_relation_with_meta(const std::string& subj, const std::string& rel,
                                    const std::string& obj, double confidence = 1.0,
                                    const std::string& provenance = "direct");
+  reasoning::VsaWriteResult register_relation_checked(const std::string& subj,
+                                                      const std::string& rel,
+                                                      const std::string& obj,
+                                                      double confidence = 1.0,
+                                                      const std::string& provenance = "direct",
+                                                      bool reasoning_critical = false);
+  bool mark_fact_reasoning_critical(const std::string& subj, const std::string& rel,
+                                    const std::string& obj, bool critical = true);
   bool resolve_relation_conflict(const std::string& subj, const std::string& rel,
                                  const std::string& chosen_obj, const std::string& reason);
   std::vector<reasoning::CleanupResult> query_relation(const std::string& subj,
@@ -352,6 +368,10 @@ class RedQueenAgent {
                                     double confidence = 1.0);
   const std::vector<reasoning::VsaFactRecord>& vsa_facts() const noexcept { return vsa_facts_; }
   std::size_t vsa_conflict_count() const noexcept;
+  reasoning::VsaStorageStats vsa_storage_stats() const noexcept;
+  std::size_t vsa_estimated_memory_bytes() const noexcept;
+  void reconcile_vsa_kb();
+  const math::Vector& vsa_kb_vector() const noexcept { return vsa_kb_; }
   math::Vector infer_relational_operator(
       const std::vector<std::pair<std::string, std::string>>& domain_pairs);
   std::vector<reasoning::CleanupResult> apply_relational_operator(
@@ -424,6 +444,9 @@ class RedQueenAgent {
   const control::PbwmController& controller() const noexcept { return controller_; }
   control::SelfEvaluator& self_eval() noexcept { return self_eval_; }
   const control::SelfEvaluator& self_eval() const noexcept { return self_eval_; }
+  learning::ConsolidationBank& continual_bank() noexcept { return cl_bank_; }
+  const learning::ConsolidationBank& continual_bank() const noexcept { return cl_bank_; }
+  learning::ContinualLearningStats continual_stats() const noexcept { return cl_bank_.stats(); }
   const RedQueenConfig& config() const noexcept { return cfg_; }
   std::uint64_t step_count() const noexcept { return step_count_; }
 
@@ -465,14 +488,26 @@ class RedQueenAgent {
   control::SelfEvaluator self_eval_;
 
   void cap_vsa_kb_norm(double max_norm = 16.0);
+  void sync_vsa_kb_view();
   void add_vsa_nonfact_binding(const math::Vector& vec, double scale = 1.0);
   void rebuild_vsa_kb_from_facts();
+  void touch_vsa_facts(const std::string& subj, const std::string& rel);
+  void release_fact_symbol_refs(const reasoning::VsaFactRecord& f,
+                                const std::string& keep_s,
+                                const std::string& keep_r,
+                                const std::string& keep_o);
+  double compute_vsa_fact_retention_score(const reasoning::VsaFactRecord& f) const noexcept;
   bool lookup_symbol_effect(const std::string& sym, math::Vector& out_effect) const;
 
   math::Vector vsa_kb_;
   math::Vector vsa_nonfact_kb_;
+  math::Vector vsa_facts_raw_;
   bool has_vsa_kb_ = false;
   std::vector<reasoning::VsaFactRecord> vsa_facts_;
+  std::unordered_map<std::string, std::size_t> vsa_fact_sym_refs_;
+  std::unordered_map<std::string, bool> vsa_pinned_syms_;
+  std::size_t vsa_kb_mutations_since_reconcile_ = 0;
+  mutable reasoning::VsaStorageStats vsa_stats_;
   std::uint64_t next_vsa_fact_id_ = 1;
   std::unordered_map<std::string, math::Vector> symbol_effects_;
   std::uint64_t step_count_ = 0;
@@ -604,6 +639,8 @@ class RedQueenAgent {
   std::size_t steps_since_channel_expand_ = 0;
   double prev_err_fast_for_obj_ = 0.25;
   std::vector<AgentMechanismRecord> mechanism_records_;
+  learning::ConsolidationBank cl_bank_;
+  math::DeterministicRng cl_rng_;
   diag::DiagnosticSession* diag_ = nullptr;
 };
 
