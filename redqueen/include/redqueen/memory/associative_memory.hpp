@@ -66,6 +66,10 @@ class ComplementaryLearningSystem {
   // Consolidates stored episodic traces into slow neocortical PC network
   double consolidate_replay(std::size_t num_replays, double pc_lr);
 
+  // Consolidates stored episodic traces into an external/live PredictiveCodingNetwork
+  double consolidate_replay_into(neural::PredictiveCodingNetwork& target_pc,
+                                 std::size_t num_replays, double pc_lr);
+
   void predict(const math::Vector& input, math::Vector& out_pred);
   bool recall_episodic(const math::Vector& query, math::Vector& out_val) const;
 

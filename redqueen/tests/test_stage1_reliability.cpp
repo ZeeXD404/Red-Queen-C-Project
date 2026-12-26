@@ -421,17 +421,70 @@ void test_fingerprint_cwd_independence() {
   fs::remove_all(tmp_base, ec);
   check(h_1 != h_2, "F18_fingerprint_delimiter_prevents_boundary_collision",
         "h1=" + h_1 + " h2=" + h_2);
+  // Out-of-repo CWD (/tmp) must return "unavailable" instead of hashing unrelated files
+  {
+    struct CwdGuard {
+      fs::path saved;
+      explicit CwdGuard(fs::path p) : saved(std::move(p)) {}
+      ~CwdGuard() {
+        std::error_code ignored;
+        fs::current_path(saved, ignored);
+      }
+    } guard(orig);
+    fs::current_path(fs::temp_directory_path(), ec);
+    const std::string h_outside = core::ExperimentFingerprint::hash_source_tree();
+    check(h_outside == "unavailable",
+          "F18_fingerprint_outside_repo_returns_unavailable",
+          "from_tmp=" + h_outside);
+  }
+}
+
+void test_memory_arena_overflow_guards() {
+  const std::size_t max_sz = std::numeric_limits<std::size_t>::max();
+  bool threw_buf_mul = false;
+  try {
+    core::AlignedBuffer<double, 64> huge((max_sz / sizeof(double)) + 1);
+    (void)huge;
+  } catch (const std::bad_alloc&) {
+    threw_buf_mul = true;
+  }
+  check(threw_buf_mul, "S1_1_aligned_buffer_mul_overflow_throws_bad_alloc");
+
+  bool threw_buf_pad = false;
+  try {
+    core::AlignedBuffer<std::uint8_t, 64> huge_pad(max_sz - 8);
+    (void)huge_pad;
+  } catch (const std::bad_alloc&) {
+    threw_buf_pad = true;
+  }
+  check(threw_buf_pad, "S1_1_aligned_buffer_pad_overflow_throws_bad_alloc");
+
+  core::BumpArena arena(128);
+  check(throws_invalid([&]() { (void)arena.allocate(16, 0); }),
+        "S1_1_bump_arena_zero_alignment_throws_invalid_arg");
+  check(throws_invalid([&]() { (void)arena.allocate(16, 12); }),
+        "S1_1_bump_arena_non_pow2_alignment_throws_invalid_arg");
+
+  bool threw_arena_overflow = false;
+  try {
+    (void)arena.allocate(64, 64);
+    (void)arena.allocate(max_sz - 16, 64);
+  } catch (const std::bad_alloc&) {
+    threw_arena_overflow = true;
+  }
+  check(threw_arena_overflow, "S1_1_bump_arena_size_overflow_throws_bad_alloc");
 }
 
 }  // namespace
 
 int main() {
-  std::cout << "=== STAGE 1 RELIABILITY REGRESSION SUITE (F-07, F-08, F-14, F-18) ===\n";
+  std::cout << "=== STAGE 1 & 1.1 RELIABILITY REGRESSION SUITE (F-07, F-08, F-14, F-18, Arena, CWD) ===\n";
   test_self_evaluator_invalid_state();
   test_linalg_numerical_stability();
   test_subsystems_reject_nonfinite();
   test_memory_tracker_scope_truthfulness();
   test_fingerprint_cwd_independence();
+  test_memory_arena_overflow_guards();
   std::cout << "=== SUMMARY: pass=" << g_pass << " fail=" << g_fail << " ===\n";
   return (g_fail == 0) ? 0 : 1;
 }

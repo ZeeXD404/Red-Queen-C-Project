@@ -2,13 +2,13 @@
 
 #include "redqueen/core/profiler.hpp"
 #include "redqueen/diag/diagnostics.hpp"
-#include "redqueen/diag/state_inspector.hpp"
 #include "redqueen/math/linalg.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 
 namespace redqueen::engine {
@@ -150,6 +150,77 @@ CognitiveStrategy gains_to_dominant_summary(const math::Vector& g) {
   return CognitiveStrategy::PredictiveInference;
 }
 
+struct LocalStepTelemetry {
+  std::uint64_t step_count = 0;
+  std::size_t rep_active_dim = 0;
+  std::size_t wm_occupied = 0;
+  std::size_t dam_episodic_count = 0;
+  std::size_t concept_count = 0;
+  std::size_t hyp_revisions = 0;
+  std::string hyp_formula;
+  std::size_t ctrl_strategy_count = 0;
+  std::size_t topo_operator_count = 0;
+  std::size_t dynamic_objective_count = 0;
+  double pc_free_energy_ema = 0.0;
+};
+
+LocalStepTelemetry capture_local_telemetry(const RedQueenAgent& ag) {
+  LocalStepTelemetry t;
+  t.step_count = ag.step_count();
+  t.rep_active_dim = ag.representation().active_dim();
+  for (std::size_t i = 0; i < ag.working_memory().capacity(); ++i) {
+    if (ag.working_memory().read_slot(i).occupied) ++t.wm_occupied;
+  }
+  t.dam_episodic_count = ag.ltm().hippocampus().episodic_count();
+  t.concept_count = ag.discovered_concepts().size();
+  t.hyp_revisions = ag.active_hypothesis().revisions_count;
+  t.hyp_formula = ag.active_hypothesis().formula_summary();
+  t.ctrl_strategy_count = ag.controller().strategy_library().size();
+  t.topo_operator_count = ag.cognitive_graph().operator_count();
+  t.dynamic_objective_count = ag.dynamic_objectives().size();
+  t.pc_free_energy_ema = ag.predictive_net().free_energy_ema();
+  return t;
+}
+
+std::string build_local_step_delta_json(const LocalStepTelemetry& a, const LocalStepTelemetry& b) {
+  std::ostringstream oss;
+  std::size_t changed = 0;
+  oss << "{\"before_step\":" << a.step_count
+      << ",\"after_step\":" << b.step_count
+      << ",\"deltas\":[";
+  auto add_u64 = [&](const char* name, std::size_t va, std::size_t vb) {
+    if (va == vb) return;
+    if (changed++ > 0) oss << ',';
+    oss << "{\"field\":\"" << name << "\",\"before\":\"" << va << "\",\"after\":\"" << vb
+        << "\",\"delta\":" << (static_cast<double>(vb) - static_cast<double>(va)) << "}";
+  };
+  auto add_dbl = [&](const char* name, double va, double vb) {
+    if (va == vb) return;
+    if (changed++ > 0) oss << ',';
+    oss << "{\"field\":\"" << name << "\",\"before\":\"" << va << "\",\"after\":\"" << vb
+        << "\",\"delta\":" << (vb - va) << "}";
+  };
+  auto add_str = [&](const char* name, const std::string& va, const std::string& vb) {
+    if (va == vb) return;
+    if (changed++ > 0) oss << ',';
+    oss << "{\"field\":\"" << name << "\",\"before\":\"" << diag::DiagnosticSession::json_escape(va)
+        << "\",\"after\":\"" << diag::DiagnosticSession::json_escape(vb) << "\"}";
+  };
+  add_u64("step_count", a.step_count, b.step_count);
+  add_u64("rep_active_dim", a.rep_active_dim, b.rep_active_dim);
+  add_u64("wm_occupied", a.wm_occupied, b.wm_occupied);
+  add_u64("dam_episodic_count", a.dam_episodic_count, b.dam_episodic_count);
+  add_u64("concept_count", a.concept_count, b.concept_count);
+  add_u64("hyp_revisions", a.hyp_revisions, b.hyp_revisions);
+  add_str("hyp_formula", a.hyp_formula, b.hyp_formula);
+  add_u64("ctrl_strategy_count", a.ctrl_strategy_count, b.ctrl_strategy_count);
+  add_u64("topo_operator_count", a.topo_operator_count, b.topo_operator_count);
+  add_u64("dynamic_objective_count", a.dynamic_objective_count, b.dynamic_objective_count);
+  add_dbl("pc_free_energy_ema", a.pc_free_energy_ema, b.pc_free_energy_ema);
+  oss << "],\"changed_count\":" << changed << "}";
+  return oss.str();
+}
+
 }  // namespace
 
 double ActiveHypothesis::eval_scalar(double x) const noexcept {
@@ -234,6 +305,10 @@ void RedQueenAgent::reset_hypothesis_state() {
   hyp_err_ema_ = 0.01;
   collecting_post_falsification_ = false;
   steps_since_hyp_rev_ = 100;
+  hyp_bank_.clear();
+  active_hyp_scope_idx_ = 0;
+  next_hyp_scope_id_ = 0;
+  active_hyp_in_scope_ = true;
 }
 
 void RedQueenAgent::reset_subgoal_state() {
@@ -550,6 +625,132 @@ void RedQueenAgent::record_procedural_skill(const math::Vector& start_obs,
   procedural_skills_.push_back(std::move(sk));
 }
 
+void RedQueenAgent::save_active_hyp_scope() {
+  if (hyp_bank_.empty() || active_hyp_scope_idx_ >= hyp_bank_.size()) {
+    return;
+  }
+  ScopedHypothesis& sc = hyp_bank_[active_hyp_scope_idx_];
+  sc.hyp = active_hyp_;
+  sc.obs_buf = hyp_obs_;
+  sc.ys_buf = hyp_ys_;
+  sc.err_ema = hyp_err_ema_;
+  sc.collecting_post_falsification = collecting_post_falsification_;
+  sc.steps_since_rev = steps_since_hyp_rev_;
+}
+
+void RedQueenAgent::load_active_hyp_scope(std::size_t idx) {
+  if (idx >= hyp_bank_.size()) {
+    return;
+  }
+  active_hyp_scope_idx_ = idx;
+  const ScopedHypothesis& sc = hyp_bank_[idx];
+  active_hyp_ = sc.hyp;
+  hyp_obs_ = sc.obs_buf;
+  hyp_ys_ = sc.ys_buf;
+  hyp_err_ema_ = sc.err_ema;
+  collecting_post_falsification_ = sc.collecting_post_falsification;
+  steps_since_hyp_rev_ = sc.steps_since_rev;
+}
+
+void RedQueenAgent::select_or_create_hyp_scope(const math::Vector& hyp_probe, bool allow_create) {
+  constexpr std::size_t kMaxHypScopes = 12;
+  if (hyp_probe.empty()) {
+    active_hyp_in_scope_ = true;
+    return;
+  }
+  if (hyp_bank_.empty()) {
+    if (!allow_create) {
+      active_hyp_in_scope_ = false;
+      return;
+    }
+    ScopedHypothesis sc;
+    sc.id = next_hyp_scope_id_++;
+    sc.centroid = hyp_probe;
+    sc.m2_spread = math::Vector(hyp_probe.size(), 0.0);
+    sc.hyp = active_hyp_;
+    sc.obs_buf = hyp_obs_;
+    sc.ys_buf = hyp_ys_;
+    sc.err_ema = hyp_err_ema_;
+    sc.collecting_post_falsification = collecting_post_falsification_;
+    sc.steps_since_rev = steps_since_hyp_rev_;
+    sc.last_used_step = step_count_;
+    hyp_bank_.push_back(std::move(sc));
+    active_hyp_scope_idx_ = 0;
+    active_hyp_in_scope_ = true;
+    return;
+  }
+
+  std::size_t best_idx = active_hyp_scope_idx_ < hyp_bank_.size() ? active_hyp_scope_idx_ : 0;
+  double best_z_sq = std::numeric_limits<double>::infinity();
+  bool found_dim_match = false;
+  for (std::size_t i = 0; i < hyp_bank_.size(); ++i) {
+    const auto& s = hyp_bank_[i];
+    if (s.centroid.size() != hyp_probe.size()) {
+      continue;
+    }
+    found_dim_match = true;
+    double z_sq = 0.0;
+    for (std::size_t d = 0; d < hyp_probe.size(); ++d) {
+      const double var_d = (s.sample_count > 4)
+                               ? (s.m2_spread[d] / static_cast<double>(s.sample_count - 1))
+                               : 0.75;
+      const double scale_sq = std::max(0.25, var_d);
+      const double diff = hyp_probe[d] - s.centroid[d];
+      z_sq += (diff * diff) / scale_sq;
+    }
+    z_sq /= static_cast<double>(std::max<std::size_t>(1, hyp_probe.size()));
+    if (z_sq < best_z_sq) {
+      best_z_sq = z_sq;
+      best_idx = i;
+    }
+  }
+
+  const bool early_scope = found_dim_match && (hyp_bank_[best_idx].sample_count < 12) && (best_z_sq <= 16.0);
+  if (found_dim_match && (best_z_sq <= 6.5 || early_scope)) {
+    if (best_idx != active_hyp_scope_idx_) {
+      save_active_hyp_scope();
+      load_active_hyp_scope(best_idx);
+    }
+    hyp_bank_[active_hyp_scope_idx_].last_used_step = step_count_;
+    active_hyp_in_scope_ = true;
+    return;
+  }
+
+  if (!allow_create) {
+    if (hyp_bank_.size() == 1 && found_dim_match &&
+        hyp_bank_[0].hyp.kind != HypothesisKind::NeuralPredictive) {
+      if (active_hyp_scope_idx_ != 0) {
+        load_active_hyp_scope(0);
+      }
+      active_hyp_in_scope_ = true;
+      return;
+    }
+    active_hyp_in_scope_ = false;
+    return;
+  }
+
+  save_active_hyp_scope();
+  if (hyp_bank_.size() >= kMaxHypScopes) {
+    std::size_t evict_idx = 0;
+    std::uint64_t oldest_step = std::numeric_limits<std::uint64_t>::max();
+    for (std::size_t i = 0; i < hyp_bank_.size(); ++i) {
+      if (hyp_bank_[i].last_used_step < oldest_step) {
+        oldest_step = hyp_bank_[i].last_used_step;
+        evict_idx = i;
+      }
+    }
+    hyp_bank_.erase(hyp_bank_.begin() + static_cast<std::ptrdiff_t>(evict_idx));
+  }
+  ScopedHypothesis sc;
+  sc.id = next_hyp_scope_id_++;
+  sc.centroid = hyp_probe;
+  sc.m2_spread = math::Vector(hyp_probe.size(), 0.0);
+  sc.last_used_step = step_count_;
+  hyp_bank_.push_back(std::move(sc));
+  load_active_hyp_scope(hyp_bank_.size() - 1);
+  active_hyp_in_scope_ = true;
+}
+
 void RedQueenAgent::revise_hypothesis_open_ended() {
   if (hyp_obs_.size() < 6 || hyp_obs_.size() != hyp_ys_.size()) {
     return;
@@ -683,11 +884,13 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     eprop_core_.learn_after_step(target, eff_lr * 0.2, eff_lr * 0.4);
     cfc_core_.online_learn_step(observation, dt, target, eff_lr * 0.5, eff_lr * 0.12);
 
-    const std::size_t replay_k = res.eval.anomaly_detected ? 4 : 2;
-    cls_.learn_experience(observation, target, eff_lr, replay_k, step_count_);
+    const bool shift_shock = res.eval.anomaly_detected || (res.eval.surprise_spike > 0.85);
+    const std::size_t cls_rep = shift_shock ? 0 : 2;
+    cls_.learn_experience(observation, target, eff_lr, cls_rep, step_count_);
 
-    if (res.plasticity.consolidate_enabled || (step_count_ % 20 == 0)) {
+    if (!shift_shock && (pre_mse < 0.08) && (step_count_ % 20 == 0)) {
       cls_.consolidate_replay(4, eff_lr * 0.5);
+      cls_.consolidate_replay_into(pc_net_, 2, eff_lr * 0.25);
     }
     if (step_count_ % 25 == 0) {
       eprop_core_.structural_plasticity_step();
@@ -753,9 +956,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       diag_ && diag_->config().record_state_deltas &&
       diag_->is_enabled(diag::Subsystem::Core, diag::DiagLevel::DEBUG,
                         diag::EventCategory::StateTransition);
-  const diag::CognitiveStateSnapshot pre_snap =
-      capture_step_delta ? diag::CognitiveStateInspector::capture(*this, step_count_)
-                         : diag::CognitiveStateSnapshot{};
+  const LocalStepTelemetry pre_snap =
+      capture_step_delta ? capture_local_telemetry(*this) : LocalStepTelemetry{};
 
   if (diag_ && diag_->is_enabled(diag::Subsystem::Input, diag::DiagLevel::TRACE,
                                  diag::EventCategory::Execution)) {
@@ -809,6 +1011,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       cfc_core_.online_learn_step(prev_obs_, input.dt, input.observation, eff_lr * 0.5, eff_lr * 0.12);
     }
     cls_.learn_experience(prev_obs_, input.observation, eff_lr, 2, step_count_);
+    cls_.consolidate_replay_into(pc_net_, 2, eff_lr * 0.55);
   }
 
   // 1) All 3 Neural Cores step & produce predictions: CfC continuous + ALIF spiking + Predictive Coding
@@ -882,6 +1085,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       world_model_.observe_and_learn(input.prev_action, input.observation, wm_rew, input.dt,
                                      input.base_lr * 0.25);
     } else {
+      if (input.allow_online_hazard_recording && !input.goal_obs.empty()) {
+        world_model_.record_empirical_observation(prev_obs_, input.prev_action,
+                                                  input.observation, input.prev_reward);
+      }
       world_model_.observe(input.prev_action, input.observation, input.dt);
     }
   } else {
@@ -920,11 +1127,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     diag_->record_memory_op(mop, diag::DiagLevel::TRACE);
   }
 
-  // 4) Preliminary prediction (neural vs active multivariate/symbolic hypothesis) & SelfEvaluator
+  // 4) Preliminary prediction (neural vs context-scoped symbolic hypothesis) & SelfEvaluator
   math::Vector initial_pred = neural_pred;
   math::Vector hyp_probe =
       input.has_scalar_probe ? math::Vector(1, input.scalar_probe) : input.observation;
-  if (active_hyp_.kind != HypothesisKind::NeuralPredictive &&
+  select_or_create_hyp_scope(hyp_probe, has_ext_target && input.enable_plasticity);
+  if (active_hyp_in_scope_ && active_hyp_.kind != HypothesisKind::NeuralPredictive &&
       (active_hyp_.rolling_mse < 0.08 || input.has_scalar_probe)) {
     out.scalar_prediction = active_hyp_.eval_obs(
         hyp_probe, &math_proc_.macro_library(), &math_proc_.learned_operators());
@@ -970,40 +1178,56 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
 
   // 5) Multivariate Observation History & Autonomous Hypothesis Falsification Check
   if (has_ext_target && (input.has_scalar_probe || cfg_.target_dim >= 1)) {
+    if (active_hyp_in_scope_ && input.enable_plasticity && !hyp_bank_.empty() &&
+        active_hyp_scope_idx_ < hyp_bank_.size()) {
+      ScopedHypothesis& sc = hyp_bank_[active_hyp_scope_idx_];
+      if (sc.centroid.size() == hyp_probe.size()) {
+        ++sc.sample_count;
+        const double inv_n = 1.0 / static_cast<double>(sc.sample_count);
+        for (std::size_t d = 0; d < hyp_probe.size(); ++d) {
+          const double d1 = hyp_probe[d] - sc.centroid[d];
+          sc.centroid[d] += d1 * inv_n;
+          const double d2 = hyp_probe[d] - sc.centroid[d];
+          sc.m2_spread[d] += d1 * d2;
+        }
+      }
+    }
     const double y_obs = input.target[0];
     out.scalar_error = y_obs - out.scalar_prediction;
     const double sq_err = out.scalar_error * out.scalar_error;
-    if (active_hyp_.kind != HypothesisKind::NeuralPredictive) {
-      // Cap reference error EMA so a poisoned mixed-regime fit cannot suppress falsification forever
-      const double ref_err = std::clamp(hyp_err_ema_, 1e-4, 0.08);
-      if (sq_err > 10.0) {
-        active_hyp_.falsification_streak += 3;
-      } else if (sq_err > std::max(0.05, 8.0 * ref_err)) {
-        ++active_hyp_.falsification_streak;
-      } else {
-        if (active_hyp_.falsification_streak > 0) {
-          --active_hyp_.falsification_streak;
+    if (input.enable_plasticity && active_hyp_in_scope_) {
+      if (active_hyp_.kind != HypothesisKind::NeuralPredictive) {
+        // Cap reference error EMA so a poisoned mixed-regime fit cannot suppress falsification forever
+        const double ref_err = std::clamp(hyp_err_ema_, 1e-4, 0.08);
+        if (sq_err > 10.0) {
+          active_hyp_.falsification_streak += 3;
+        } else if (sq_err > std::max(0.05, 8.0 * ref_err)) {
+          ++active_hyp_.falsification_streak;
+        } else {
+          if (active_hyp_.falsification_streak > 0) {
+            --active_hyp_.falsification_streak;
+          }
+          hyp_err_ema_ = 0.9 * hyp_err_ema_ + 0.1 * std::min(sq_err, 0.25);
         }
-        hyp_err_ema_ = 0.9 * hyp_err_ema_ + 0.1 * std::min(sq_err, 0.25);
-      }
-      active_hyp_.rolling_mse = 0.9 * active_hyp_.rolling_mse + 0.1 * std::min(sq_err, 25.0);
-      if (active_hyp_.falsification_streak >= 3 ||
-          (steps_since_hyp_rev_ >= 8 && active_hyp_.rolling_mse > std::max(0.10, 10.0 * ref_err))) {
-        out.hypothesis_falsified = true;
-        if (hyp_obs_.size() > 2) {
-          hyp_obs_.erase(hyp_obs_.begin(), hyp_obs_.end() - 2);
-          hyp_ys_.erase(hyp_ys_.begin(), hyp_ys_.end() - 2);
+        active_hyp_.rolling_mse = 0.9 * active_hyp_.rolling_mse + 0.1 * std::min(sq_err, 25.0);
+        if (active_hyp_.falsification_streak >= 3 ||
+            (steps_since_hyp_rev_ >= 8 && active_hyp_.rolling_mse > std::max(0.10, 10.0 * ref_err))) {
+          out.hypothesis_falsified = true;
+          if (hyp_obs_.size() > 2) {
+            hyp_obs_.erase(hyp_obs_.begin(), hyp_obs_.end() - 2);
+            hyp_ys_.erase(hyp_ys_.begin(), hyp_ys_.end() - 2);
+          }
+          active_hyp_.kind = HypothesisKind::NeuralPredictive;
+          active_hyp_.falsification_streak = 0;
+          collecting_post_falsification_ = true;
         }
-        active_hyp_.kind = HypothesisKind::NeuralPredictive;
-        active_hyp_.falsification_streak = 0;
-        collecting_post_falsification_ = true;
       }
-    }
-    hyp_obs_.push_back(hyp_probe);
-    hyp_ys_.push_back(y_obs);
-    if (hyp_obs_.size() > 40) {
-      hyp_obs_.erase(hyp_obs_.begin());
-      hyp_ys_.erase(hyp_ys_.begin());
+      hyp_obs_.push_back(hyp_probe);
+      hyp_ys_.push_back(y_obs);
+      if (hyp_obs_.size() > 40) {
+        hyp_obs_.erase(hyp_obs_.begin());
+        hyp_ys_.erase(hyp_ys_.begin());
+      }
     }
   }
 
@@ -1295,16 +1519,27 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (input.use_cfc_pathway) {
       cfc_core_.online_learn_step(input.observation, input.dt, input.target, eff_lr * 0.5, eff_lr * 0.12);
     }
-    const std::size_t replay_k = static_cast<std::size_t>(std::round(
-        (out.base_cycle.eval.anomaly_detected ? 2.0 : 1.0) *
-        (1.0 + 4.0 * g_replay + 3.0 * obj_replay_boost + 2.0 * dyn_ch_replay_mod)));
+    const bool active_shift =
+        out.base_cycle.eval.anomaly_detected || (err_fast_ema_ > err_slow_ema_ * 1.65);
+    const std::size_t replay_k =
+        active_shift
+            ? std::size_t{0}
+            : static_cast<std::size_t>(std::round(1.0 + 2.5 * g_replay + 2.5 * obj_replay_boost));
     cls_.learn_experience(input.observation, input.target, eff_lr, replay_k, step_count_);
+    if (!active_shift && !collecting_post_falsification_ && (pre_mse < 0.08) &&
+        (err_fast_ema_ < 0.12) && replay_k > 0) {
+      cls_.consolidate_replay_into(pc_net_, std::min<std::size_t>(4, std::max<std::size_t>(2, replay_k)),
+                                   eff_lr * 0.35);
+    }
     refresh_neural_pred(final_pred);
     post_neural_step_mse = math::mse_loss(final_pred.span(), input.target.span());
-  } else if ((g_replay + obj_replay_boost + dyn_ch_replay_mod) > 0.45 && input.enable_plasticity) {
-    cls_.consolidate_replay(
-        static_cast<std::size_t>(std::round(4.0 * (g_replay + obj_replay_boost + dyn_ch_replay_mod))),
-        input.base_lr * 0.5);
+  } else if (!out.base_cycle.eval.anomaly_detected && !collecting_post_falsification_ &&
+             (err_fast_ema_ <= err_slow_ema_ * 1.65) && (err_fast_ema_ < 0.15) &&
+             (g_replay + obj_replay_boost + dyn_ch_replay_mod) > 0.45 && input.enable_plasticity) {
+    const std::size_t rep_n =
+        static_cast<std::size_t>(std::round(4.0 * (g_replay + obj_replay_boost + dyn_ch_replay_mod)));
+    cls_.consolidate_replay(rep_n, input.base_lr * 0.5);
+    cls_.consolidate_replay_into(pc_net_, std::min<std::size_t>(4, rep_n), input.base_lr * 0.40);
   }
 
   // (b) Self-Generated Learning Objectives drive structural plasticity & dynamic topology evolution
@@ -1771,13 +2006,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       (input.compute_cost_weight < 0.30) &&
       (active_hyp_.kind != HypothesisKind::NeuralPredictive &&
        std::max(active_hyp_.rolling_mse, hyp_err_ema_) > 0.012);
+  const bool small_n_consolidation_refine =
+      (cfg_.obs_dim >= 2) && (active_hyp_.revisions_count <= 2) && (hyp_obs_.size() >= 38) &&
+      (steps_since_hyp_rev_ >= 20) && (eff_g_hyp > 0.22) && (input.compute_cost_weight < 0.30) &&
+      (active_hyp_.kind != HypothesisKind::NeuralPredictive &&
+       std::max(active_hyp_.rolling_mse, hyp_err_ema_) > 5e-4);
   const bool post_falsif_ready =
       collecting_post_falsification_ && has_ext_target && (hyp_obs_.size() >= min_hyp_pts) &&
       (input.compute_cost_weight < 0.30) && (eff_g_hyp > 0.22);
-  if ((eff_g_hyp > 0.30 && has_ext_target && hyp_obs_.size() >= min_hyp_pts &&
-       (active_hyp_.kind == HypothesisKind::NeuralPredictive || out.hypothesis_falsified ||
-        (out.base_cycle.eval.anomaly_detected && steps_since_hyp_rev_ >= 6))) ||
-      (has_ext_target && model_inadequate_refine) || post_falsif_ready) {
+  if (input.enable_plasticity &&
+      ((eff_g_hyp > 0.30 && has_ext_target && hyp_obs_.size() >= min_hyp_pts &&
+        (active_hyp_.kind == HypothesisKind::NeuralPredictive || out.hypothesis_falsified ||
+         (out.base_cycle.eval.anomaly_detected && steps_since_hyp_rev_ >= 6))) ||
+       (has_ext_target && (model_inadequate_refine || small_n_consolidation_refine)) ||
+       post_falsif_ready)) {
     // If severe anomaly occurred on an existing law, trim older prefix so mixed data doesn't poison fit
     if (out.base_cycle.eval.anomaly_detected && !out.hypothesis_falsified &&
         active_hyp_.kind != HypothesisKind::NeuralPredictive && hyp_obs_.size() >= 12) {
@@ -1793,6 +2035,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
     }
     if (hyp_obs_.size() >= min_hyp_pts) {
+      const bool had_shift_signal =
+          out.hypothesis_falsified || out.base_cycle.eval.anomaly_detected ||
+          collecting_post_falsification_;
       out.used_math_discovery = true;
       revise_hypothesis_open_ended();
       steps_since_hyp_rev_ = 0;
@@ -1802,8 +2047,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           (active_hyp_.kind == HypothesisKind::SymbolicExpression) &&
           active_hyp_.symbolic.learned_operator_synthesized;
       collecting_post_falsification_ = false;
-      // Only drop stale prefix when mixed data causes high post-revision MSE
-      if (active_hyp_.rolling_mse > 0.25 && hyp_obs_.size() > 8) {
+      // Only drop stale prefix when shift-mixed data caused high post-revision MSE
+      if (had_shift_signal && active_hyp_.rolling_mse > 0.25 && hyp_obs_.size() > 8) {
         hyp_obs_.erase(hyp_obs_.begin(), hyp_obs_.end() - 4);
         hyp_ys_.erase(hyp_ys_.begin(), hyp_ys_.end() - 4);
         active_hyp_.kind = HypothesisKind::NeuralPredictive;
@@ -1834,8 +2079,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
     }
   }
-  if (active_hyp_.kind != HypothesisKind::NeuralPredictive && !final_pred.empty() &&
-      (active_hyp_.rolling_mse < 0.08 || input.has_scalar_probe)) {
+  if (active_hyp_in_scope_ && active_hyp_.kind != HypothesisKind::NeuralPredictive &&
+      !final_pred.empty() &&
+      ((active_hyp_.rolling_mse < std::min(0.35, std::max(0.20, pc_err_ema_ * 0.90))) ||
+       input.has_scalar_probe)) {
     const double h_val = active_hyp_.eval_obs(
         hyp_probe, &math_proc_.macro_library(), &math_proc_.learned_operators());
     const double hyp_w = (out.hypothesis_revised || g_hyp > 0.35 || active_hyp_.rolling_mse < 0.05)
@@ -1843,11 +2090,18 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                              : 0.7;
     final_pred[0] = hyp_w * h_val + (1.0 - hyp_w) * final_pred[0];
   }
+  save_active_hyp_scope();
 
   // (d) Associative Memory recall & blending weighted by g_mem (applied after model prediction)
-  // No free-lunch fallback: allocating g_mem commits prediction weight to retrieved memory.
+  // Require real familiarity/resonance; never let coarse concept means overwrite accurate symbolic laws OOD.
   const math::Vector pre_mem_pred = final_pred;
-  if (g_mem > 0.25 && (dam_hit || out.has_active_concept)) {
+  const bool hyp_law_active =
+      active_hyp_in_scope_ && active_hyp_.kind != HypothesisKind::NeuralPredictive &&
+      active_hyp_.rolling_mse < 0.08;
+  const bool concept_resonant =
+      out.has_active_concept && (out.concept_similarity >= input.concept_resonance_threshold);
+  if (g_mem > 0.25 && ((dam_hit && out.dam_familiarity > 0.15) || concept_resonant) &&
+      !hyp_law_active) {
     out.used_fast_recall = true;
     const math::Vector& mem_target =
         dam_hit ? dam_val : concepts_[out.active_concept_id].expected_target;
@@ -2170,9 +2424,6 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             subgoal_active_steps_ = 0;
             goal_stagnation_steps_ = 0;
             out.planned_action = sub_res.first_action;
-          } else if (out.planned_action.empty()) {
-            out.planned_action = sub_res.first_action;
-            goal_stagnation_steps_ = 0;
           }
         }
       }
@@ -2436,10 +2687,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                         gpl, "", diag::EvidenceOrigin::Computed);
     }
     if (capture_step_delta) {
-      const auto post_snap = diag::CognitiveStateInspector::capture(*this, step_count_);
-      const auto diff = diag::CognitiveStateInspector::diff(pre_snap, post_snap);
+      const auto post_snap = capture_local_telemetry(*this);
       if (root_span.active()) {
-        root_span.set_state_delta(diag::CognitiveStateInspector::diff_to_json(diff));
+        root_span.set_state_delta(build_local_step_delta_json(pre_snap, post_snap));
       }
     }
     if (root_span.active()) {
@@ -2454,7 +2704,8 @@ double RedQueenAgent::consolidate(std::size_t num_replays, double lr) {
   diag::ScopedTrace span(diag_, diag::Subsystem::Memory, diag::DiagLevel::INFO,
                          diag::EventCategory::MemoryOp, "memory.consolidate",
                          "replays=" + std::to_string(num_replays));
-  const double res = cls_.consolidate_replay(num_replays, lr);
+  cls_.consolidate_replay(num_replays, lr);
+  const double res = cls_.consolidate_replay_into(pc_net_, num_replays, lr);
   if (span.active()) {
     span.set_output_ref("replay_loss=" + std::to_string(res));
   }
@@ -2657,15 +2908,24 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   if (subgoal_min_in.size() == cfg_.obs_dim && subgoal_max_in.size() == cfg_.obs_dim) {
     eff_min = subgoal_min_in;
     eff_max = subgoal_max_in;
-  } else if (has_obs_bounds_) {
-    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
-      eff_min[d] = std::min({obs_min_[d], current_obs[d], final_goal[d]});
-      eff_max[d] = std::max({obs_max_[d], current_obs[d], final_goal[d]});
-    }
   } else {
     for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
-      eff_min[d] = std::min(current_obs[d], final_goal[d]) - 1.0;
-      eff_max[d] = std::max(current_obs[d], final_goal[d]) + 1.0;
+      eff_min[d] = std::min(current_obs[d], final_goal[d]);
+      eff_max[d] = std::max(current_obs[d], final_goal[d]);
+      if (has_obs_bounds_) {
+        eff_min[d] = std::min(eff_min[d], obs_min_[d]);
+        eff_max[d] = std::max(eff_max[d], obs_max_[d]);
+      }
+      if (world_model_.has_obs_stats() && d < world_model_.obs_min().size() &&
+          d < world_model_.obs_max().size()) {
+        eff_min[d] = std::min(eff_min[d], world_model_.obs_min()[d]);
+        eff_max[d] = std::max(eff_max[d], world_model_.obs_max()[d]);
+      }
+      if (!world_model_.is_mode_dimension(d) && eff_max[d] - eff_min[d] < 0.75) {
+        const double mid = 0.5 * (eff_min[d] + eff_max[d]);
+        eff_min[d] = mid - 0.75;
+        eff_max[d] = mid + 0.75;
+      }
     }
   }
 
@@ -2862,7 +3122,13 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
       d_goal_sq += dg * dg;
     }
     if (std::sqrt(d_cur_sq) < 0.28) return false;
-    if (direct_risk >= 0.25 && std::sqrt(d_goal_sq) < 0.30) return false;
+    if (direct_risk >= 0.25) {
+      if (std::sqrt(d_goal_sq) < 0.30) return false;
+      // Reject non-detour waypoints whose first leg still cuts straight through the direct hazard
+      if (world_model_.estimate_segment_risk(current_obs, wp, 9) > 0.45 * direct_risk) {
+        return false;
+      }
+    }
     return true;
   };
 

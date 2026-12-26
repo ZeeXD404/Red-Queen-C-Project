@@ -516,22 +516,28 @@ int main() {
 
   std::filesystem::create_directories("logs");
   std::ofstream jf("logs/open_ended_eval.json");
-  if (jf) {
-    jf << "{\n" << fp.to_json("  ") << ",\n"
-       << "  \"passed_suites\": " << passed_suites << ",\n  \"total_suites\": " << results.size()
-       << ",\n  \"tracked_live_bytes\": " << mem.tracked_live_bytes
-       << ",\n  \"total_compute_ms\": " << std::fixed << std::setprecision(3) << total_sw.elapsed_ms()
-       << ",\n  \"experiments\": [\n";
-    for (std::size_t i = 0; i < results.size(); ++i) {
-      const auto& r = results[i];
-      jf << "    {\"id\": \"" << r.id << "\", \"passed\": " << (r.passed ? "true" : "false")
-         << ", \"seeds\": " << r.seeds << ", \"pass_rate\": " << r.pass_rate
-         << ", \"mean\": " << r.primary.mean << ", \"std\": " << r.primary.stddev
-         << ", \"baseline\": " << r.baseline_mean << ", \"ablation\": " << r.ablation_mean
-         << ", \"ms\": " << r.ms << "}" << ((i + 1 < results.size()) ? "," : "") << "\n";
-    }
-    jf << "  ]\n}\n";
+  if (!jf) {
+    std::cerr << "[ERROR] Failed to write logs/open_ended_eval.json\n";
+    return 2;
   }
+  jf << "{\n" << fp.to_json("  ") << ",\n"
+     << "  \"passed_suites\": " << passed_suites << ",\n  \"total_suites\": " << results.size()
+     << ",\n  \"tracking_scope\": \"" << core::MemoryTracker::tracking_scope() << "\""
+     << ",\n  \"excludes_stl_heap\": true"
+     << ",\n  \"peak_tracked_bytes\": " << mem.tracked_peak_bytes
+     << ",\n  \"vm_rss_kb\": " << mem.os_vm_rss_kb
+     << ",\n  \"tracked_live_bytes\": " << mem.tracked_live_bytes
+     << ",\n  \"total_compute_ms\": " << std::fixed << std::setprecision(3) << total_sw.elapsed_ms()
+     << ",\n  \"experiments\": [\n";
+  for (std::size_t i = 0; i < results.size(); ++i) {
+    const auto& r = results[i];
+    jf << "    {\"id\": \"" << r.id << "\", \"passed\": " << (r.passed ? "true" : "false")
+       << ", \"seeds\": " << r.seeds << ", \"pass_rate\": " << r.pass_rate
+       << ", \"mean\": " << r.primary.mean << ", \"std\": " << r.primary.stddev
+       << ", \"baseline\": " << r.baseline_mean << ", \"ablation\": " << r.ablation_mean
+       << ", \"ms\": " << r.ms << "}" << ((i + 1 < results.size()) ? "," : "") << "\n";
+  }
+  jf << "  ]\n}\n";
 
   return (mem.tracked_live_bytes == 0 && passed_suites == static_cast<int>(results.size())) ? 0 : 1;
 }

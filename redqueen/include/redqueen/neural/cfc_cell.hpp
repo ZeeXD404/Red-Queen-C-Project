@@ -48,6 +48,7 @@ class ContinuousTimeModel final : public arch::INeuralCore {
                              const math::Vector& dh, double lr_backbone);
 
   struct CfcStepCache {
+    math::Vector h_in;
     math::Vector cat;
     math::Vector f_raw;
     math::Vector g;
@@ -75,6 +76,8 @@ class ContinuousTimeModel final : public arch::INeuralCore {
  private:
   void eval_cfc_step(const math::Vector& input, double dt, const math::Vector& h_in, math::Vector& h_out) const;
   void eval_ltc_rk4_step(const math::Vector& input, double dt, const math::Vector& h_in, math::Vector& h_out) const;
+  void learn_ltc_rk4_grad(const math::Vector& input, double dt, const math::Vector& h_prev,
+                          const math::Vector& dh, double lr_backbone);
 
   ContinuousCellConfig cfg_;
   math::DeterministicRng rng_;

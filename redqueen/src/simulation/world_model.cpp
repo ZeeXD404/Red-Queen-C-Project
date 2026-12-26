@@ -78,7 +78,7 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   rls_feat_dim_ = 1 + cfg_.obs_dim + cfg_.action_dim;
   rls_W_ = math::Matrix(cfg_.obs_dim, rls_feat_dim_, 0.0);
   rls_P_ = math::Matrix(rls_feat_dim_, rls_feat_dim_, 0.0);
-  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 5.0;
+  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 0.25;
   rls_updates_ = 0;
   dyn_feat_dim_ = 1 + 2 * cfg_.obs_dim + cfg_.action_dim;
   dyn_W_ = math::Matrix(cfg_.obs_dim, dyn_feat_dim_, 0.0);
@@ -98,7 +98,7 @@ void LatentWorldModel::reset_state() {
   has_online_prior_innov_ = false;
   rls_W_.zero();
   rls_P_.zero();
-  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 5.0;
+  for (std::size_t i = 0; i < rls_feat_dim_; ++i) rls_P_(i, i) = 0.25;
   rls_updates_ = 0;
 }
 
@@ -1484,8 +1484,27 @@ std::size_t LatentWorldModel::find_or_insert_node(const math::Vector& obs) {
 
 void LatentWorldModel::record_transition(const math::Vector& prev_obs, const math::Vector& action,
                                          const math::Vector& next_obs, double reward) {
+  record_transition_impl(prev_obs, action, next_obs, reward, true);
+}
+
+void LatentWorldModel::record_empirical_observation(const math::Vector& prev_obs,
+                                                     const math::Vector& action,
+                                                     const math::Vector& next_obs,
+                                                     double reward) {
+  record_transition_impl(prev_obs, action, next_obs, reward, false);
+}
+
+void LatentWorldModel::record_transition_impl(const math::Vector& prev_obs,
+                                              const math::Vector& action,
+                                              const math::Vector& next_obs,
+                                              double reward,
+                                              bool update_parametric_dyn) {
   if (prev_obs.size() != cfg_.obs_dim || next_obs.size() != cfg_.obs_dim ||
       action.size() != cfg_.action_dim) {
+    return;
+  }
+  if (!prev_obs.is_finite() || !next_obs.is_finite() || !action.is_finite() ||
+      !std::isfinite(reward)) {
     return;
   }
 
@@ -1496,7 +1515,7 @@ void LatentWorldModel::record_transition(const math::Vector& prev_obs, const mat
   ++trans_cnt_;
 
   // Prequentially score and RLS-update persistent continuous transition predictor dyn_W_
-  if (dyn_feat_dim_ == 1 + 2 * cfg_.obs_dim + cfg_.action_dim &&
+  if (update_parametric_dyn && dyn_feat_dim_ == 1 + 2 * cfg_.obs_dim + cfg_.action_dim &&
       !has_mode_transition_between(prev_obs, next_obs)) {
     std::vector<double> dphi(dyn_feat_dim_, 0.0);
     dphi[0] = 1.0;
@@ -1779,17 +1798,57 @@ double LatentWorldModel::estimate_segment_risk(const math::Vector& a, const math
       samples == 0) {
     return 0.0;
   }
+
+  // Evaluate continuous metric displacement vector (mode dimensions held fixed to a[d])
+  double len_sq = 0.0;
+  for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+    if (is_mode_dimension(d)) continue;
+    const double wd = dim_weight(d);
+    const double u = b[d] - a[d];
+    len_sq += wd * u * u;
+  }
+  if (len_sq <= 1e-12) {
+    return estimate_point_risk(a);
+  }
+
+  // 1) Exact analytical continuous closest approach to every hazard in the same metric
+  //    (zero tunneling on large jumps, 100% invariant to caller's sample count).
+  double peak_risk = 0.0;
   math::Vector pt(cfg_.obs_dim, 0.0);
-  double total_risk = 0.0;
-  for (std::size_t s = 0; s < samples; ++s) {
-    const double alpha =
-        (samples == 1) ? 0.5 : (static_cast<double>(s) / static_cast<double>(samples - 1));
+  for (const auto& h : hazard_samples_) {
+    if (modes_differ(a, h.obs)) continue;
+    double proj = 0.0;
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      if (is_mode_dimension(d)) continue;
+      const double wd = dim_weight(d);
+      proj += wd * (h.obs[d] - a[d]) * (b[d] - a[d]);
+    }
+    const double t_star = std::clamp(proj / len_sq, 0.0, 1.0);
+    for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+      pt[d] = is_mode_dimension(d) ? a[d] : ((1.0 - t_star) * a[d] + t_star * b[d]);
+    }
+    const double d_min = continuous_dist(pt, h.obs, true);
+    if (d_min < 0.42) {
+      const double w = std::exp(-(d_min * d_min) / (2.0 * 0.16 * 0.16));
+      peak_risk = std::max(peak_risk, h.penalty * w);
+    }
+  }
+
+  // 2) Normalized continuous path-integral mean using fixed trapezoidal quadrature over [0, 1]
+  //    so grazing risk reflects true exposure fraction independently of step discretization.
+  constexpr std::size_t kTrapNodes = 33;
+  double trap_sum = 0.0;
+  for (std::size_t s = 0; s < kTrapNodes; ++s) {
+    const double alpha = static_cast<double>(s) / static_cast<double>(kTrapNodes - 1);
     for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
       pt[d] = is_mode_dimension(d) ? a[d] : ((1.0 - alpha) * a[d] + alpha * b[d]);
     }
-    total_risk += estimate_point_risk(pt);
+    const double wt = (s == 0 || s + 1 == kTrapNodes) ? 0.5 : 1.0;
+    trap_sum += wt * estimate_point_risk(pt);
   }
-  return total_risk;
+  const double mean_risk = trap_sum / static_cast<double>(kTrapNodes - 1);
+
+  return 0.75 * peak_risk + 0.25 * mean_risk;
 }
 
 LatentWorldModel::GraphPathResult LatentWorldModel::plan_graph_waypoints(

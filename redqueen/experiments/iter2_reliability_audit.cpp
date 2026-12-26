@@ -935,15 +935,29 @@ std::vector<StressResult> run_numerical_and_stress_audit() {
     const bool tiny_fin = std::isfinite(pred[0]);
     pc.predict(mk_vec({1e6, -1e6, 1e6, -1e6}), pred);
     const bool huge_fin = std::isfinite(pred[0]);
-    pc.predict(mk_vec({qnan, 0.0, 0.0, 0.0}), pred);
-    const bool nan_prop = !std::isfinite(pred[0]);
-    pc.predict(mk_vec({inf, 0.0, 0.0, 0.0}), pred);
-    const bool inf_prop = !std::isfinite(pred[0]);
+    bool nan_prop = false;
+    bool nan_rejected = false;
+    try {
+      pc.predict(mk_vec({qnan, 0.0, 0.0, 0.0}), pred);
+      nan_prop = !std::isfinite(pred[0]);
+    } catch (const std::invalid_argument&) {
+      nan_rejected = true;
+    }
+    bool inf_prop = false;
+    bool inf_rejected = false;
+    try {
+      pc.predict(mk_vec({inf, 0.0, 0.0, 0.0}), pred);
+      inf_prop = !std::isfinite(pred[0]);
+    } catch (const std::invalid_argument&) {
+      inf_rejected = true;
+    }
     out.push_back({"pc_numerical_edges",
                    (zero_fin && tiny_fin && huge_fin && !nan_prop && !inf_prop) ? "PASS" : "PARTIAL",
                    "zero=" + std::to_string(zero_fin) + ",tiny=" + std::to_string(tiny_fin) +
                        ",huge=" + std::to_string(huge_fin) +
+                       ",nan_rejected=" + std::to_string(nan_rejected) +
                        ",nan_propagates=" + std::to_string(nan_prop) +
+                       ",inf_rejected=" + std::to_string(inf_rejected) +
                        ",inf_propagates=" + std::to_string(inf_prop)});
   }
 
@@ -957,8 +971,14 @@ std::vector<StressResult> run_numerical_and_stress_audit() {
     math::Vector cp;
     cfc.predict_output(mk_vec({1e6, -1e6, 0.0, 0.0}), 0.1, cp);
     const bool cfc_huge_fin = std::isfinite(cp[0]);
-    cfc.predict_output(mk_vec({qnan, 0.0, 0.0, 0.0}), 0.1, cp);
-    const bool cfc_nan_prop = !std::isfinite(cp[0]);
+    bool cfc_nan_prop = false;
+    bool cfc_nan_rejected = false;
+    try {
+      cfc.predict_output(mk_vec({qnan, 0.0, 0.0, 0.0}), 0.1, cp);
+      cfc_nan_prop = !std::isfinite(cp[0]);
+    } catch (const std::invalid_argument&) {
+      cfc_nan_rejected = true;
+    }
 
     neural::EpropConfig ec;
     ec.input_dim = 4;
@@ -968,13 +988,21 @@ std::vector<StressResult> run_numerical_and_stress_audit() {
     math::Vector eout;
     ep.step(mk_vec({1e6, -1e6, 0.0, 0.0}), eout);
     const bool ep_huge_fin = std::isfinite(eout[0]);
-    ep.step(mk_vec({qnan, 0.0, 0.0, 0.0}), eout);
-    const bool ep_nan_prop = !std::isfinite(eout[0]);
+    bool ep_nan_prop = false;
+    bool ep_nan_rejected = false;
+    try {
+      ep.step(mk_vec({qnan, 0.0, 0.0, 0.0}), eout);
+      ep_nan_prop = !std::isfinite(eout[0]);
+    } catch (const std::invalid_argument&) {
+      ep_nan_rejected = true;
+    }
     out.push_back({"cfc_eprop_numerical_edges",
                    (cfc_huge_fin && ep_huge_fin && !cfc_nan_prop && !ep_nan_prop) ? "PASS" : "PARTIAL",
                    "cfc_huge=" + std::to_string(cfc_huge_fin) +
+                       ",cfc_nan_rej=" + std::to_string(cfc_nan_rejected) +
                        ",cfc_nan_prop=" + std::to_string(cfc_nan_prop) +
                        ",ep_huge=" + std::to_string(ep_huge_fin) +
+                       ",ep_nan_rej=" + std::to_string(ep_nan_rejected) +
                        ",ep_nan_prop=" + std::to_string(ep_nan_prop)});
   }
 

@@ -1,12 +1,33 @@
 {
-  "passed_suites": 2,
+  "fingerprint": {
+    "suite": "open_ended_eval",
+    "source_hash": "007e736599ce0613 (59 files)",
+    "binary_hash": "e64f4cb13d2ffd81",
+    "compiler": "g++/clang 12.2.0",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
+    "fp_contract": "ieee754_no_fma_contraction",
+    "avx2": true,
+    "fma": false,
+    "asan": false,
+    "arch": "x86_64",
+    "cwd": "/app/applet",
+    "timestamp_utc": "2026-12-25T15:14:33Z",
+    "config": "U1..U4 unseen evaluation (diagonal corridor, novel radial operator, channel/objective evolution, composite regime shift)",
+    "params": "U1:8100+si*37(5s), U2:8200+si*41(5s), U3:8300+si*53(5s), U4:8400+si*61(5s)",
+    "seeds": [8100, 8200, 8300, 8400]
+  },
+  "passed_suites": 4,
   "total_suites": 4,
+  "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
+  "excludes_stl_heap": true,
+  "peak_tracked_bytes": 4570496,
+  "vm_rss_kb": 12976,
   "tracked_live_bytes": 0,
-  "total_compute_ms": 34157.786,
+  "total_compute_ms": 45461.053,
   "experiments": [
-    {"id": "exp_u1_unseen_diagonal_corridor", "passed": false, "seeds": 5, "pass_rate": 0.000, "mean": -59.001, "std": 14.188, "baseline": -24.647, "ablation": -57.232, "ms": 31547.176},
-    {"id": "exp_u2_novel_operator_lifecycle", "passed": false, "seeds": 5, "pass_rate": 0.600, "mean": 0.207, "std": 0.151, "baseline": 0.671, "ablation": 0.671, "ms": 369.231},
-    {"id": "exp_u3_objective_and_channel_evolution", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": 23.600, "std": 4.409, "baseline": 0.000, "ablation": 14.600, "ms": 772.274},
-    {"id": "exp_u4_composite_unseen_problem", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": 0.111, "std": 0.041, "baseline": 0.421, "ablation": 0.421, "ms": 1468.882}
+    {"id": "exp_u1_unseen_diagonal_corridor", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": -16.796, "std": 1.885, "baseline": -24.647, "ablation": -45.599, "ms": 40602.414},
+    {"id": "exp_u2_novel_operator_lifecycle", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": 0.007, "std": 0.006, "baseline": 0.671, "ablation": 0.671, "ms": 450.214},
+    {"id": "exp_u3_objective_and_channel_evolution", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": 21.000, "std": 1.414, "baseline": 0.000, "ablation": 15.200, "ms": 1761.546},
+    {"id": "exp_u4_composite_unseen_problem", "passed": true, "seeds": 5, "pass_rate": 1.000, "mean": 0.095, "std": 0.011, "baseline": 1.032, "ablation": 1.032, "ms": 2638.139}
   ]
 }

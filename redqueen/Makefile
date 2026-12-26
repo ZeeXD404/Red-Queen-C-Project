@@ -29,9 +29,9 @@ STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(STAGE1_CORE_SRCS
 CORE_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.o,$(CORE_SRCS))
 DEPS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj/%.d,$(CORE_SRCS))
 
-.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
+.PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 v2_tests diag_tests stage2_3_regressions gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite invention_lab iter2_audit sanitize test clean
 
-all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
+all: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 v2_tests diag_tests stage2_3_regressions gen12 reengineering_lab open_ended_eval discovery_suite invention_lab iter2_audit
 
 $(BUILD_DIR)/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
@@ -83,6 +83,10 @@ $(BIN_DIR)/test_diagnostics: tests/test_diagnostics.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -pthread $< $(CORE_OBJS) -o $@ $(LDFLAGS) -pthread
 
+$(BIN_DIR)/test_stage2_3_regressions: tests/test_stage2_3_regressions.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
+
 $(BIN_DIR)/red_queen_lab: experiments/red_queen_lab.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
@@ -110,6 +114,10 @@ $(BIN_DIR)/invention_and_emergence_lab: experiments/invention_and_emergence_lab.
 $(BIN_DIR)/iter2_reliability_audit: experiments/iter2_reliability_audit.cpp $(CORE_OBJS)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -pthread $< $(CORE_OBJS) -o $@ $(LDFLAGS) -pthread
+
+$(BIN_DIR)/generalization_suite_12cat: experiments/generalization_suite_12cat.cpp $(CORE_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) -o $@ $(LDFLAGS)
 
 stage1: $(BIN_DIR)/test_stage1_math
 	./$(BIN_DIR)/test_stage1_math
@@ -150,6 +158,9 @@ v2_tests: $(BIN_DIR)/test_v2_adaptive
 diag_tests: $(BIN_DIR)/test_diagnostics
 	./$(BIN_DIR)/test_diagnostics
 
+stage2_3_regressions: $(BIN_DIR)/test_stage2_3_regressions
+	./$(BIN_DIR)/test_stage2_3_regressions
+
 reengineering_lab: $(BIN_DIR)/reengineering_lab
 	./$(BIN_DIR)/reengineering_lab
 
@@ -168,12 +179,30 @@ invention_lab: $(BIN_DIR)/invention_and_emergence_lab
 iter2_audit: $(BIN_DIR)/iter2_reliability_audit
 	./$(BIN_DIR)/iter2_reliability_audit
 
-sanitize:
-	@mkdir -p $(BIN_DIR)
-	$(CXX) -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude tests/test_v2_adaptive.cpp $(CORE_SRCS) -o $(BIN_DIR)/test_v2_adaptive_san
-	ASAN_OPTIONS=detect_leaks=0 ./$(BIN_DIR)/test_v2_adaptive_san
+gen12: $(BIN_DIR)/generalization_suite_12cat
+	./$(BIN_DIR)/generalization_suite_12cat
+	python3 scripts/verify_lab_logs.py --gen12
 
-test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage7 stage11
+SAN_CXXFLAGS := -std=c++20 -O1 -g -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -fsanitize=address,undefined -fno-omit-frame-pointer -Iinclude
+SAN_OBJS := $(patsubst src/%.cpp,$(BUILD_DIR)/obj_san/%.o,$(CORE_SRCS))
+
+$(BUILD_DIR)/obj_san/%.o: src/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_CXXFLAGS) -c $< -o $@
+
+$(BIN_DIR)/test_v2_adaptive_san: tests/test_v2_adaptive.cpp $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+
+$(BIN_DIR)/test_stage1_reliability_san: tests/test_stage1_reliability.cpp $(SAN_OBJS)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SAN_CXXFLAGS) $< $(SAN_OBJS) -o $@
+
+sanitize: $(BIN_DIR)/test_v2_adaptive_san $(BIN_DIR)/test_stage1_reliability_san
+	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_v2_adaptive_san
+	ASAN_OPTIONS=detect_leaks=1 ./$(BIN_DIR)/test_stage1_reliability_san
+
+test: stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage8 v2_tests diag_tests stage2_3_regressions stage7 stage11
 
 clean:
 	rm -rf $(BUILD_DIR)

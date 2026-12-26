@@ -143,10 +143,62 @@ def audit_stage11(root: pathlib.Path) -> int:
     return 0
 
 
+def audit_gen12(root: pathlib.Path) -> int:
+    report_path = root / "logs" / "generalization_12cat_report.json"
+    curves_path = root / "logs" / "generalization_12cat_curves.csv"
+
+    if not report_path.exists() or not curves_path.exists():
+        print(f"[AUDIT FAIL] Missing gen12 output files in {root / 'logs'}", file=sys.stderr)
+        return 1
+
+    with report_path.open("r", encoding="utf-8") as f:
+        report = json.load(f)
+
+    cats = report.get("categories", [])
+    if len(cats) != 12:
+        print(f"[AUDIT FAIL] Expected 12 categories, found {len(cats)}", file=sys.stderr)
+        return 1
+
+    for c in cats:
+        if c.get("seeds", 0) < 10:
+            print(f"[AUDIT FAIL] Insufficient seeds in {c.get('id')}: {c.get('seeds')}", file=sys.stderr)
+            return 1
+        for nf in ["full_mean", "full_std", "ablation_mean", "baseline_mean", "compute_ms", "pass_rate"]:
+            if not math.isfinite(float(c[nf])):
+                print(f"[AUDIT FAIL] Non-finite {nf} in {c.get('id')}", file=sys.stderr)
+                return 1
+        if not c.get("passed"):
+            print(f"[AUDIT FAIL] Gen12 category failed: {c.get('id')} ({c.get('notes')})", file=sys.stderr)
+            return 1
+
+    if not report.get("exact_bit_identical_rerun"):
+        print("[AUDIT FAIL] Gen12 exact bit-identical rerun failed", file=sys.stderr)
+        return 1
+    mem = report.get("memory_summary", {})
+    if mem.get("tracked_live_bytes", -1) != 0:
+        print(f"[AUDIT FAIL] Gen12 tracked AlignedBuffer leak detected: {mem}", file=sys.stderr)
+        return 1
+
+    with curves_path.open("r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if len({r["category_id"] for r in rows}) != 12 or len(rows) < 120:
+        print(f"[AUDIT FAIL] Incomplete gen12 CSV curves: rows={len(rows)}", file=sys.stderr)
+        return 1
+
+    fp = report.get("fingerprint", {})
+    print(
+        f"[GEN12 AUDIT PASS] All 12 generalization categories verified ({len(rows)} seed runs, "
+        f"tracked_aligned_live_bytes=0, source_hash={fp.get('source_hash', 'missing')})"
+    )
+    return 0
+
+
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parent.parent
     if "--stage11" in sys.argv[1:]:
         return audit_stage11(root)
+    if "--gen12" in sys.argv[1:]:
+        return audit_gen12(root)
     return audit_stage7(root)
 
 

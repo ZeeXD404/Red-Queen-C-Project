@@ -638,7 +638,7 @@ double graph_complexity_penalty(const ComputationGraph& g) noexcept {
     if (op == CompOp::Input) cost += 0.25;
     else if (op == CompOp::Const) cost += 0.8;
     else if (op == CompOp::ExpClip || op == CompOp::DivSafe) cost += 1.6;
-    else if (op == CompOp::Gate) cost += 1.9;
+    else if (op == CompOp::Gate) cost += 2.65;
     else if (op == CompOp::SubMechCall) cost += 1.2;
     else cost += 0.9;
   }
@@ -885,17 +885,28 @@ ComputationGraph crossover_graphs(const ComputationGraph& a,
   return compact_graph(g);
 }
 
-// Causal ablation pruning: strip non-causal intermediate nodes/heads that do not strictly improve
-// the dual CV + boundary-shell generalization score.
+// Causal ablation pruning: strip non-causal intermediate nodes/heads that do not earn
+// their structural complexity under the BIC + dual-CV + boundary-shell criterion.
 ComputationGraph prune_noncausal_nodes(const ComputationGraph& g,
                                        const std::vector<math::Vector>& xs,
                                        const std::vector<double>& ys,
                                        const std::vector<SubMechanism>* lib,
                                        double& io_dual_score) {
+  auto score_bic = [&](const ComputationGraph& cg, double& out_dual) -> double {
+    double kf = 0.0, sh = 0.0, tr = 0.0;
+    MechanismSynthesizer::compute_dual_cv(cg, xs, ys, lib, kf, sh, tr);
+    if (!std::isfinite(kf) || !std::isfinite(sh)) {
+      out_dual = std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+    out_dual = 0.58 * kf + 0.42 * sh;
+    const double n_d = static_cast<double>(std::max<std::size_t>(4, xs.size()));
+    const double comp = graph_complexity_penalty(cg);
+    return n_d * std::log(std::max(out_dual, 1e-12)) + 0.90 * comp * std::log(n_d);
+  };
+
   ComputationGraph cur = compact_graph(g);
-  double kf = 0.0, sh = 0.0, tr = 0.0;
-  MechanismSynthesizer::compute_dual_cv(cur, xs, ys, lib, kf, sh, tr);
-  io_dual_score = 0.55 * kf + 0.45 * sh;
+  double cur_bic = score_bic(cur, io_dual_score);
 
   bool changed = true;
   while (changed) {
@@ -907,11 +918,11 @@ ComputationGraph prune_noncausal_nodes(const ComputationGraph& g,
         trial.output_nodes.erase(trial.output_nodes.begin() + static_cast<std::ptrdiff_t>(m));
         trial.output_weights.assign(trial.output_nodes.size(), 1.0);
         trial = compact_graph(trial);
-        double tkf = 0.0, tsh = 0.0, ttr = 0.0;
-        MechanismSynthesizer::compute_dual_cv(trial, xs, ys, lib, tkf, tsh, ttr);
-        const double tdual = 0.55 * tkf + 0.45 * tsh;
-        if (std::isfinite(tdual) && tdual <= io_dual_score * 1.005 + 1e-6) {
+        double tdual = 0.0;
+        const double tbic = score_bic(trial, tdual);
+        if (std::isfinite(tbic) && tbic <= cur_bic + 1e-9) {
           cur = std::move(trial);
+          cur_bic = tbic;
           io_dual_score = tdual;
           changed = true;
           break;
@@ -942,11 +953,11 @@ ComputationGraph prune_noncausal_nodes(const ComputationGraph& g,
           if (o == static_cast<int>(i)) o = bypass_to;
         }
         trial = compact_graph(trial);
-        double tkf = 0.0, tsh = 0.0, ttr = 0.0;
-        MechanismSynthesizer::compute_dual_cv(trial, xs, ys, lib, tkf, tsh, ttr);
-        const double tdual = 0.55 * tkf + 0.45 * tsh;
-        if (std::isfinite(tdual) && tdual <= io_dual_score * 1.005 + 1e-6) {
+        double tdual = 0.0;
+        const double tbic = score_bic(trial, tdual);
+        if (std::isfinite(tbic) && tbic <= cur_bic + 1e-9) {
           cur = std::move(trial);
+          cur_bic = tbic;
           io_dual_score = tdual;
           changed = true;
           break;

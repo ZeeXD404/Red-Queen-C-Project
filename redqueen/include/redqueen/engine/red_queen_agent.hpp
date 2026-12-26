@@ -198,6 +198,7 @@ struct DeliberationInput {
   bool allow_autonomous_subgoals = true;
   bool allow_dynamic_channels = true;
   bool allow_dynamic_objectives = true;
+  bool allow_online_hazard_recording = true;
   double concept_resonance_threshold = 0.78;
   double meta_exploration = 0.10;
   double compute_cost_weight = 0.12;
@@ -342,6 +343,8 @@ class RedQueenAgent {
 
   const std::vector<ConceptPrototype>& discovered_concepts() const noexcept { return concepts_; }
   const ActiveHypothesis& active_hypothesis() const noexcept { return active_hyp_; }
+  std::size_t hypothesis_scope_count() const noexcept { return hyp_bank_.size(); }
+  std::size_t active_hypothesis_scope_index() const noexcept { return active_hyp_scope_idx_; }
   const control::AdaptiveRepresentation& representation() const noexcept { return rep_encoder_; }
   control::AdaptiveRepresentation& representation() noexcept { return rep_encoder_; }
   const control::DynamicCognitiveGraph& cognitive_graph() const noexcept { return cognitive_graph_; }
@@ -390,6 +393,9 @@ class RedQueenAgent {
   void merge_or_prune_concepts();
   math::Vector project_vector_to_vsa(const math::Vector& v) const;
   void revise_hypothesis_open_ended();
+  void select_or_create_hyp_scope(const math::Vector& hyp_probe, bool allow_create);
+  void save_active_hyp_scope();
+  void load_active_hyp_scope(std::size_t idx);
   LearningObjective formulate_learning_objective(double pred_err, double recon_err,
                                                  double aliasing, double ep_unc,
                                                  double hyp_err);
@@ -431,13 +437,30 @@ class RedQueenAgent {
   math::Vector prev_cfc_pred_;
   bool has_prev_obs_ = false;
 
-  // Multivariate Open-Ended Hypothesis State
+  // Multivariate Open-Ended Hypothesis State (Context-Scoped Hypothesis Bank)
+  struct ScopedHypothesis {
+    std::size_t id = 0;
+    ActiveHypothesis hyp;
+    math::Vector centroid;
+    math::Vector m2_spread;
+    std::size_t sample_count = 0;
+    std::vector<math::Vector> obs_buf;
+    std::vector<double> ys_buf;
+    double err_ema = 0.01;
+    bool collecting_post_falsification = false;
+    std::size_t steps_since_rev = 100;
+    std::uint64_t last_used_step = 0;
+  };
   ActiveHypothesis active_hyp_;
   std::vector<math::Vector> hyp_obs_;
   std::vector<double> hyp_ys_;
   double hyp_err_ema_ = 0.01;
   bool collecting_post_falsification_ = false;
   std::size_t steps_since_hyp_rev_ = 100;
+  std::vector<ScopedHypothesis> hyp_bank_;
+  std::size_t active_hyp_scope_idx_ = 0;
+  std::size_t next_hyp_scope_id_ = 0;
+  bool active_hyp_in_scope_ = true;
 
   // True Temporal Metacognition State (s_t, g_t -> s_{t+1})
   math::Vector prev_meta_feat_;

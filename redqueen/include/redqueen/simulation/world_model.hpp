@@ -141,6 +141,10 @@ class LatentWorldModel final : public arch::ISimulationEngine {
 
   void record_transition(const math::Vector& prev_obs, const math::Vector& action,
                          const math::Vector& next_obs, double reward);
+  // Records empirical transition graph, mode switches, and hazard samples WITHOUT updating
+  // parametric RLS/neural transition weights (allows test-time safety awareness under frozen weights).
+  void record_empirical_observation(const math::Vector& prev_obs, const math::Vector& action,
+                                    const math::Vector& next_obs, double reward);
   bool is_mode_dimension(std::size_t dim) const noexcept;
   bool has_mode_transition_between(const math::Vector& a, const math::Vector& b) const noexcept;
   bool goal_mode_satisfied(const math::Vector& obs, const math::Vector& goal_obs) const noexcept;
@@ -168,6 +172,8 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   // Current concatenated latent state [h_t, z_t]
   math::Vector current_latent() const;
   std::size_t latent_dim() const noexcept { return cfg_.det_dim + cfg_.stoch_dim; }
+  const std::vector<double>& obs_min() const noexcept { return obs_min_; }
+  const std::vector<double>& obs_max() const noexcept { return obs_max_; }
 
  private:
   void compute_prior(const math::Vector& h, math::Vector& mu, math::Vector& std) const;
@@ -176,6 +182,9 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   void decode_obs_and_reward(const math::Vector& h, const math::Vector& z, math::Vector& out_obs,
                              double& out_reward) const;
   void update_obs_stats(const math::Vector& obs, const math::Vector* prev_obs);
+  void record_transition_impl(const math::Vector& prev_obs, const math::Vector& action,
+                              const math::Vector& next_obs, double reward,
+                              bool update_parametric_dyn);
   std::size_t find_or_insert_node(const math::Vector& obs);
   bool modes_differ(const math::Vector& a, const math::Vector& b) const noexcept;
   double continuous_dist(const math::Vector& a, const math::Vector& b,

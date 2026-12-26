@@ -1339,6 +1339,10 @@ int main(int argc, char** argv) {
   std::filesystem::create_directories("logs");
   {
     std::ofstream csv("logs/reengineering_curves.csv");
+    if (!csv) {
+      std::cerr << "[ERROR] Failed to write logs/reengineering_curves.csv\n";
+      return 2;
+    }
     csv << "exp_id,seed,step,metric1,metric2\n";
     csv << std::setprecision(10);
     for (const auto& c : curves) {
@@ -1378,6 +1382,10 @@ int main(int argc, char** argv) {
       {9001ULL, 9018ULL, 9035ULL, 9052ULL});
   {
     std::ofstream js("logs/reengineering_report.json");
+    if (!js) {
+      std::cerr << "[ERROR] Failed to write logs/reengineering_report.json\n";
+      return 2;
+    }
     js << std::setprecision(8);
     js << "{\n";
     js << fp.to_json("  ") << ",\n";
@@ -1430,5 +1438,6 @@ int main(int argc, char** argv) {
             << ", Scope=" << core::MemoryTracker::tracking_scope()
             << ", MaxVmRSS_KB=" << max_rss << ", tracked_live_bytes=" << mem.tracked_live_bytes << "\n";
 
-  return (exact_repro && mem.tracked_live_bytes == 0) ? 0 : 1;
+  const bool all_passed = (passed_exps == static_cast<int>(results.size()));
+  return (all_passed && exact_repro && mem.tracked_live_bytes == 0) ? 0 : 1;
 }

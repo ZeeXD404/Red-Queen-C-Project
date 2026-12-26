@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <new>
 #include <sstream>
@@ -64,18 +65,22 @@ class MemoryTracker {
     if (!ifs.is_open()) {
       return;
     }
+    std::size_t vm_hwm = 0;
+    std::size_t vm_peak = 0;
     std::string line;
     while (std::getline(ifs, line)) {
       if (line.rfind("VmRSS:", 0) == 0) {
         std::istringstream iss(line.substr(6));
         iss >> rss_kb;
-      } else if (line.rfind("VmHWM:", 0) == 0 || line.rfind("VmPeak:", 0) == 0) {
-        if (line.rfind("VmHWM:", 0) == 0) {
-          std::istringstream iss(line.substr(6));
-          iss >> peak_kb;
-        }
+      } else if (line.rfind("VmHWM:", 0) == 0) {
+        std::istringstream iss(line.substr(6));
+        iss >> vm_hwm;
+      } else if (line.rfind("VmPeak:", 0) == 0) {
+        std::istringstream iss(line.substr(7));
+        iss >> vm_peak;
       }
     }
+    peak_kb = (vm_hwm > 0) ? vm_hwm : vm_peak;
   }
 
   std::atomic<std::size_t> live_bytes_{0};
@@ -84,6 +89,9 @@ class MemoryTracker {
 
 template <typename T, std::size_t Alignment = 64>
 class AlignedBuffer {
+  static_assert(Alignment >= sizeof(void*) && (Alignment & (Alignment - 1)) == 0,
+                "AlignedBuffer Alignment must be a power of two >= sizeof(void*)");
+
  public:
   AlignedBuffer() = default;
 
@@ -149,7 +157,14 @@ class AlignedBuffer {
     if (count == 0) {
       return;
     }
+    constexpr std::size_t kMaxSize = std::numeric_limits<std::size_t>::max();
+    if (count > kMaxSize / sizeof(T)) {
+      throw std::bad_alloc();
+    }
     const std::size_t raw_bytes = count * sizeof(T);
+    if (raw_bytes > kMaxSize - (Alignment - 1)) {
+      throw std::bad_alloc();
+    }
     const std::size_t padded_bytes = ((raw_bytes + Alignment - 1) / Alignment) * Alignment;
     void* ptr = std::aligned_alloc(Alignment, padded_bytes);
     if (!ptr) {
@@ -185,8 +200,15 @@ class BumpArena {
       : storage_(capacity_bytes), capacity_(capacity_bytes), offset_(0) {}
 
   void* allocate(std::size_t bytes, std::size_t alignment = 64) {
+    if (alignment == 0 || (alignment & (alignment - 1)) != 0) {
+      throw std::invalid_argument("BumpArena alignment must be a non-zero power of two");
+    }
+    constexpr std::size_t kMaxSize = std::numeric_limits<std::size_t>::max();
+    if (offset_ > kMaxSize - (alignment - 1)) {
+      throw std::bad_alloc();
+    }
     const std::size_t aligned_offset = ((offset_ + alignment - 1) / alignment) * alignment;
-    if (aligned_offset + bytes > capacity_) {
+    if (bytes > capacity_ || aligned_offset > capacity_ - bytes) {
       throw std::bad_alloc();
     }
     void* ptr = storage_.data() + aligned_offset;

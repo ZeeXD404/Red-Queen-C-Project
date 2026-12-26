@@ -58,9 +58,29 @@ std::uint64_t DenseAssociativeMemory::store_episodic(const math::Vector& key,
   if (!key.is_finite() || !value.is_finite() || !std::isfinite(surprise)) {
     throw std::invalid_argument("DenseAssociativeMemory::store_episodic non-finite input");
   }
+  const math::Vector norm_key = normalize_copy(key);
+  const double key_norm = math::l2_norm(key.span());
+  for (auto& existing : records_) {
+    const double cos_sim = math::dot(existing.key_pattern.span(), norm_key.span());
+    if (cos_sim > 0.9999) {
+      double diff_sq = 0.0;
+      for (std::size_t i = 0; i < key.size(); ++i) {
+        const double d = existing.raw_key_pattern[i] - key[i];
+        diff_sq += d * d;
+      }
+      if (std::sqrt(diff_sq) <= 1e-6 * (1.0 + key_norm)) {
+        existing.value_pattern = value;
+        existing.raw_key_pattern = key;
+        existing.surprise_score = std::max(existing.surprise_score, surprise);
+        existing.timestamp_step = step;
+        return existing.id;
+      }
+    }
+  }
+
   arch::EpisodicRecord rec;
   rec.id = next_id_++;
-  rec.key_pattern = normalize_copy(key);
+  rec.key_pattern = norm_key;
   rec.raw_key_pattern = key;
   rec.value_pattern = value;
   rec.surprise_score = surprise;
@@ -112,25 +132,79 @@ bool DenseAssociativeMemory::recall_full(const math::Vector& query, math::Vector
 
   math::Vector state = normalize_copy(query);
   math::Vector grad_accum(cfg_.key_dim, 0.0);
+  const std::size_t M = records_.size();
+  std::vector<double> overlaps(M, 0.0);
 
-  // Energy minimization dynamics: s_{t+1} = norm(s_t + step * sum_mu (max(0, xi_mu . s_t))^{p-1} xi_mu)
+  auto compute_margin_beta = [&](double& out_best, std::size_t& out_best_idx) -> double {
+    double c1 = -std::numeric_limits<double>::infinity();
+    double c2 = -std::numeric_limits<double>::infinity();
+    std::size_t b_idx = 0;
+    for (std::size_t i = 0; i < M; ++i) {
+      if (overlaps[i] > c1) {
+        c2 = c1;
+        c1 = overlaps[i];
+        b_idx = i;
+      } else if (overlaps[i] > c2) {
+        c2 = overlaps[i];
+      }
+    }
+    out_best = c1;
+    out_best_idx = b_idx;
+    if (M <= 1 || !std::isfinite(c2)) {
+      return static_cast<double>(cfg_.poly_power) * 4.0;
+    }
+    const double gap = std::max(0.015, c1 - c2);
+    const double scale = static_cast<double>(cfg_.poly_power) *
+                         std::log(std::max(4.0, static_cast<double>(M)));
+    return std::min(512.0, scale / gap);
+  };
+
+  // Energy minimization dynamics:
+  // - For classical p == 2: classical linear Hopfield update (max(0, xi . s))
+  // - For DAM p > 2: margin-adaptive LogSumExp Hopfield energy prevents clustered-distractor collapse
   const std::size_t grad_pow = cfg_.poly_power - 1;
   for (std::size_t step = 0; step < cfg_.recall_steps; ++step) {
     grad_accum.zero();
-    for (const auto& rec : records_) {
-      const double overlap = math::dot(rec.key_pattern.span(), state.span());
-      const double w = fast_pos_pow(overlap, grad_pow);
-      if (w > 0.0) {
-        math::axpy(w, rec.key_pattern.span(), grad_accum.span());
+    for (std::size_t i = 0; i < M; ++i) {
+      overlaps[i] = math::dot(records_[i].key_pattern.span(), state.span());
+    }
+    if (cfg_.poly_power == 2) {
+      for (std::size_t i = 0; i < M; ++i) {
+        const double w = fast_pos_pow(overlaps[i], grad_pow);
+        if (w > 0.0) {
+          math::axpy(w, records_[i].key_pattern.span(), grad_accum.span());
+        }
+      }
+    } else {
+      double best_c = 0.0;
+      std::size_t best_idx = 0;
+      const double beta = compute_margin_beta(best_c, best_idx);
+      for (std::size_t i = 0; i < M; ++i) {
+        if (overlaps[i] <= 0.0) continue;
+        const double exponent = beta * (overlaps[i] - best_c);
+        if (exponent > -40.0) {
+          const double w = std::exp(exponent);
+          math::axpy(w, records_[i].key_pattern.span(), grad_accum.span());
+        }
       }
     }
     const double g_norm = math::l2_norm(grad_accum.span());
     if (g_norm < 1e-12) {
       break;
     }
-    // Normalized energy gradient step keeps attractor convergence scale-invariant
-    math::axpy(cfg_.recall_step_size / g_norm, grad_accum.span(), state.span());
-    state = normalize_copy(state);
+    const double step_sz = cfg_.recall_step_size / (1.0 + 0.15 * static_cast<double>(step));
+    math::Vector next_state = state;
+    math::axpy(step_sz / g_norm, grad_accum.span(), next_state.span());
+    next_state = normalize_copy(next_state);
+    double move_sq = 0.0;
+    for (std::size_t d = 0; d < cfg_.key_dim; ++d) {
+      const double diff = next_state[d] - state[d];
+      move_sq += diff * diff;
+    }
+    state = std::move(next_state);
+    if (std::sqrt(move_sq) < 1e-6) {
+      break;
+    }
   }
 
   out_key = state;
@@ -143,25 +217,38 @@ bool DenseAssociativeMemory::recall_full(const math::Vector& query, math::Vector
     out_value.zero();
   }
 
-  double weight_sum = 0.0;
+  for (std::size_t i = 0; i < M; ++i) {
+    overlaps[i] = math::dot(records_[i].key_pattern.span(), state.span());
+  }
   double best_cos = -1.0;
   std::size_t best_idx = 0;
-  for (std::size_t i = 0; i < records_.size(); ++i) {
-    const double c = math::dot(records_[i].key_pattern.span(), state.span());
-    if (c > best_cos) {
-      best_cos = c;
-      best_idx = i;
-    }
-    const double w = fast_pos_pow(c, grad_pow);
-    if (w > 0.0) {
-      math::axpy(w, records_[i].value_pattern.span(), out_value.span());
-      weight_sum += w;
-    }
-  }
+  const double beta = compute_margin_beta(best_cos, best_idx);
   out_best_cos = best_cos;
   if (best_cos < cfg_.min_recall_similarity) {
     return false;
   }
+
+  double weight_sum = 0.0;
+  if (cfg_.poly_power == 2) {
+    for (std::size_t i = 0; i < M; ++i) {
+      const double w = fast_pos_pow(overlaps[i], grad_pow);
+      if (w > 0.0) {
+        math::axpy(w, records_[i].value_pattern.span(), out_value.span());
+        weight_sum += w;
+      }
+    }
+  } else {
+    for (std::size_t i = 0; i < M; ++i) {
+      if (overlaps[i] <= 0.0) continue;
+      const double exponent = beta * (overlaps[i] - best_cos);
+      if (exponent > -40.0) {
+        const double w = std::exp(exponent);
+        math::axpy(w, records_[i].value_pattern.span(), out_value.span());
+        weight_sum += w;
+      }
+    }
+  }
+
   if (weight_sum > 1e-12) {
     const double inv = 1.0 / weight_sum;
     for (std::size_t i = 0; i < out_value.size(); ++i) {
@@ -216,17 +303,34 @@ double ComplementaryLearningSystem::learn_experience(const math::Vector& input,
 }
 
 double ComplementaryLearningSystem::consolidate_replay(std::size_t num_replays, double pc_lr) {
+  return consolidate_replay_into(pc_, num_replays, pc_lr);
+}
+
+double ComplementaryLearningSystem::consolidate_replay_into(
+    neural::PredictiveCodingNetwork& target_pc, std::size_t num_replays, double pc_lr) {
   const std::size_t count = dam_.episodic_count();
-  if (count == 0 || num_replays == 0) {
+  if (count == 0 || num_replays == 0 || !std::isfinite(pc_lr) || pc_lr <= 0.0) {
     return 0.0;
   }
   double fe_total = 0.0;
   const auto& recs = dam_.records();
+  // Balanced replay: interleave temporally stratified episodes (preserving earlier tasks)
+  // with stochastic uniform/high-surprise samples so newer bursts do not crowd out older memories.
+  const std::size_t strata = std::min(num_replays, count);
   for (std::size_t i = 0; i < num_replays; ++i) {
-    const std::size_t idx = static_cast<std::size_t>(rng_.next_u64() % count);
+    std::size_t idx = 0;
+    if ((i & 1U) == 0U && strata >= 2) {
+      const std::size_t s_id = i % strata;
+      const std::size_t lo = (s_id * count) / strata;
+      const std::size_t hi = ((s_id + 1U) * count) / strata;
+      const std::size_t span = std::max<std::size_t>(1, hi - lo);
+      idx = lo + static_cast<std::size_t>(rng_.next_u64() % span);
+    } else {
+      idx = static_cast<std::size_t>(rng_.next_u64() % count);
+    }
     const auto& replay_in =
         recs[idx].raw_key_pattern.empty() ? recs[idx].key_pattern : recs[idx].raw_key_pattern;
-    fe_total += pc_.learn_step(replay_in, recs[idx].value_pattern, pc_lr);
+    fe_total += target_pc.learn_step(replay_in, recs[idx].value_pattern, pc_lr);
   }
   return fe_total / static_cast<double>(num_replays);
 }

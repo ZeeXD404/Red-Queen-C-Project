@@ -350,6 +350,10 @@ void run_exp_3_3_eprop_delayed_cue(std::ofstream& csv) {
 int main() {
   std::filesystem::create_directories("logs");
   std::ofstream csv("logs/stage3_experiments.csv");
+  if (!csv) {
+    std::cerr << "[ERROR] Failed to open logs/stage3_experiments.csv\n";
+    return 2;
+  }
   csv << "experiment,variant,epoch,metric_primary,metric_secondary,aux_energy_or_rate,elapsed_ms\n";
 
   run_exp_3_1a_pc_xor(csv);
@@ -360,6 +364,7 @@ int main() {
   const auto snap = core::MemoryTracker::instance().snapshot();
   std::cout << "\n[MEMORY] PeakTracked=" << (snap.tracked_peak_bytes / 1024.0)
             << " KB, OS_VmRSS=" << snap.os_vm_rss_kb
-            << " KB, LiveBytes=" << snap.tracked_live_bytes << "\n";
-  return 0;
+            << " KB, Scope=" << core::MemoryTracker::tracking_scope()
+            << ", LiveBytes=" << snap.tracked_live_bytes << "\n";
+  return (snap.tracked_live_bytes == 0) ? 0 : 1;
 }
