@@ -656,6 +656,7 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
   const auto& best_rec = records_[best_idx];
   out.found = true;
   out.matched_id = best_rec.id;
+  out.current_version = current_version(best_rec.id);
   out.raw_key = best_rec.raw_key_pattern;
   out.has_conflict = best_rec.has_conflict;
 
@@ -797,26 +798,50 @@ bool DenseAssociativeMemory::resolve_conflict(std::uint64_t record_id,
   }
   for (auto& rec : records_) {
     if (rec.id == record_id) {
+      const std::string eff_reason = reason.empty() ? "explicit_resolution" : reason;
       for (auto& h : hist) {
+        const bool was_conflict_or_active = (h.role == DamVersionRole::ConflictCandidate ||
+                                             h.protected_conflict || h.is_current || h.active);
         h.active = false;
         h.is_current = false;
         h.role = DamVersionRole::Historical;
         h.protected_conflict = false;
+        if (was_conflict_or_active && h.version != selected_version) {
+          h.rejected = true;
+          h.resolution_note = "rejected_in_favor_of_v" + std::to_string(selected_version) +
+                              ": " + eff_reason;
+        }
       }
       hist[sel_idx].active = true;
       hist[sel_idx].is_current = true;
       hist[sel_idx].role = DamVersionRole::Current;
       hist[sel_idx].protected_conflict = false;
+      hist[sel_idx].rejected = false;
+      hist[sel_idx].resolution_note = "selected_v" + std::to_string(selected_version) +
+                                      ": " + eff_reason;
       rec.value_pattern = hist[sel_idx].value_pattern;
       rec.confidence = hist[sel_idx].confidence;
       rec.surprise_score = hist[sel_idx].surprise_score;
       rec.provenance = hist[sel_idx].provenance;
       rec.has_conflict = false;
-      resolution_reasons_[record_id] = reason.empty() ? "explicit_resolution" : reason;
+      resolution_reasons_[record_id] = eff_reason;
       return true;
     }
   }
   return false;
+}
+
+std::uint64_t DenseAssociativeMemory::current_version(std::uint64_t record_id) const noexcept {
+  const auto it = version_history_.find(record_id);
+  if (it == version_history_.end() || it->second.empty()) {
+    return 0;
+  }
+  for (const auto& h : it->second) {
+    if (h.is_current || h.active) {
+      return h.version;
+    }
+  }
+  return it->second.back().version;
 }
 
 std::vector<DamVersionEntry> DenseAssociativeMemory::version_history(

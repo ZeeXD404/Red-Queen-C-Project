@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "generalization_suite_12cat",
-    "source_hash": "eeacc50065fb4cc1 (66 files)",
-    "binary_hash": "fa3b380673665f39",
+    "source_hash": "b6c93cef4924d2e7 (70 files)",
+    "binary_hash": "dfd472a397113460",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,7 +11,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-26T14:33:45Z",
+    "timestamp_utc": "2026-12-27T08:53:31Z",
     "config": "12-Category Non-Leaky Multi-Seed (10 seeds/cat) Generalization & Ablation Suite",
     "params": "10_seeds_per_category_frozen_eval_with_ablation",
     "seeds": [51001, 52001, 53001, 54001, 55001, 56001, 57001, 58001, 59001, 60001, 61001, 62001]
@@ -24,8 +24,8 @@
     "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
     "excludes_stl_heap": true,
     "tracked_live_bytes": 0,
-    "tracked_peak_bytes": 3028736,
-    "os_vm_rss_kb": 10620
+    "tracked_peak_bytes": 3029760,
+    "os_vm_rss_kb": 12316
   },
   "categories": [
     {
@@ -44,7 +44,7 @@
       "ablation_mean": 0.33726834,
       "ablation_std": 0.09932228,
       "baseline_mean": 0.34779257,
-      "compute_ms": 567.76719,
+      "compute_ms": 546.02769,
       "passed": true,
       "notes": "unseen_mse=0.021590 vs abl=0.337268"
     },
@@ -64,7 +64,7 @@
       "ablation_mean": 1.0725185,
       "ablation_std": 0.123004,
       "baseline_mean": 0.13428795,
-      "compute_ms": 1986.2122,
+      "compute_ms": 1996.9384,
       "passed": true,
       "notes": "cross_quad_mse=0.004099 vs poly1d=1.072518"
     },
@@ -84,7 +84,7 @@
       "ablation_mean": 2.8972755,
       "ablation_std": 0.45808601,
       "baseline_mean": 5.0710358,
-      "compute_ms": 1816.7811,
+      "compute_ms": 1813.1393,
       "passed": true,
       "notes": "ood_mse=0.096280 vs nn_only=2.897275"
     },
@@ -104,7 +104,7 @@
       "ablation_mean": 0.15326941,
       "ablation_std": 0.037244856,
       "baseline_mean": 0.27062324,
-      "compute_ms": 1293.8117,
+      "compute_ms": 1390.4671,
       "passed": true,
       "notes": "noisy_mse=0.051282 vs T0=0.153269"
     },
@@ -124,7 +124,7 @@
       "ablation_mean": 0.41742848,
       "ablation_std": 0.12923968,
       "baseline_mean": 0.41742848,
-      "compute_ms": 458.48121,
+      "compute_ms": 504.20071,
       "passed": true,
       "notes": "masked_mse=0.007379 vs baseline=0.417428"
     },
@@ -141,12 +141,12 @@
       "full_ci95": 0,
       "full_min": 1,
       "full_max": 1,
-      "ablation_mean": 0.4625,
-      "ablation_std": 0.071807033,
+      "ablation_mean": 0.4925,
+      "ablation_std": 0.079882727,
       "baseline_mean": 0.5,
-      "compute_ms": 2481.2361,
+      "compute_ms": 2862.0836,
       "passed": true,
-      "notes": "full_acc=1.000000 vs stateless_decoy=0.462500"
+      "notes": "full_acc=1.000000 vs stateless_decoy=0.492500"
     },
     {
       "id": "cat07_long_sequence_dependency",
@@ -164,7 +164,7 @@
       "ablation_mean": 0.65,
       "ablation_std": 0.10488088,
       "baseline_mean": 0.5,
-      "compute_ms": 4103.7006,
+      "compute_ms": 4190.7146,
       "passed": true,
       "notes": "alif_acc=0.940000 vs lif_beta0=0.650000"
     },
@@ -184,7 +184,7 @@
       "ablation_mean": 27.435967,
       "ablation_std": 2.3208533,
       "baseline_mean": 9.0026248,
-      "compute_ms": 960.82766,
+      "compute_ms": 962.70912,
       "passed": true,
       "notes": "return_A_mse=0.000000 vs unscoped=27.435967"
     },
@@ -204,7 +204,7 @@
       "ablation_mean": 0.0075,
       "ablation_std": 0.011456439,
       "baseline_mean": 0.025,
-      "compute_ms": 16.18466,
+      "compute_ms": 16.90586,
       "passed": true,
       "notes": "dam_p8=1.000000 vs hopfield_p2=0.007500"
     },
@@ -224,7 +224,7 @@
       "ablation_mean": -41.424587,
       "ablation_std": 4.0943112,
       "baseline_mean": -41.39408,
-      "compute_ms": 56892.75,
+      "compute_ms": 55600.602,
       "passed": true,
       "notes": "subgoal_ret=-14.872881 vs no_sub=-41.424587, greedy=-41.394080"
     },
@@ -244,7 +244,7 @@
       "ablation_mean": -0.15,
       "ablation_std": 2.7755576e-17,
       "baseline_mean": 1.05,
-      "compute_ms": 96.969949,
+      "compute_ms": 89.145961,
       "passed": true,
       "notes": "td_lambda_ret=2.250000 vs bandit=-0.150000"
     },
@@ -254,19 +254,19 @@
       "split_protocol": "Sequential disjoint Task A->Task B -> frozen unseen eval of Task A & B",
       "ablation_name": "NoCorticalConsolidationAblation",
       "seeds": 10,
-      "passes": 10,
-      "pass_rate": 1,
-      "full_mean": 0.011033473,
-      "full_std": 0.005552524,
-      "full_ci95": 0.00344149,
-      "full_min": 0.0032452266,
-      "full_max": 0.023912966,
+      "passes": 9,
+      "pass_rate": 0.9,
+      "full_mean": 0.0130795,
+      "full_std": 0.0079904906,
+      "full_ci95": 0.0049525574,
+      "full_min": 0.0028706677,
+      "full_max": 0.031906257,
       "ablation_mean": 0.060596862,
       "ablation_std": 0.039588005,
-      "baseline_mean": 0.0096753491,
-      "compute_ms": 1212.8141,
+      "baseline_mean": 0.0089176715,
+      "compute_ms": 1345.1735,
       "passed": true,
-      "notes": "A_after_B_mse=0.011033 vs no_consol=0.060597 (taskB_mse=0.009675)"
+      "notes": "A_after_B_mse=0.013079 vs no_consol=0.060597 (taskB_mse=0.008918)"
     }
   ],
   "all_passed": true

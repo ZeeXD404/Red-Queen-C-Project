@@ -10,6 +10,7 @@
 #include "redqueen/neural/cfc_cell.hpp"
 #include "redqueen/neural/eprop_rnn.hpp"
 #include "redqueen/neural/predictive_coding.hpp"
+#include "redqueen/reasoning/hypothesis_engine.hpp"
 #include "redqueen/reasoning/math_processor.hpp"
 #include "redqueen/reasoning/vsa_reasoning.hpp"
 #include "redqueen/simulation/world_model.hpp"
@@ -444,6 +445,21 @@ class RedQueenAgent {
   const control::PbwmController& controller() const noexcept { return controller_; }
   control::SelfEvaluator& self_eval() noexcept { return self_eval_; }
   const control::SelfEvaluator& self_eval() const noexcept { return self_eval_; }
+  // Stage 6.3: Multi-hypothesis reasoning & epistemic abstention over active memory/VSA/WM/DAM
+  reasoning::ReasoningResult reason_about(
+      const math::Vector& observation,
+      const std::vector<reasoning::RelationalLink>& extra_links = {},
+      const std::string& query_subject = "",
+      const std::string& query_goal = "");
+  void evaluate_hypothesis_outcome(const math::Vector& observation,
+                                   const math::Vector& actual_outcome,
+                                   const std::string& source_id = "env",
+                                   const std::string& dependency_group = "env",
+                                   double reliability = 1.0,
+                                   bool is_conflict = false);
+  reasoning::HypothesisEngine& hypothesis_engine() noexcept { return hyp_engine_; }
+  const reasoning::HypothesisEngine& hypothesis_engine() const noexcept { return hyp_engine_; }
+
   learning::ConsolidationBank& continual_bank() noexcept { return cl_bank_; }
   const learning::ConsolidationBank& continual_bank() const noexcept { return cl_bank_; }
   learning::ContinualLearningStats continual_stats() const noexcept { return cl_bank_.stats(); }
@@ -641,6 +657,7 @@ class RedQueenAgent {
   std::vector<AgentMechanismRecord> mechanism_records_;
   learning::ConsolidationBank cl_bank_;
   math::DeterministicRng cl_rng_;
+  reasoning::HypothesisEngine hyp_engine_;
   diag::DiagnosticSession* diag_ = nullptr;
 };
 

@@ -42,6 +42,9 @@ struct DamVersionEntry {
   bool is_current = false;
   DamVersionRole role = DamVersionRole::Historical;
   bool protected_conflict = false;
+  bool rejected = false;
+  std::uint64_t conflict_group_id = 0;
+  std::string resolution_note;
   double retention_priority = 1.0;
 };
 
@@ -68,6 +71,7 @@ struct DamConflictInfo {
 struct DamRetrievalResult {
   bool found = false;
   std::uint64_t matched_id = 0;
+  std::uint64_t current_version = 0;
   math::Vector key;
   math::Vector raw_key;
   math::Vector value;
@@ -158,6 +162,7 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
 
   std::vector<DamVersionEntry> version_history(std::uint64_t record_id) const;
   bool get_version(std::uint64_t record_id, std::uint64_t version, DamVersionEntry& out_entry) const;
+  std::uint64_t current_version(std::uint64_t record_id) const noexcept;
   std::size_t conflict_count() const noexcept;
   std::size_t total_version_count() const noexcept;
   DamRetentionStats retention_stats() const noexcept;

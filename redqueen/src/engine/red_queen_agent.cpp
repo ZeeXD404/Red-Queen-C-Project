@@ -106,6 +106,14 @@ control::ControllerConfig make_ctrl_cfg(const RedQueenConfig& cfg) {
   return c;
 }
 
+reasoning::HypothesisEngineConfig make_hyp_cfg(const RedQueenConfig& cfg) {
+  reasoning::HypothesisEngineConfig h;
+  h.obs_dim = cfg.obs_dim;
+  h.target_dim = cfg.target_dim;
+  h.seed = cfg.seed + 630ULL;
+  return h;
+}
+
 math::Matrix make_vsa_proj(const RedQueenConfig& cfg) {
   math::DeterministicRng rng(cfg.seed + 99);
   math::Matrix proj(cfg.vsa_dim, cfg.obs_dim);
@@ -286,7 +294,8 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
       prev_err_(cfg.target_dim, 0.0),
       max_auto_raw_expansions_(cfg.meta_max_auto_raw_expansions),
       cl_bank_(cfg.continual),
-      cl_rng_(cfg.seed + 131ULL) {
+      cl_rng_(cfg.seed + 131ULL),
+      hyp_engine_(make_hyp_cfg(cfg)) {
   if (cfg_.continual.enable_synaptic_stabilization) {
     pc_net_.set_ewc_lambda(cfg_.continual.ewc_lambda_pc);
     cfc_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_cfc);
@@ -930,6 +939,7 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     // Note: continual online replay runs in deliberate_step() and explicit consolidate()/consolidate_budgeted()
     // so cognitive_step()'s reactive shift-adaptation loop and CLS consolidation ablation (F-01) stay clean.
     learning::ExperienceRecord cre;
+    cre.experience_type = learning::ExperienceType::Episodic;
     cre.observation = observation;
     cre.target = target;
     cre.dt = dt;
@@ -940,6 +950,14 @@ CognitiveCycleResult RedQueenAgent::cognitive_step(const math::Vector& observati
     cre.confidence = std::clamp(std::exp(-1.5 * pre_mse), 0.1, 1.0);
     cre.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
     cre.relevance_score = 0.65;
+    if (!cls_.hippocampus().records().empty()) {
+      const auto& last_rec = cls_.hippocampus().records().back();
+      if (last_rec.raw_key_pattern.size() == observation.size() &&
+          last_rec.timestamp_step == step_count_) {
+        cre.dam_record_id = last_rec.id;
+        cre.dam_version_id = cls_.hippocampus().current_version(last_rec.id);
+      }
+    }
     cre.context_signature = learning::build_autonomous_context_signature(observation, 0, false);
     cl_bank_.ingest(std::move(cre));
 
@@ -1719,8 +1737,16 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     cl_rec.confidence = std::clamp(1.0 - std::tanh(pre_mse), 0.1, 1.0);
     cl_rec.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
     cl_rec.relevance_score = std::clamp(0.4 + 0.6 * g_mem, 0.0, 1.0);
+    cl_rec.experience_type =
+        dam_det.has_conflict
+            ? learning::ExperienceType::Conflicting
+            : (cl_rec.has_transition ? learning::ExperienceType::Transition
+                                     : learning::ExperienceType::Supervised);
     cl_rec.conflict_flag = dam_det.has_conflict;
+    cl_rec.conflict_status = dam_det.has_conflict ? learning::ConflictStatus::Unresolved
+                                                  : learning::ConflictStatus::None;
     cl_rec.dam_record_id = dam_det.matched_id;
+    cl_rec.dam_version_id = dam_det.current_version;
     cl_rec.concept_id = out.active_concept_id;
     cl_rec.has_concept = out.has_active_concept;
     cl_rec.context_signature = learning::build_autonomous_context_signature(
@@ -3127,23 +3153,19 @@ void RedQueenAgent::snapshot_consolidation_anchors() {
 
 bool RedQueenAgent::resolve_dam_conflict(std::uint64_t record_id, std::uint64_t selected_version,
                                          const std::string& reason) {
-  math::Vector raw_key;
-  for (const auto& rec : cls_.hippocampus().records()) {
-    if (rec.id == record_id) {
-      raw_key = rec.raw_key_pattern;
-      break;
-    }
-  }
   const bool ok = cls_.hippocampus_mut().resolve_conflict(record_id, selected_version, reason);
-  if (ok && !raw_key.empty()) {
-    cl_bank_.mark_conflict_resolved(raw_key);
+  if (ok) {
+    const auto rsum = cl_bank_.resolve_conflict_by_version(record_id, selected_version, reason);
     if (diag_ && diag_->is_enabled(diag::Subsystem::Memory, diag::DiagLevel::INFO,
                                    diag::EventCategory::MemoryOp)) {
-      diag_->emit_event(diag::DiagLevel::INFO, diag::Subsystem::Memory,
-                        diag::EventCategory::MemoryOp, "cl.conflict_resolved", "OK",
-                        "dam_id=" + std::to_string(record_id), "ver=" + std::to_string(selected_version),
-                        "{\"reason\":\"" + diag::DiagnosticSession::json_escape(reason) + "\"}", "",
-                        diag::EvidenceOrigin::Observed);
+      diag_->emit_event(
+          diag::DiagLevel::INFO, diag::Subsystem::Memory, diag::EventCategory::MemoryOp,
+          "cl.conflict_resolved", "OK", "dam_id=" + std::to_string(record_id),
+          "ver=" + std::to_string(selected_version),
+          "{\"reason\":\"" + diag::DiagnosticSession::json_escape(reason) +
+              "\",\"selected\":" + std::to_string(rsum.selected_count) +
+              ",\"rejected\":" + std::to_string(rsum.rejected_count) + "}",
+          "", diag::EvidenceOrigin::Observed);
     }
   }
   return ok;
@@ -4432,6 +4454,106 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     plan_span.set_output_ref(best.subgoal_used ? "subgoal_used" : "direct");
   }
   return best;
+}
+
+reasoning::ReasoningResult RedQueenAgent::reason_about(
+    const math::Vector& observation,
+    const std::vector<reasoning::RelationalLink>& extra_links,
+    const std::string& query_subject,
+    const std::string& query_goal) {
+  reasoning::ReasoningQuery q;
+  q.step = step_count_;
+  q.observation = observation;
+  q.target_query_subject = query_subject;
+  q.target_query_goal = query_goal;
+  q.relational_links = extra_links;
+
+  if (hyp_engine_.config().enable_memory_retrieval) {
+    // Pull ONLY non-conflicting / ResolvedSelected records from ConsolidationBank (respects A1!)
+    const auto& cl_recs = cl_bank_.records();
+    const std::size_t scan_start = (cl_recs.size() > 6) ? (cl_recs.size() - 6) : 0;
+    for (std::size_t i = scan_start; i < cl_recs.size(); ++i) {
+      const auto& r = cl_recs[i];
+      if (r.conflict_status == learning::ConflictStatus::Unresolved ||
+          r.conflict_status == learning::ConflictStatus::ResolvedRejected ||
+          (r.conflict_flag && !r.conflict_resolved)) {
+        continue;
+      }
+      reasoning::MemoryHint mh;
+      mh.observation = r.observation;
+      mh.outcome = r.target;
+      mh.reliability = r.confidence;
+      mh.source_id = "cl_bank_" + std::to_string(r.record_id);
+      mh.dependency_group = "cl_bank_" + std::to_string(r.task_domain_id);
+      mh.origin = "consolidation_memory";
+      mh.has_conflict = false;
+      q.memory_hints.push_back(std::move(mh));
+    }
+
+    // Pull detailed DAM recall (flagging unresolved conflicts explicitly!)
+    if (observation.size() == cfg_.obs_dim && observation.is_finite()) {
+      const auto dam_det = cls_.hippocampus().recall_detailed(observation);
+      if (dam_det.found && dam_det.raw_key.size() == cfg_.obs_dim &&
+          dam_det.value.size() == cfg_.target_dim) {
+        reasoning::MemoryHint dmh;
+        dmh.observation = dam_det.raw_key;
+        dmh.outcome = dam_det.value;
+        dmh.reliability = dam_det.has_conflict ? 0.35 : std::clamp(dam_det.confidence, 0.2, 1.0);
+        dmh.source_id = "dam_rec_" + std::to_string(dam_det.matched_id);
+        dmh.dependency_group = "dam";
+        dmh.origin = "dam_recall";
+        dmh.has_conflict = dam_det.has_conflict;
+        q.memory_hints.push_back(std::move(dmh));
+      }
+    }
+
+    // Pull active VSA KB facts into relational link chain (respecting conflict status!)
+    for (const auto& vf : vsa_facts_) {
+      reasoning::RelationalLink lnk;
+      lnk.subject = vf.subject;
+      lnk.relation = vf.relation;
+      lnk.object = vf.object;
+      lnk.confidence = vf.confidence;
+      lnk.source_id = "vsa_fact_" + std::to_string(vf.id);
+      lnk.has_conflict = vf.has_conflict && !vf.resolved;
+      q.relational_links.push_back(std::move(lnk));
+    }
+  }
+
+  reasoning::ReasoningResult res = hyp_engine_.reason(q);
+
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::Decision)) {
+    for (const auto& ev : res.events) {
+      const diag::DiagLevel lvl = (ev.status == "WARN") ? diag::DiagLevel::WARN
+                                                        : diag::DiagLevel::DEBUG;
+      diag_->emit_event(lvl, diag::Subsystem::Reasoning, diag::EventCategory::Decision,
+                        ev.name, ev.status, ev.subject, ev.reason, ev.payload_json, "",
+                        diag::EvidenceOrigin::Computed);
+    }
+  }
+  return res;
+}
+
+void RedQueenAgent::evaluate_hypothesis_outcome(const math::Vector& observation,
+                                                const math::Vector& actual_outcome,
+                                                const std::string& source_id,
+                                                const std::string& dependency_group,
+                                                double reliability,
+                                                bool is_conflict) {
+  const auto evs = hyp_engine_.observe_outcome(step_count_, observation, actual_outcome,
+                                               source_id, dependency_group, reliability,
+                                               is_conflict);
+  if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                                 diag::EventCategory::Decision)) {
+    for (const auto& ev : evs) {
+      const diag::DiagLevel lvl = (ev.status == "WARN") ? diag::DiagLevel::WARN
+                                                        : diag::DiagLevel::DEBUG;
+      diag_->emit_event(lvl, diag::Subsystem::Reasoning, diag::EventCategory::Decision,
+                        ev.name, ev.status, ev.subject, ev.reason, ev.payload_json, "",
+                        diag::EvidenceOrigin::Observed);
+    }
+  }
 }
 
 }  // namespace redqueen::engine

@@ -59,6 +59,31 @@ struct ContinualLearningConfig {
   double w_diversity = 0.13;
 };
 
+enum class ExperienceType : std::uint8_t {
+  Supervised = 0,
+  Transition = 1,
+  Episodic = 2,
+  Conflicting = 3
+};
+
+enum class ConflictStatus : std::uint8_t {
+  None = 0,
+  Unresolved = 1,
+  ResolvedSelected = 2,
+  ResolvedRejected = 3
+};
+
+struct ExperienceIdentityTolerance {
+  double obs_rel_tol = 0.03;
+  double tgt_rel_tol = 0.05;
+  double act_rel_tol = 0.03;
+  double prev_obs_rel_tol = 0.03;
+  double next_obs_rel_tol = 0.03;
+  double ctx_rel_tol = 0.05;
+  double reward_abs_tol = 1e-4;
+  double dt_abs_tol = 1e-4;
+};
+
 struct ExperienceRecord {
   std::uint64_t record_id = 0;
   std::uint64_t step_created = 0;
@@ -66,6 +91,9 @@ struct ExperienceRecord {
   std::uint64_t step_last_replayed = 0;
   std::uint64_t support_count = 1;
   std::uint64_t replay_count = 0;
+
+  ExperienceType experience_type = ExperienceType::Supervised;
+  std::uint64_t task_domain_id = 0;
 
   math::Vector observation;
   math::Vector target;
@@ -87,20 +115,39 @@ struct ExperienceRecord {
   double stability_score = 1.0;
   double priority_score = 0.0;
 
-  // Cross-subsystem links
+  // Cross-subsystem links (explicit version & conflict-group identity)
   std::int64_t wm_slot = -1;
   std::uint64_t dam_record_id = 0;
+  std::uint64_t dam_version_id = 0;
+  std::uint64_t conflict_group_id = 0;
+  std::uint64_t selected_version_id = 0;
+  std::uint64_t rejected_version_id = 0;
   std::uint64_t vsa_fact_id = 0;
   std::size_t concept_id = 0;
   bool has_concept = false;
 
   bool conflict_flag = false;
   bool conflict_resolved = false;
+  ConflictStatus conflict_status = ConflictStatus::None;
   bool anchor_protected = false;
   bool vsa_promoted = false;
   std::string provenance = "observed";
+  std::string resolution_reason;
+  std::vector<std::string> provenance_history;
+  std::uint64_t content_hash = 0;
 
   std::size_t estimated_bytes() const noexcept;
+};
+
+struct ConflictResolutionSummary {
+  bool found = false;
+  std::uint64_t dam_record_id = 0;
+  std::uint64_t conflict_group_id = 0;
+  std::uint64_t selected_version_id = 0;
+  std::uint64_t selected_experience_id = 0;
+  std::size_t selected_count = 0;
+  std::size_t rejected_count = 0;
+  std::string reason;
 };
 
 struct IngestionResult {
@@ -110,6 +157,7 @@ struct IngestionResult {
   bool deferred_conflict = false;
   bool evicted_other = false;
   std::uint64_t record_id = 0;
+  std::uint64_t conflict_group_id = 0;
   double priority_score = 0.0;
   std::string reason;
 };
@@ -118,6 +166,7 @@ struct ReplayBatchSelection {
   std::vector<std::size_t> indices;
   std::vector<std::string> reasons;
   std::size_t deferred_conflict_count = 0;
+  std::size_t excluded_rejected_count = 0;
   std::size_t skipped_low_priority = 0;
 };
 
@@ -125,6 +174,8 @@ struct ContinualLearningStats {
   std::size_t bank_size = 0;
   std::size_t anchor_protected_count = 0;
   std::size_t unresolved_conflict_count = 0;
+  std::size_t resolved_selected_count = 0;
+  std::size_t resolved_rejected_count = 0;
   std::size_t estimated_memory_bytes = 0;
 
   std::uint64_t total_seen = 0;
@@ -148,7 +199,16 @@ math::Vector build_autonomous_context_signature(const math::Vector& obs,
                                                 std::size_t concept_id = 0,
                                                 bool has_concept = false);
 
-// Selective Priority Consolidation Bank (B2, B3, B7)
+// Deterministic 64-bit content hash (for indexing/diagnostics ONLY; never used alone for deduplication).
+std::uint64_t compute_experience_content_hash(const ExperienceRecord& rec) noexcept;
+
+// Strict content-based experience identity comparison (immune to hash collisions).
+bool are_experiences_compatible(const ExperienceRecord& a,
+                                const ExperienceRecord& b,
+                                const ExperienceIdentityTolerance& tol = {},
+                                std::string* out_diff = nullptr);
+
+// Selective Priority Consolidation Bank (B2, B3, B7 + Stage 6.2.1-6.2.3 Integrity Repair)
 class ConsolidationBank {
  public:
   explicit ConsolidationBank(const ContinualLearningConfig& cfg = {});
@@ -158,8 +218,23 @@ class ConsolidationBank {
 
   IngestionResult ingest(ExperienceRecord rec);
 
-  // Resolves conflict flags for matching observation neighborhood once explicit resolution occurs.
+  // Explicit version-linked conflict resolution (A1: matches by DAM record ID & version ID, NEVER cosine).
+  ConflictResolutionSummary resolve_conflict_by_version(std::uint64_t dam_record_id,
+                                                        std::uint64_t selected_version_id,
+                                                        const std::string& reason,
+                                                        std::uint64_t conflict_group_id = 0);
+
+  // Explicit conflict-group resolution (A1: selects one experience ID, rejects all other group members).
+  ConflictResolutionSummary resolve_conflict_by_group(std::uint64_t conflict_group_id,
+                                                      std::uint64_t selected_experience_id,
+                                                      const std::string& reason);
+
+  // Legacy compatibility wrapper: resolves matching unresolved groups safely (selects single best per group,
+  // marks competing records ResolvedRejected, NEVER re-enables rejected or multiple competing versions).
   std::size_t mark_conflict_resolved(const math::Vector& obs, double cosine_tol = 0.995);
+
+  std::vector<ExperienceRecord> conflict_history_for_dam(std::uint64_t dam_record_id) const;
+  std::vector<ExperienceRecord> conflict_history_for_group(std::uint64_t conflict_group_id) const;
 
   ReplayBatchSelection select_replay_batch(std::size_t batch_size,
                                            std::uint64_t current_step,
@@ -183,11 +258,13 @@ class ConsolidationBank {
   double compute_priority(const ExperienceRecord& rec) const noexcept;
   std::size_t select_eviction_victim() const noexcept;
   void enforce_capacity(bool& out_evicted);
+  static bool is_excluded_from_replay(const ExperienceRecord& rec) noexcept;
 
   ContinualLearningConfig cfg_;
   std::vector<ExperienceRecord> records_;
   ContinualLearningStats stats_;
   std::uint64_t next_id_ = 1;
+  std::uint64_t next_conflict_group_id_ = 1;
 };
 
 }  // namespace redqueen::learning

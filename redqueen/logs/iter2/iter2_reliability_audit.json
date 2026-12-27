@@ -1,7 +1,7 @@
 {
   "experiment": "iter2_reliability_audit",
-  "timestamp_utc": "2026-12-26T14:30:58Z",
-  "source_hash": "51fbb5a5e0ffe539 (66 files)",
+  "timestamp_utc": "2026-12-27T08:54:44Z",
+  "source_hash": "b6c93cef4924d2e7 (70 files)",
   "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
   "tracked_live_bytes_end": 0,
   "integration_pairs": [
@@ -58,6 +58,6 @@
     {"id":"math_proc_edge_values","status":"PASS","detail":"div0_rej=1,log_neg_rej=1,tiny_ok=1,huge_rej=1"},
     {"id":"pc_numerical_edges","status":"PASS","detail":"zero=1,tiny=1,huge=1,nan_rejected=1,nan_propagates=0,inf_rejected=1,inf_propagates=0"},
     {"id":"cfc_eprop_numerical_edges","status":"PASS","detail":"cfc_huge=1,cfc_nan_rej=1,cfc_nan_prop=0,ep_huge=1,ep_nan_rej=1,ep_nan_prop=0"},
-    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[14120,14120,14120]"}
+    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[15072,15072,15072]"}
   ]
 }
