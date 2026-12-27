@@ -3113,6 +3113,145 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                                ",strat=" + std::to_string(static_cast<int>(out.chosen_strategy)));
     }
   }
+
+  // Stage 6.3.1 (Phase D): Controlled relevance-gated HypothesisEngine integration inside deliberate_step().
+  // - Anti-recursion guard via reasoning_in_progress_.
+  // - Skips redundant calls when observation is unchanged and no new info/query/target arrived.
+  // - Predict-before-observe: reasons using current observation & memory context BEFORE inspecting input.target.
+  if (input.allow_hypothesis_reasoning && !reasoning_in_progress_) {
+    bool obs_changed = !has_last_reasoned_obs_ || (last_reasoned_obs_.size() != input.observation.size());
+    if (!obs_changed) {
+      double d2 = 0.0;
+      for (std::size_t d = 0; d < input.observation.size(); ++d) {
+        const double df = input.observation[d] - last_reasoned_obs_[d];
+        d2 += df * df;
+      }
+      obs_changed = (d2 > 1e-12);
+    }
+    const bool has_new_info = has_ext_target || obs_changed || dam_det.has_conflict ||
+                              wm_keyed.found || out.vsa_retrieval_hit ||
+                              !input.reasoning_query_subject.empty();
+    if (has_new_info) {
+      reasoning_in_progress_ = true;
+      const std::uint64_t exp_id = (input.experience_id != 0) ? input.experience_id
+                                                              : (next_auto_exp_id_++);
+      reasoning::ReasoningQuery rq;
+      rq.step = step_count_;
+      rq.experience_id = exp_id;
+      rq.observation = input.observation;
+      rq.target_query_subject = input.reasoning_query_subject.empty()
+                                    ? input.query_subject
+                                    : input.reasoning_query_subject;
+      rq.target_query_goal = input.reasoning_query_goal;
+
+      if (hyp_engine_.config().enable_memory_retrieval) {
+        if (input.enable_wm_reasoning_hint && wm_keyed.found && !wm_keyed.content.empty()) {
+          reasoning::MemoryHint wmh;
+          wmh.observation = input.observation;
+          wmh.outcome = math::Vector(cfg_.target_dim, 0.0);
+          for (std::size_t d = 0; d < std::min(cfg_.target_dim, wm_keyed.content.size()); ++d) {
+            wmh.outcome[d] = wm_keyed.content[d];
+          }
+          wmh.source_experience_id = exp_id;
+          wmh.store_origin = "wm";
+          wmh.source_id = "wm_slot_" + std::to_string(wm_keyed.selected_slot);
+          wmh.dependency_group = "wm";
+          wmh.origin = "working_memory";
+          wmh.reliability = wm_keyed.has_conflict ? 0.30 : std::clamp(wm_keyed.confidence, 0.2, 1.0);
+          wmh.has_conflict = wm_keyed.has_conflict;
+          wmh.provisional = true;
+          rq.memory_hints.push_back(std::move(wmh));
+          ++out.reasoning_wm_hints;
+        }
+        if (dam_hit && dam_det.raw_key.size() == cfg_.obs_dim &&
+            dam_det.value.size() == cfg_.target_dim) {
+          reasoning::MemoryHint dmh;
+          dmh.observation = dam_det.raw_key;
+          dmh.outcome = dam_det.value;
+          dmh.source_experience_id = dam_det.matched_id;
+          dmh.store_origin = "dam";
+          dmh.source_id = "dam_rec_" + std::to_string(dam_det.matched_id);
+          dmh.dependency_group = "dam";
+          dmh.origin = "dam_recall";
+          dmh.reliability = dam_det.has_conflict ? 0.30 : std::clamp(dam_det.confidence, 0.2, 1.0);
+          dmh.has_conflict = dam_det.has_conflict;
+          dmh.provisional = true;
+          rq.memory_hints.push_back(std::move(dmh));
+          ++out.reasoning_dam_hints;
+        }
+        if (hyp_engine_.config().enable_vsa_integration && !vsa_facts_.empty()) {
+          for (const auto& vf : vsa_facts_) {
+            if (!vf.active) continue;
+            reasoning::RelationalLink lnk;
+            lnk.subject = vf.subject;
+            lnk.relation = vf.relation;
+            lnk.object = vf.object;
+            lnk.confidence = vf.confidence;
+            lnk.source_id = "vsa_fact_" + std::to_string(vf.id);
+            lnk.has_conflict = vf.has_conflict && !vf.resolved;
+            rq.relational_links.push_back(std::move(lnk));
+            ++out.reasoning_vsa_links;
+          }
+        }
+      }
+      if (input.enable_world_model_reasoning_hint &&
+          hyp_engine_.config().enable_world_model_integration) {
+        rq.has_world_model_prediction = true;
+        rq.world_model_prediction = neural_pred;
+        rq.world_model_uncertainty = std::clamp(0.5 * prior_std + 0.5 * std::tanh(ep_kl), 0.0, 1.0);
+        rq.world_model_ref = "world_model_step_" + std::to_string(step_count_);
+      }
+
+      const reasoning::ReasoningResult rres = hyp_engine_.reason(rq);
+      out.reasoning_invoked = true;
+      out.reasoning_decision = rres.decision;
+      out.reasoning_confidence = rres.calibrated_confidence;
+      out.reasoning_epistemic_uncertainty = rres.epistemic_uncertainty;
+      out.reasoning_ood_uncertainty = rres.uncertainty.ood_uncertainty;
+      out.reasoning_abstained =
+          (rres.decision != reasoning::AbstentionDecision::Prediction &&
+           rres.decision != reasoning::AbstentionDecision::TentativePrediction &&
+           rres.decision != reasoning::AbstentionDecision::Known);
+      out.reasoning_winning_hyp_id = rres.winning_hypothesis_id;
+      out.reasoning_trace_steps = rres.trace.size();
+      out.reasoning_world_model_used = rres.world_model_used;
+      out.reasoning_knowledge_state = rres.uncertainty.knowledge_state;
+
+      if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                                     diag::EventCategory::Decision)) {
+        for (const auto& ev : rres.events) {
+          const diag::DiagLevel lvl = (ev.status == "WARN") ? diag::DiagLevel::WARN
+                                                            : diag::DiagLevel::DEBUG;
+          diag_->emit_event(lvl, diag::Subsystem::Reasoning, diag::EventCategory::Decision,
+                            ev.name, ev.status, ev.subject, ev.reason, ev.payload_json, "",
+                            diag::EvidenceOrigin::Computed);
+        }
+      }
+
+      // Independent post-prediction outcome feedback (NEVER peeks before predicting!)
+      if (has_ext_target && input.enable_plasticity && input.target.is_finite()) {
+        const auto evs = hyp_engine_.observe_outcome(
+            step_count_, input.observation, input.target, "env_step_" + std::to_string(step_count_),
+            "env", 0.95, dam_det.has_conflict, exp_id,
+            reasoning::EvidenceRole::Validation, true);
+        if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                                       diag::EventCategory::Decision)) {
+          for (const auto& ev : evs) {
+            const diag::DiagLevel lvl = (ev.status == "WARN") ? diag::DiagLevel::WARN
+                                                              : diag::DiagLevel::DEBUG;
+            diag_->emit_event(lvl, diag::Subsystem::Reasoning, diag::EventCategory::Decision,
+                              ev.name, ev.status, ev.subject, ev.reason, ev.payload_json, "",
+                              diag::EvidenceOrigin::Observed);
+          }
+        }
+      }
+
+      last_reasoned_obs_ = input.observation;
+      has_last_reasoned_obs_ = true;
+      reasoning_in_progress_ = false;
+    }
+  }
+
   return out;
 }
 
@@ -4482,12 +4621,41 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
       reasoning::MemoryHint mh;
       mh.observation = r.observation;
       mh.outcome = r.target;
+      mh.source_experience_id = r.record_id;
+      mh.store_origin = "cl_bank";
       mh.reliability = r.confidence;
       mh.source_id = "cl_bank_" + std::to_string(r.record_id);
       mh.dependency_group = "cl_bank_" + std::to_string(r.task_domain_id);
       mh.origin = "consolidation_memory";
       mh.has_conflict = false;
+      mh.provisional = false;
       q.memory_hints.push_back(std::move(mh));
+    }
+
+    // Pull relevant Working Memory keyed slot (Stage 6.3.1 Phase D integration)
+    if (observation.size() == cfg_.obs_dim && observation.is_finite()) {
+      math::Vector wm_q(cfg_.wm_dim, 0.0);
+      for (std::size_t d = 0; d < std::min(cfg_.wm_dim, observation.size()); ++d) {
+        wm_q[d] = observation[d];
+      }
+      const auto wm_r = working_memory_.retrieve_relevant(wm_q, 0.60, 0.08, step_count_, 0, true);
+      if (wm_r.found && !wm_r.content.empty()) {
+        reasoning::MemoryHint wmh;
+        wmh.observation = observation;
+        wmh.outcome = math::Vector(cfg_.target_dim, 0.0);
+        for (std::size_t d = 0; d < std::min(cfg_.target_dim, wm_r.content.size()); ++d) {
+          wmh.outcome[d] = wm_r.content[d];
+        }
+        wmh.source_experience_id = 0;
+        wmh.store_origin = "wm";
+        wmh.reliability = wm_r.has_conflict ? 0.30 : std::clamp(wm_r.confidence, 0.2, 1.0);
+        wmh.source_id = "wm_slot_" + std::to_string(wm_r.selected_slot);
+        wmh.dependency_group = "wm";
+        wmh.origin = "working_memory";
+        wmh.has_conflict = wm_r.has_conflict;
+        wmh.provisional = true;
+        q.memory_hints.push_back(std::move(wmh));
+      }
     }
 
     // Pull detailed DAM recall (flagging unresolved conflicts explicitly!)
@@ -4498,26 +4666,45 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
         reasoning::MemoryHint dmh;
         dmh.observation = dam_det.raw_key;
         dmh.outcome = dam_det.value;
+        dmh.source_experience_id = dam_det.matched_id;
+        dmh.store_origin = "dam";
         dmh.reliability = dam_det.has_conflict ? 0.35 : std::clamp(dam_det.confidence, 0.2, 1.0);
         dmh.source_id = "dam_rec_" + std::to_string(dam_det.matched_id);
         dmh.dependency_group = "dam";
         dmh.origin = "dam_recall";
         dmh.has_conflict = dam_det.has_conflict;
+        dmh.provisional = true;
         q.memory_hints.push_back(std::move(dmh));
       }
     }
 
     // Pull active VSA KB facts into relational link chain (respecting conflict status!)
-    for (const auto& vf : vsa_facts_) {
-      reasoning::RelationalLink lnk;
-      lnk.subject = vf.subject;
-      lnk.relation = vf.relation;
-      lnk.object = vf.object;
-      lnk.confidence = vf.confidence;
-      lnk.source_id = "vsa_fact_" + std::to_string(vf.id);
-      lnk.has_conflict = vf.has_conflict && !vf.resolved;
-      q.relational_links.push_back(std::move(lnk));
+    if (hyp_engine_.config().enable_vsa_integration) {
+      for (const auto& vf : vsa_facts_) {
+        if (!vf.active) continue;
+        reasoning::RelationalLink lnk;
+        lnk.subject = vf.subject;
+        lnk.relation = vf.relation;
+        lnk.object = vf.object;
+        lnk.confidence = vf.confidence;
+        lnk.source_id = "vsa_fact_" + std::to_string(vf.id);
+        lnk.has_conflict = vf.has_conflict && !vf.resolved;
+        q.relational_links.push_back(std::move(lnk));
+      }
     }
+  }
+
+  // Pull World Model epistemic uncertainty & prediction reference (Stage 6.3.1 Phase D)
+  if (hyp_engine_.config().enable_world_model_integration &&
+      observation.size() == cfg_.obs_dim && observation.is_finite()) {
+    math::Vector pc_ref(cfg_.target_dim, 0.0);
+    pc_net_.predict(observation, pc_ref);
+    q.has_world_model_prediction = true;
+    q.world_model_prediction = pc_ref;
+    const double wm_std = world_model_.estimate_prior_uncertainty();
+    const double wm_kl = world_model_.epistemic_novelty(observation);
+    q.world_model_uncertainty = std::clamp(0.5 * wm_std + 0.5 * std::tanh(wm_kl), 0.0, 1.0);
+    q.world_model_ref = "world_model_step_" + std::to_string(step_count_);
   }
 
   reasoning::ReasoningResult res = hyp_engine_.reason(q);

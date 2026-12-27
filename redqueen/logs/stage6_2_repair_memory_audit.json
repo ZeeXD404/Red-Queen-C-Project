@@ -1,8 +1,8 @@
 {
     "fingerprint": {
     "suite": "stage6_2_repair_memory_audit",
-    "source_hash": "b6c93cef4924d2e7 (70 files)",
-    "binary_hash": "1b3b273aebf17ebf",
+    "source_hash": "2efde25ac4a5d323 (71 files)",
+    "binary_hash": "ed67d13038fdb46c",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,16 +11,16 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-27T08:53:12Z",
+    "timestamp_utc": "2026-12-27T10:02:42Z",
     "config": "default_vsa2048_dam64_cl384",
     "params": "deterministic",
     "seeds": [1001]
   },
   "historical_baseline_note": "Pre-Stage-6.2 doc values were captured before ConsolidationBank and lazy EWC buffers were introduced; stage6_1_hardening_results.json was overwritten by Stage 6.2 with a hardcoded placeholder source_hash. This file preserves a fresh fingerprinted measurement.",
   "horizons": [
-    {"steps":1000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2572704,"cl_bank":314760},"tracked_aligned_bytes":{"q1":3961344,"mid":3467200,"q3":2995008,"end":3046144},"allocator_mallinfo2":{"uordblks_q1":4388528,"uordblks_mid":3795424,"uordblks_q3":3340672,"uordblks_end":3402848,"fordblks_end":3642272},"resident_vmrss_kb":{"mid":14480,"end":14400},"vsa_facts":64,"dam_patterns":64,"dam_versions":128,"cl_bank_size":384,"vsa_kb_norm":6.505804135,"all_finite":true},
-    {"steps":5000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2638624,"cl_bank":317608},"tracked_aligned_bytes":{"q1":3049088,"mid":3093888,"q3":3122560,"end":3150528},"allocator_mallinfo2":{"uordblks_q1":3659248,"uordblks_mid":3743024,"uordblks_q3":3839136,"uordblks_end":3898128,"fordblks_end":3319024},"resident_vmrss_kb":{"mid":14328,"end":14328},"vsa_facts":64,"dam_patterns":64,"dam_versions":704,"cl_bank_size":384,"vsa_kb_norm":6.495944056,"all_finite":true},
-    {"steps":10000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2753984,"cl_bank":320727},"tracked_aligned_bytes":{"q1":3093888,"mid":3151168,"q3":3228608,"end":3277888},"allocator_mallinfo2":{"uordblks_q1":3747680,"uordblks_mid":3901776,"uordblks_q3":3998864,"uordblks_end":4054768,"fordblks_end":3326224},"resident_vmrss_kb":{"mid":14488,"end":14488},"vsa_facts":64,"dam_patterns":64,"dam_versions":874,"cl_bank_size":384,"vsa_kb_norm":6.541685137,"all_finite":true}
+    {"steps":1000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2572704,"cl_bank":314760},"tracked_aligned_bytes":{"q1":3974080,"mid":3479936,"q3":3007744,"end":3071936},"allocator_mallinfo2":{"uordblks_q1":4449136,"uordblks_mid":3855488,"uordblks_q3":3400576,"uordblks_end":3517088,"fordblks_end":3560800},"resident_vmrss_kb":{"mid":15304,"end":15304},"vsa_facts":64,"dam_patterns":64,"dam_versions":128,"cl_bank_size":384,"vsa_kb_norm":6.505804135,"all_finite":true},
+    {"steps":5000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2638624,"cl_bank":317608},"tracked_aligned_bytes":{"q1":3074880,"mid":3119680,"q3":3148352,"end":3176320},"allocator_mallinfo2":{"uordblks_q1":3773696,"uordblks_mid":3859328,"uordblks_q3":3955040,"uordblks_end":4013408,"fordblks_end":3289760},"resident_vmrss_kb":{"mid":15284,"end":15284},"vsa_facts":64,"dam_patterns":64,"dam_versions":704,"cl_bank_size":384,"vsa_kb_norm":6.495944056,"all_finite":true},
+    {"steps":10000,"seed":1001,"logical_capacity":{"vsa_max_facts":64,"dam_max_patterns":64,"cl_max_experiences":384},"estimated_bytes":{"vsa":2753984,"cl_bank":320727},"tracked_aligned_bytes":{"q1":3119680,"mid":3176960,"q3":3266688,"end":3315968},"allocator_mallinfo2":{"uordblks_q1":3865056,"uordblks_mid":4019456,"uordblks_q3":4169536,"uordblks_end":4224752,"fordblks_end":2971920},"resident_vmrss_kb":{"mid":15180,"end":15180},"vsa_facts":64,"dam_patterns":64,"dam_versions":874,"cl_bank_size":384,"vsa_kb_norm":6.541685137,"all_finite":true}
   ],
-  "growth_5k_to_10k": {"aligned_bytes":127360,"uordblks_bytes":156640}
+  "growth_5k_to_10k": {"aligned_bytes":139648,"uordblks_bytes":211344}
 }

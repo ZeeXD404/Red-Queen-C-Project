@@ -61,6 +61,26 @@ double safe_log(double x) noexcept {
   return std::log(std::max(x, 1e-12));
 }
 
+void add_unique_u64(std::vector<std::uint64_t>& dst, std::uint64_t v) {
+  if (v == 0) return;
+  if (std::find(dst.begin(), dst.end(), v) == dst.end()) {
+    dst.push_back(v);
+  }
+}
+
+void add_unique_str(std::vector<std::string>& dst, const std::string& s) {
+  if (s.empty()) return;
+  if (std::find(dst.begin(), dst.end(), s) == dst.end()) {
+    dst.push_back(s);
+  }
+}
+
+bool is_abstain_decision(AbstentionDecision d) noexcept {
+  return d != AbstentionDecision::Prediction &&
+         d != AbstentionDecision::TentativePrediction &&
+         d != AbstentionDecision::Known;
+}
+
 }  // namespace
 
 const char* hypothesis_status_name(HypothesisStatus s) noexcept {
@@ -86,6 +106,8 @@ const char* abstention_decision_name(AbstentionDecision d) noexcept {
     case AbstentionDecision::OutOfDistribution: return "OutOfDistribution";
     case AbstentionDecision::NoiseSuspected: return "NoiseSuspected";
     case AbstentionDecision::Abstain: return "Abstain";
+    case AbstentionDecision::Known: return "Known";
+    case AbstentionDecision::ContradictoryEvidence: return "ContradictoryEvidence";
   }
   return "Abstain";
 }
@@ -101,6 +123,59 @@ const char* evidence_kind_name(EvidenceKind k) noexcept {
     case EvidenceKind::Independent: return "Independent";
   }
   return "Neutral";
+}
+
+const char* evidence_role_name(EvidenceRole r) noexcept {
+  switch (r) {
+    case EvidenceRole::Generation: return "Generation";
+    case EvidenceRole::Fitting: return "Fitting";
+    case EvidenceRole::Validation: return "Validation";
+    case EvidenceRole::IndependentSupport: return "IndependentSupport";
+    case EvidenceRole::Contradiction: return "Contradiction";
+    case EvidenceRole::Provisional: return "Provisional";
+  }
+  return "Provisional";
+}
+
+const char* evidence_validation_status_name(EvidenceValidationStatus s) noexcept {
+  switch (s) {
+    case EvidenceValidationStatus::Provisional: return "Provisional";
+    case EvidenceValidationStatus::Verified: return "Verified";
+    case EvidenceValidationStatus::SelfOriginBlocked: return "SelfOriginBlocked";
+    case EvidenceValidationStatus::DuplicateBlocked: return "DuplicateBlocked";
+    case EvidenceValidationStatus::CorrelatedDiscounted: return "CorrelatedDiscounted";
+    case EvidenceValidationStatus::Unreliable: return "Unreliable";
+  }
+  return "Provisional";
+}
+
+std::uint64_t HypothesisEngine::compute_pair_signature(const math::Vector& obs,
+                                                       const math::Vector& outcome) noexcept {
+  // Deterministic 64-bit FNV-1a over quantized (obs, outcome) for diagnostics & auto-correlation ONLY.
+  std::uint64_t h = 14695981039346656037ULL;
+  auto mix_vec = [&](const math::Vector& v) {
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      const double x = std::isfinite(v[i]) ? v[i] : 0.0;
+      const auto q = static_cast<std::int64_t>(std::llround(x * 1000.0));
+      const auto u = static_cast<std::uint64_t>(q);
+      for (int b = 0; b < 8; ++b) {
+        h ^= (u >> (b * 8)) & 0xFFULL;
+        h *= 1099511628211ULL;
+      }
+    }
+    h ^= static_cast<std::uint64_t>(v.size());
+    h *= 1099511628211ULL;
+  };
+  mix_vec(obs);
+  mix_vec(outcome);
+  return h;
+}
+
+std::string HypothesisEngine::content_correlation_group(const math::Vector& obs,
+                                                        const math::Vector& outcome) {
+  std::ostringstream oss;
+  oss << "cg_" << std::hex << compute_pair_signature(obs, outcome);
+  return oss.str();
 }
 
 HypothesisEngine::HypothesisEngine(const HypothesisEngineConfig& cfg)
@@ -131,6 +206,7 @@ void HypothesisEngine::set_config(const HypothesisEngineConfig& cfg) {
 
 void HypothesisEngine::reset() {
   hypotheses_.clear();
+  pending_preds_.clear();
   cal_samples_.clear();
   obs_mean_ = math::Vector(cfg_.obs_dim, 0.0);
   obs_m2_ = math::Vector(cfg_.obs_dim, 0.0);
@@ -140,11 +216,13 @@ void HypothesisEngine::reset() {
   out_count_ = 0;
   next_hyp_id_ = 1;
   next_ev_id_ = 1;
+  next_pred_id_ = 1;
   total_generated_ = 0;
   total_rejected_ = 0;
   total_revised_ = 0;
   total_abstained_ = 0;
   total_duplicates_blocked_ = 0;
+  total_self_support_blocked_ = 0;
   rng_ = math::DeterministicRng(cfg_.seed);
   ensure_null_model();
 }
@@ -170,6 +248,7 @@ void HypothesisEngine::ensure_null_model() {
   null_h.prior = 0.25;
   null_h.confidence = 0.5;
   null_h.residual_var_ema = 0.5;
+  null_h.predictive_uncertainty = 0.85;
   null_h.epistemic_uncertainty = 0.85;
   hypotheses_.push_back(std::move(null_h));
 }
@@ -197,7 +276,8 @@ math::Vector HypothesisEngine::predict_with_hypothesis(const HypothesisEntry& h,
 void HypothesisEngine::update_hypothesis_model(HypothesisEntry& h,
                                                const math::Vector& obs,
                                                const math::Vector& outcome,
-                                               double weight) {
+                                               double weight,
+                                               std::uint64_t exp_id) {
   if (h.is_null_model || !vec_finite(obs, cfg_.obs_dim) || !vec_finite(outcome, cfg_.target_dim)) {
     return;
   }
@@ -215,6 +295,12 @@ void HypothesisEngine::update_hypothesis_model(HypothesisEntry& h,
       w = (1.0 - cfg_.ridge_decay) * w + eff_lr * err * obs[j];
     }
     h.weights[d * stride + cfg_.obs_dim] += eff_lr * err;
+  }
+  if (exp_id != 0) {
+    add_unique_u64(h.fitting_experience_ids, exp_id);
+    if (h.fitting_experience_ids.size() > 64) {
+      h.fitting_experience_ids.erase(h.fitting_experience_ids.begin());
+    }
   }
 
   // Update Welford context centroid/spread for this hypothesis scope
@@ -275,6 +361,14 @@ double HypothesisEngine::compute_ood_distance(const math::Vector& obs) const noe
   return std::sqrt(z_sq / static_cast<double>(cfg_.obs_dim));
 }
 
+double HypothesisEngine::compute_ood_uncertainty(double ood_dist) const noexcept {
+  if (obs_count_ < 6) return 0.0;
+  const double thresh = std::max(0.5, cfg_.ood_distance_threshold);
+  // Smooth logistic ramp centered at ood_distance_threshold
+  const double x = std::clamp((ood_dist - thresh) * 1.4, -12.0, 12.0);
+  return 1.0 / (1.0 + std::exp(-x));
+}
+
 double HypothesisEngine::scope_distance(const HypothesisEntry& h, const math::Vector& obs) const noexcept {
   if (h.is_null_model || h.scope_samples == 0 || !vec_finite(obs, cfg_.obs_dim)) {
     return 0.0;
@@ -301,10 +395,45 @@ bool HypothesisEngine::is_in_exception_context(const HypothesisEntry& h,
   return false;
 }
 
+bool HypothesisEngine::matches_creation_pair(const HypothesisEntry& h,
+                                             const math::Vector& obs,
+                                             const math::Vector& outcome,
+                                             std::uint64_t exp_id,
+                                             std::uint64_t step) const noexcept {
+  if (h.is_null_model) return false;
+  if (exp_id != 0 && h.creation_experience_id != 0 && exp_id == h.creation_experience_id) {
+    return true;
+  }
+  if (h.creation_observation.size() == obs.size() && h.creation_outcome.size() == outcome.size() &&
+      step == h.created_step &&
+      vec_l2_diff(h.creation_observation, obs) < 1e-6 &&
+      vec_l2_diff(h.creation_outcome, outcome) < 1e-6) {
+    return true;
+  }
+  return false;
+}
+
 bool HypothesisEngine::is_duplicate_evidence(const HypothesisEntry& h,
-                                             const HypothesisEvidence& ev) const noexcept {
+                                             const HypothesisEvidence& ev,
+                                             bool& out_self_origin) const noexcept {
+  out_self_origin = false;
+  // 1) Self-origin check against creation experience/pair
+  if (cfg_.enable_independent_validation &&
+      matches_creation_pair(h, ev.observation, ev.outcome, ev.source_experience_id, ev.step)) {
+    out_self_origin = true;
+    return true;
+  }
+  // 2) Cross-store duplicate check by explicit source_experience_id (WM / DAM / CL bank)
   for (const auto& prev : h.evidence_log) {
     if (ev.evidence_id != 0 && prev.evidence_id == ev.evidence_id) {
+      return true;
+    }
+    if (cfg_.enable_independent_validation &&
+        ev.source_experience_id != 0 && prev.source_experience_id != 0 &&
+        prev.source_experience_id == ev.source_experience_id) {
+      if (prev.role == EvidenceRole::Generation || prev.role == EvidenceRole::Fitting) {
+        out_self_origin = true;
+      }
       return true;
     }
     if (prev.source_id == ev.source_id && prev.step == ev.step &&
@@ -312,6 +441,13 @@ bool HypothesisEngine::is_duplicate_evidence(const HypothesisEntry& h,
         vec_l2_diff(prev.outcome, ev.outcome) < 1e-6) {
       return true;
     }
+  }
+  // 3) Check fitting experience IDs so training data is never double-counted as independent validation
+  if (cfg_.enable_independent_validation && ev.source_experience_id != 0 &&
+      std::find(h.fitting_experience_ids.begin(), h.fitting_experience_ids.end(),
+                ev.source_experience_id) != h.fitting_experience_ids.end()) {
+    out_self_origin = true;
+    return true;
   }
   return false;
 }
@@ -335,7 +471,6 @@ void HypothesisEngine::append_evidence(HypothesisEntry& h, HypothesisEvidence ev
 }
 
 void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
-  // Correlation-aware effective sample size accounting (no double-counting correlated sources!)
   struct GroupAgg {
     double sup_sum = 0.0;
     double con_sum = 0.0;
@@ -347,30 +482,81 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
   };
   std::map<std::string, GroupAgg> groups;
   std::set<std::string> indep_sources;
+  double rel_total = 0.0;
+  std::size_t rel_count = 0;
+  std::size_t prov_count = 0;
+  std::size_t self_blocked = 0;
 
   for (const auto& ev : h.evidence_log) {
-    if (ev.kind == EvidenceKind::Missing || ev.kind == EvidenceKind::Unreliable) {
+    if (ev.validation_status == EvidenceValidationStatus::SelfOriginBlocked || ev.is_self_origin) {
+      ++self_blocked;
+      if (cfg_.enable_independent_validation) {
+        continue;
+      }
+    }
+    if (ev.validation_status == EvidenceValidationStatus::DuplicateBlocked || ev.is_duplicate_blocked) {
       continue;
     }
-    const std::string gkey = cfg_.enable_correlation_discount
-                                 ? (ev.dependency_group.empty() ? ev.source_id : ev.dependency_group)
-                                 : (ev.source_id + "#" + std::to_string(ev.evidence_id));
+    if (ev.role == EvidenceRole::Generation || ev.role == EvidenceRole::Fitting) {
+      if (cfg_.enable_independent_validation) {
+        continue;  // Generation & Fitting data NEVER inflate independent support!
+      }
+    }
+    if (ev.role == EvidenceRole::Provisional && ev.kind != EvidenceKind::Contradicting) {
+      ++prov_count;
+      if (cfg_.enable_independent_validation) {
+        continue;  // Unverified provisional hints cannot confirm a hypothesis!
+      }
+    }
+    if (ev.kind == EvidenceKind::Missing || ev.kind == EvidenceKind::Unreliable ||
+        ev.validation_status == EvidenceValidationStatus::Unreliable) {
+      continue;
+    }
+
+    // Correlation key: uses dependency_group AND automatic content-similarity correlation when enabled.
+    std::string gkey;
+    if (cfg_.enable_correlation_discount) {
+      gkey = ev.dependency_group.empty() ? ev.source_id : ev.dependency_group;
+      if (cfg_.enable_auto_correlation_detection && !ev.observation.empty() && !ev.outcome.empty()) {
+        // Content-identical observations share a content group even if caller uses different group names.
+        for (const auto& other : h.evidence_log) {
+          if (&other == &ev) continue;
+          if (other.role == EvidenceRole::Generation || other.role == EvidenceRole::Fitting) continue;
+          if (other.validation_status == EvidenceValidationStatus::DuplicateBlocked ||
+              other.validation_status == EvidenceValidationStatus::SelfOriginBlocked) continue;
+          if (vec_l2_diff(other.observation, ev.observation) < 1e-6 &&
+              vec_l2_diff(other.outcome, ev.outcome) < 1e-6) {
+            gkey = content_correlation_group(ev.observation, ev.outcome);
+            break;
+          }
+        }
+      }
+    } else {
+      gkey = ev.source_id + "#" + std::to_string(ev.evidence_id);
+    }
+
     auto& g = groups[gkey];
     g.rel_sum += ev.reliability;
     g.llr_sum += ev.log_likelihood_ratio * ev.reliability;
     ++g.cnt;
+    rel_total += ev.reliability;
+    ++rel_count;
+
     if (ev.kind == EvidenceKind::Supporting ||
         (ev.kind == EvidenceKind::Independent && ev.log_likelihood_ratio >= 0.0) ||
         (ev.kind == EvidenceKind::Correlated && ev.log_likelihood_ratio >= 0.0)) {
       g.sup_sum += ev.reliability;
       ++g.sup_cnt;
     } else if (ev.kind == EvidenceKind::Contradicting ||
+               ev.role == EvidenceRole::Contradiction ||
                (ev.kind == EvidenceKind::Independent && ev.log_likelihood_ratio < 0.0) ||
                (ev.kind == EvidenceKind::Correlated && ev.log_likelihood_ratio < 0.0)) {
       g.con_sum += ev.reliability;
       ++g.con_cnt;
     }
-    if (ev.independent && ev.reliability >= 0.4) {
+    if (ev.independent && ev.reliability >= 0.4 &&
+        ev.role != EvidenceRole::Generation && ev.role != EvidenceRole::Fitting &&
+        ev.role != EvidenceRole::Provisional) {
       indep_sources.insert(gkey);
     }
   }
@@ -380,8 +566,8 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
   double eff_llr = 0.0;
   for (const auto& [_, g] : groups) {
     if (g.cnt == 0) continue;
-    // Sub-linear damping inside a correlated dependency group:
-    // 1 source = 1.0x; 10 correlated copies = ~1.35x (NOT 10x!)
+    // Sub-linear damping inside a correlated dependency/content group:
+    // 1 source = 1.0x; 10 correlated copies = ~1.27x (NOT 10x!)
     const double sup_factor =
         (g.sup_cnt > 0)
             ? (cfg_.enable_correlation_discount
@@ -409,6 +595,9 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
   h.effective_support_n = eff_sup;
   h.effective_contradict_n = eff_con;
   h.independent_sources = indep_sources.size();
+  h.evidence_reliability_mean = (rel_count > 0) ? (rel_total / static_cast<double>(rel_count)) : 0.0;
+  h.provisional_evidence_count = prov_count;
+  h.self_support_blocked_count = self_blocked;
   h.cumulative_log_lik = std::clamp(eff_llr, -24.0, 24.0);
   const double tot = eff_sup + eff_con;
   h.contradiction_ratio = (tot > 1e-9) ? (eff_con / tot) : 0.0;
@@ -422,7 +611,8 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
     const std::string& origin,
     const std::string& provenance,
     std::uint64_t parent_id,
-    double prior) {
+    double prior,
+    std::uint64_t creation_experience_id) {
   if (!cfg_.enable_generation || !vec_finite(obs, cfg_.obs_dim) ||
       !vec_finite(outcome, cfg_.target_dim)) {
     return 0;
@@ -433,12 +623,18 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
   h.parent_id = parent_id;
   h.created_step = step;
   h.last_updated_step = step;
+  h.creation_experience_id = creation_experience_id;
+  h.creation_observation = obs;
+  h.creation_outcome = outcome;
   h.status = HypothesisStatus::Candidate;
   h.origin = origin;
   h.provenance = provenance;
   h.context_centroid = obs;
   h.context_m2 = math::Vector(cfg_.obs_dim, 0.0);
   h.scope_samples = 1;
+  if (creation_experience_id != 0) {
+    h.fitting_experience_ids.push_back(creation_experience_id);
+  }
   const double nrm = math::l2_norm(obs.span());
   h.representation = math::Vector(cfg_.obs_dim, 0.0);
   if (nrm > 1e-12) {
@@ -460,7 +656,35 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
   h.prior = std::clamp(prior, 0.05, 0.95);
   h.confidence = h.prior;
   h.residual_var_ema = 0.25;
-  h.epistemic_uncertainty = 0.85;
+  h.predictive_uncertainty = 0.70;
+  h.epistemic_uncertainty = 0.95;  // Unvalidated until independent evidence arrives!
+  h.evidence_reliability_mean = 0.0;
+
+  // Stage 6.3.1 (Phase B): Record creation origin explicitly with role=Generation,
+  // validation_status=SelfOriginBlocked (ZERO fake independent support!).
+  HypothesisEvidence gen_ev;
+  gen_ev.evidence_id = next_ev_id_++;
+  gen_ev.step = step;
+  gen_ev.source_experience_id = creation_experience_id;
+  gen_ev.content_signature_hash = compute_pair_signature(obs, outcome);
+  gen_ev.hypothesis_id = h.id;
+  gen_ev.source_id = provenance;
+  gen_ev.dependency_group = origin;
+  gen_ev.kind = EvidenceKind::Neutral;
+  gen_ev.role = EvidenceRole::Generation;
+  gen_ev.validation_status = EvidenceValidationStatus::SelfOriginBlocked;
+  gen_ev.observation = obs;
+  gen_ev.outcome = outcome;
+  gen_ev.reliability = 0.0;
+  gen_ev.residual = 0.0;
+  gen_ev.log_likelihood_ratio = 0.0;
+  gen_ev.correlation_discount = 0.0;
+  gen_ev.independent = false;
+  gen_ev.is_self_origin = true;
+  gen_ev.provenance = origin;
+  h.evidence_log.push_back(std::move(gen_ev));
+  h.self_support_blocked_count = 1;
+
   append_revision(h, step, RevisionAction::Created, HypothesisStatus::Candidate,
                   HypothesisStatus::Candidate, 0.0, h.confidence, 0, origin);
 
@@ -473,7 +697,6 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
 
 void HypothesisEngine::enforce_capacity() {
   while (hypotheses_.size() > cfg_.max_hypotheses) {
-    // Never evict the null/noise model. Evict oldest Rejected first, then lowest-confidence Candidate.
     std::size_t victim = hypotheses_.size();
     double worst_score = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
@@ -498,13 +721,18 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
   ensure_null_model();
   if (hypotheses_.empty()) return;
 
-  // Softmax over log(prior) + cumulative_log_lik - scope_penalty (for non-null hypotheses)
+  const double ood_d = compute_ood_distance(obs);
+  const double ood_u = compute_ood_uncertainty(ood_d);
+
   std::vector<double> log_posts(hypotheses_.size(), -1e9);
   double max_lp = -1e18;
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const auto& h = hypotheses_[i];
     if (h.status == HypothesisStatus::Rejected) {
       log_posts[i] = -30.0;
+    } else if (!cfg_.enable_hypothesis_competition) {
+      // Ablation C: disable competition (flat uniform score across non-rejected candidates).
+      log_posts[i] = 0.0;
     } else if (h.is_null_model) {
       double null_var = 0.25;
       if (out_count_ > 2) {
@@ -534,7 +762,6 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
   }
   const double inv_sum = (sum_exp > 1e-18) ? (1.0 / sum_exp) : 0.0;
 
-  // Entropy of posterior for epistemic uncertainty
   double entropy = 0.0;
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const double p = log_posts[i] * inv_sum;
@@ -551,6 +778,8 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
     h.last_updated_step = step;
 
     const double evid_lack = std::exp(-0.55 * h.effective_support_n);
+    h.predictive_uncertainty = std::clamp(std::sqrt(std::max(0.0, h.residual_var_ema)) / 1.5, 0.0, 1.0);
+    h.ood_uncertainty = ood_u;
     h.epistemic_uncertainty = std::clamp(
         0.42 * norm_ent + 0.38 * evid_lack + 0.20 * h.contradiction_ratio, 0.0, 1.0);
 
@@ -599,6 +828,72 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
   }
 }
 
+PendingPrediction HypothesisEngine::predict_and_record(const math::Vector& observation,
+                                                       std::uint64_t step,
+                                                       std::uint64_t source_experience_id) {
+  ReasoningQuery q;
+  q.step = step;
+  q.experience_id = source_experience_id;
+  q.observation = observation;
+  const ReasoningResult r = reason(q);
+
+  PendingPrediction pp;
+  pp.prediction_id = next_pred_id_++;
+  pp.hypothesis_id = r.winning_hypothesis_id;
+  pp.source_experience_id = source_experience_id;
+  pp.step = step;
+  pp.observation = observation;
+  pp.predicted_outcome = r.predicted_outcome;
+  pp.confidence = r.calibrated_confidence;
+  pp.uncertainty = r.uncertainty;
+  pp.resolved = false;
+
+  if (pending_preds_.size() >= cfg_.max_pending_predictions) {
+    pending_preds_.erase(pending_preds_.begin());
+  }
+  pending_preds_.push_back(pp);
+  return pp;
+}
+
+double HypothesisEngine::resolve_prediction(std::uint64_t prediction_id,
+                                            const math::Vector& actual_outcome,
+                                            std::uint64_t step,
+                                            const std::string& source_id,
+                                            const std::string& dependency_group,
+                                            double reliability,
+                                            std::vector<ReasoningEvent>* out_events) {
+  for (auto& pp : pending_preds_) {
+    if (pp.prediction_id != prediction_id || pp.resolved) continue;
+    pp.resolved = true;
+    const double mse = vec_mse(pp.predicted_outcome, actual_outcome);
+    for (auto& h : hypotheses_) {
+      if (h.id == pp.hypothesis_id) {
+        h.validation_mse_ema = (h.validation_count == 0)
+                                   ? mse
+                                   : (0.75 * h.validation_mse_ema + 0.25 * mse);
+        ++h.validation_count;
+        break;
+      }
+    }
+    const bool ok = (mse <= cfg_.falsification_residual_thresh * cfg_.falsification_residual_thresh);
+    const bool ab = (pp.uncertainty.knowledge_state != "Known" &&
+                     pp.uncertainty.knowledge_state != "Prediction" &&
+                     pp.uncertainty.knowledge_state != "Tentative" &&
+                     pp.uncertainty.knowledge_state != "TentativePrediction");
+    const bool should_abstain = (pp.uncertainty.ood_uncertainty > 0.5);
+    record_calibration_sample(pp.confidence, ok, ab, should_abstain);
+
+    auto evs = observe_outcome(step, pp.observation, actual_outcome, source_id, dependency_group,
+                               reliability, false, pp.source_experience_id,
+                               EvidenceRole::Validation, false);
+    if (out_events) {
+      out_events->insert(out_events->end(), evs.begin(), evs.end());
+    }
+    return mse;
+  }
+  return -1.0;
+}
+
 std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     std::uint64_t step,
     const math::Vector& observation,
@@ -606,12 +901,16 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     const std::string& source_id,
     const std::string& dependency_group,
     double reliability,
-    bool is_conflict) {
+    bool is_conflict,
+    std::uint64_t source_experience_id,
+    EvidenceRole requested_role,
+    bool allow_model_update) {
   std::vector<ReasoningEvent> events;
   if (!vec_finite(observation, cfg_.obs_dim) || !vec_finite(actual_outcome, cfg_.target_dim)) {
     return events;
   }
   const double rel = std::clamp(std::isfinite(reliability) ? reliability : 0.0, 0.0, 1.0);
+  const std::uint64_t sig_hash = compute_pair_signature(observation, actual_outcome);
   update_global_obs_stats(observation);
   update_global_outcome_stats(actual_outcome);
 
@@ -628,20 +927,29 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
         HypothesisEvidence ev;
         ev.evidence_id = next_ev_id_++;
         ev.step = step;
+        ev.source_experience_id = source_experience_id;
+        ev.content_signature_hash = sig_hash;
+        ev.hypothesis_id = h.id;
         ev.source_id = source_id;
         ev.dependency_group = dependency_group;
         ev.observation = observation;
         ev.outcome = actual_outcome;
         ev.reliability = rel;
         ev.residual = std::sqrt(null_mse);
-        // Null hypothesis log-likelihood relative to baseline noise floor
+        ev.role = requested_role;
         const double sigma2 = std::max(0.08, h.residual_var_ema);
         const double llr = std::clamp(0.45 * (sigma2 - null_mse) / sigma2, -1.8, 1.8);
         ev.log_likelihood_ratio = llr;
-        ev.independent = (source_id != dependency_group || dependency_group == "env");
+        ev.independent = (requested_role != EvidenceRole::Provisional &&
+                          requested_role != EvidenceRole::Generation &&
+                          requested_role != EvidenceRole::Fitting);
+        ev.validation_status = (rel < 0.25) ? EvidenceValidationStatus::Unreliable
+                                            : (ev.independent ? EvidenceValidationStatus::Verified
+                                                              : EvidenceValidationStatus::Provisional);
         ev.kind = (rel < 0.25) ? EvidenceKind::Unreliable
                                : (llr >= 0.0 ? EvidenceKind::Supporting : EvidenceKind::Neutral);
-        if (!is_duplicate_evidence(h, ev)) {
+        bool self_orig = false;
+        if (!is_duplicate_evidence(h, ev, self_orig)) {
           append_evidence(h, std::move(ev));
           h.residual_var_ema = 0.85 * h.residual_var_ema + 0.15 * std::max(0.05, null_mse);
           recompute_hypothesis_evidence_stats(h);
@@ -666,10 +974,12 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
       continue;
     }
 
-    // Check duplicate evidence before updating!
     HypothesisEvidence ev;
     ev.evidence_id = next_ev_id_++;
     ev.step = step;
+    ev.source_experience_id = source_experience_id;
+    ev.content_signature_hash = sig_hash;
+    ev.hypothesis_id = h.id;
     ev.source_id = source_id;
     ev.dependency_group = dependency_group;
     ev.observation = observation;
@@ -677,10 +987,20 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     ev.reliability = rel;
     ev.residual = rmse;
     ev.provenance = source_id;
-    ev.independent = !is_conflict && (rel >= 0.4);
+    ev.role = requested_role;
+    ev.independent = !is_conflict && (rel >= 0.4) &&
+                     (requested_role != EvidenceRole::Generation &&
+                      requested_role != EvidenceRole::Fitting &&
+                      requested_role != EvidenceRole::Provisional);
 
-    if (is_duplicate_evidence(h, ev)) {
-      ++total_duplicates_blocked_;
+    bool self_orig = false;
+    if (is_duplicate_evidence(h, ev, self_orig)) {
+      if (self_orig) {
+        ++total_self_support_blocked_;
+        ++h.self_support_blocked_count;
+      } else {
+        ++total_duplicates_blocked_;
+      }
       continue;
     }
 
@@ -689,33 +1009,46 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     const bool in_scope = !in_exc && ((sd <= cfg_.context_match_radius * 1.35) || (h.scope_samples < 3));
 
     if (in_exc) {
-      // Explicit scope exception: do not update weights or falsify this hypothesis outside its scope.
       continue;
     }
 
-    // Log-likelihood ratio compares hypothesis MSE against the null/noise marginal MSE
     const double ref_var = std::max(0.08, std::min(1.5, null_mse + 0.06));
     const double llr = std::clamp(0.8 * (ref_var - mse) / ref_var, -3.5, 3.0);
     ev.log_likelihood_ratio = llr;
 
     if (rel < 0.25) {
       ev.kind = EvidenceKind::Unreliable;
+      ev.validation_status = EvidenceValidationStatus::Unreliable;
     } else if (is_conflict || (rmse > cfg_.falsification_residual_thresh && llr < -0.25 && in_scope)) {
       ev.kind = EvidenceKind::Contradicting;
+      ev.role = EvidenceRole::Contradiction;
+      ev.validation_status = EvidenceValidationStatus::Verified;
       ++h.consecutive_contradictions;
       events.push_back({"evidence.contradicted", "WARN", "hyp_" + std::to_string(h.id),
                         "rmse=" + std::to_string(rmse),
                         "{\"ev_id\":" + std::to_string(ev.evidence_id) +
                             ",\"source\":\"" + json_esc(source_id) + "\"}"});
     } else if (llr >= 0.0 || rmse <= 0.35) {
-      ev.kind = EvidenceKind::Supporting;
-      h.consecutive_contradictions = 0;
-      events.push_back({"evidence.supported", "OK", "hyp_" + std::to_string(h.id),
-                        "rmse=" + std::to_string(rmse),
-                        "{\"ev_id\":" + std::to_string(ev.evidence_id) +
-                            ",\"source\":\"" + json_esc(source_id) + "\"}"});
+      if (requested_role == EvidenceRole::Provisional) {
+        ev.kind = EvidenceKind::Neutral;
+        ev.validation_status = EvidenceValidationStatus::Provisional;
+      } else if (requested_role == EvidenceRole::Fitting ||
+                 requested_role == EvidenceRole::Generation) {
+        ev.kind = EvidenceKind::Neutral;
+        ev.validation_status = EvidenceValidationStatus::SelfOriginBlocked;
+        ++total_self_support_blocked_;
+      } else {
+        ev.kind = EvidenceKind::Supporting;
+        ev.validation_status = EvidenceValidationStatus::Verified;
+        h.consecutive_contradictions = 0;
+        events.push_back({"evidence.supported", "OK", "hyp_" + std::to_string(h.id),
+                          "rmse=" + std::to_string(rmse),
+                          "{\"ev_id\":" + std::to_string(ev.evidence_id) +
+                              ",\"source\":\"" + json_esc(source_id) + "\"}"});
+      }
     } else {
       ev.kind = EvidenceKind::Neutral;
+      ev.validation_status = EvidenceValidationStatus::Provisional;
     }
 
     const std::uint64_t ev_id = ev.evidence_id;
@@ -723,16 +1056,16 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     h.recent_mse_ema = 0.75 * h.recent_mse_ema + 0.25 * mse;
     h.residual_var_ema = 0.85 * h.residual_var_ema + 0.15 * std::max(0.02, mse);
 
-    // Update model only with reliable, non-conflicting, in-scope observations!
-    if (rel >= 0.25 && !is_conflict && in_scope &&
+    // Update model only when explicitly allowed, reliable, non-conflicting, and in-scope.
+    if (allow_model_update && rel >= 0.25 && !is_conflict && in_scope &&
+        requested_role != EvidenceRole::Provisional &&
         (rmse <= cfg_.falsification_residual_thresh * 1.1 || h.scope_samples < 3)) {
-      update_hypothesis_model(h, observation, actual_outcome, rel);
+      update_hypothesis_model(h, observation, actual_outcome, rel, source_experience_id);
       h.last_prediction = predict_with_hypothesis(h, observation);
     }
 
     recompute_hypothesis_evidence_stats(h);
 
-    // Hypothesis revision vs replacement check (keep full revision history!)
     if (cfg_.enable_revision && h.conflict_detected &&
         h.effective_contradict_n >= 1.0 && !in_scope) {
       h.exception_contexts.push_back(observation);
@@ -745,7 +1078,8 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     }
   }
 
-  // Dynamic hypothesis generation when existing hypotheses fail to explain reliable observation
+  // Dynamic hypothesis generation when existing hypotheses fail to explain reliable observation.
+  // Stage 6.3.1 (Phase B): NEVER seed the newly created hypothesis with self-supporting evidence!
   const bool unexplained =
       cfg_.enable_generation && rel >= 0.4 &&
       (best_non_null_idx >= hypotheses_.size() ||
@@ -755,39 +1089,24 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
         (best_non_null_idx < hypotheses_.size()) ? hypotheses_[best_non_null_idx].id : 0;
     const std::string origin = is_conflict ? "contradiction_branch" : "observation_error";
     const std::uint64_t new_id = create_hypothesis_from_observation(
-        observation, actual_outcome, step, origin, source_id, parent_id, 0.55);
+        observation, actual_outcome, step, origin, source_id, parent_id, 0.55,
+        source_experience_id);
     if (new_id != 0) {
       events.push_back({"hypothesis.generated", "OK", "hyp_" + std::to_string(new_id), origin,
                         "{\"parent_id\":" + std::to_string(parent_id) +
                             ",\"source\":\"" + json_esc(source_id) + "\"}"});
-      // Seed the newly spawned hypothesis with the evidence that triggered it
-      for (auto& h : hypotheses_) {
-        if (h.id == new_id) {
-          HypothesisEvidence sev;
-          sev.evidence_id = next_ev_id_++;
-          sev.step = step;
-          sev.source_id = source_id;
-          sev.dependency_group = dependency_group;
-          sev.kind = EvidenceKind::Supporting;
-          sev.observation = observation;
-          sev.outcome = actual_outcome;
-          sev.reliability = rel;
-          sev.residual = 0.0;
-          sev.log_likelihood_ratio = 0.85;
-          sev.independent = true;
-          sev.provenance = origin;
-          append_evidence(h, std::move(sev));
-          recompute_hypothesis_evidence_stats(h);
-          if (parent_id != 0 && cfg_.enable_revision) {
+      if (parent_id != 0 && cfg_.enable_revision) {
+        for (auto& h : hypotheses_) {
+          if (h.id == new_id) {
             ++total_revised_;
             append_revision(h, step, RevisionAction::Revised, HypothesisStatus::Candidate,
-                            HypothesisStatus::WeaklySupported, 0.55, 0.60, 0,
+                            HypothesisStatus::Candidate, 0.55, 0.55, 0,
                             "branched_from_falsified_parent");
             events.push_back({"reasoning.revised", "OK", "hyp_" + std::to_string(new_id),
                               "branched_from_parent",
                               "{\"parent_id\":" + std::to_string(parent_id) + "}"});
+            break;
           }
-          break;
         }
       }
     }
@@ -820,6 +1139,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
   if (!vec_finite(query.observation, cfg_.obs_dim)) {
     res.decision = AbstentionDecision::Abstain;
     res.rationale = "invalid_or_dimension_mismatch_observation";
+    res.uncertainty.knowledge_state = "Abstain";
     ++total_abstained_;
     return res;
   }
@@ -829,131 +1149,380 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
   const std::uint64_t rej_before = total_rejected_;
   const std::uint64_t rev_before = total_revised_;
   const std::uint64_t dup_before = total_duplicates_blocked_;
+  const std::uint64_t self_before = total_self_support_blocked_;
 
   auto add_step = [&](ReasoningOp op, const std::string& in_ref, const std::string& out_ref,
-                      double conf, const std::string& notes, bool cyc = false) {
+                      double conf, double unc, const std::string& notes,
+                      const std::string& exec_status = "OK",
+                      bool cyc = false,
+                      const std::vector<std::uint64_t>& ev_ids = {},
+                      const std::vector<std::uint64_t>& hyp_ids = {},
+                      const std::vector<std::string>& mem_refs = {},
+                      const std::vector<std::string>& vsa_refs = {},
+                      const std::vector<std::string>& wm_refs = {},
+                      bool has_pe = false, double pe = 0.0,
+                      const std::string& rej_reason = "") {
     if (res.trace.size() >= cfg_.max_reasoning_steps) return;
     ReasoningStep st;
     st.step_index = res.trace.size();
+    st.has_parent_step = !res.trace.empty();
+    st.parent_step_id = res.trace.empty() ? 0 : (res.trace.size() - 1);
     st.op = op;
     st.input_ref = in_ref;
     st.output_ref = out_ref;
-    st.confidence = conf;
+    st.evidence_ids = ev_ids;
+    st.hypothesis_ids = hyp_ids;
+    st.memory_refs = mem_refs;
+    st.vsa_refs = vsa_refs;
+    st.world_model_refs = wm_refs;
+    st.confidence = std::clamp(conf, 0.0, 1.0);
+    st.uncertainty = std::clamp(unc, 0.0, 1.0);
+    st.has_prediction_error = has_pe;
+    st.prediction_error = pe;
     st.cycle_guarded = cyc;
+    st.execution_status = exec_status;
+    st.rejection_reason = rej_reason;
     st.notes = notes;
     res.trace.push_back(std::move(st));
     res.events.push_back({"reasoning.step_completed", cyc ? "WARN" : "OK",
                           "step_" + std::to_string(res.trace.size() - 1), notes,
                           "{\"op\":" + std::to_string(static_cast<int>(op)) +
-                              ",\"conf\":" + std::to_string(conf) + "}"});
+                              ",\"conf\":" + std::to_string(conf) +
+                              ",\"hyps\":" + std::to_string(hyp_ids.size()) +
+                              ",\"evs\":" + std::to_string(ev_ids.size()) + "}"});
   };
 
   // Step 1: Observe input & compute OOD distance BEFORE updating global stats
   const double ood = compute_ood_distance(query.observation);
+  const double ood_u = compute_ood_uncertainty(ood);
   res.ood_distance = ood;
   res.ood_detected = (obs_count_ >= 6) && (ood > cfg_.ood_distance_threshold);
   add_step(ReasoningOp::ObserveInput, "obs", "ood=" + std::to_string(ood),
-           res.ood_detected ? 0.2 : 1.0,
-           res.ood_detected ? "out_of_distribution_detected" : "in_distribution");
+           res.ood_detected ? (1.0 - ood_u) : 1.0, ood_u,
+           res.ood_detected ? "out_of_distribution_detected" : "in_distribution",
+           res.ood_detected ? "WARN" : "OK");
 
-  // Step 2: Integrate optional memory hints (WM / DAM / WorldModel) when enabled
+  // Step 2: Integrate optional memory hints (WM / DAM / ConsolidationBank) as Provisional!
   if (cfg_.enable_memory_retrieval && !query.memory_hints.empty()) {
+    std::vector<std::string> mem_refs;
+    std::vector<std::uint64_t> step_ev_ids;
+    std::vector<std::uint64_t> step_hyp_ids;
     for (const auto& mh : query.memory_hints) {
       if (!vec_finite(mh.observation, cfg_.obs_dim) || !vec_finite(mh.outcome, cfg_.target_dim)) {
         continue;
       }
+      add_unique_str(mem_refs, mh.store_origin + ":" + mh.source_id);
+      const EvidenceRole role = mh.provisional ? EvidenceRole::Provisional
+                                               : EvidenceRole::IndependentSupport;
+      // Do NOT let a memory hint masquerade as independent support for the exact current query experience
+      const bool same_as_query =
+          (query.experience_id != 0 && mh.source_experience_id == query.experience_id);
       auto evs = observe_outcome(query.step, mh.observation, mh.outcome, mh.source_id,
-                                 mh.dependency_group, mh.reliability, mh.has_conflict);
+                                 mh.dependency_group, mh.reliability, mh.has_conflict,
+                                 mh.source_experience_id,
+                                 same_as_query ? EvidenceRole::Generation : role,
+                                 !mh.has_conflict);
       res.events.insert(res.events.end(), evs.begin(), evs.end());
+    }
+    for (const auto& h : hypotheses_) {
+      if (!h.is_null_model) add_unique_u64(step_hyp_ids, h.id);
+      for (const auto& ev : h.evidence_log) {
+        if (ev.step == query.step && ev.provenance != "observation_error") {
+          add_unique_u64(step_ev_ids, ev.evidence_id);
+        }
+      }
     }
     add_step(ReasoningOp::RetrieveMemory,
              "hints=" + std::to_string(query.memory_hints.size()),
-             "hyps=" + std::to_string(hypotheses_.size()), 0.85,
-             "memory_hints_integrated");
+             "hyps=" + std::to_string(hypotheses_.size()), 0.85, 0.25,
+             "memory_hints_integrated", "OK", false,
+             step_ev_ids, step_hyp_ids, mem_refs);
   }
 
-  // Step 3: Multi-step VSA relational reasoning with cycle/self-support/conflict guards
-  if (cfg_.enable_memory_retrieval && !query.relational_links.empty()) {
-    std::set<std::string> visited;
-    std::string cur = query.target_query_subject.empty()
-                          ? query.relational_links.front().subject
-                          : query.target_query_subject;
-    double chain_conf = 1.0;
-    std::size_t hops = 0;
-    bool hit_cycle = false;
-    bool hit_conflict = false;
-    visited.insert(cur);
-    const std::size_t max_hops = std::min<std::size_t>(cfg_.max_reasoning_steps, 6);
-    while (hops < max_hops) {
-      const RelationalLink* best_link = nullptr;
-      std::size_t candidates_from_cur = 0;
-      for (const auto& lnk : query.relational_links) {
-        if (lnk.subject == cur) {
-          if (lnk.has_conflict) hit_conflict = true;
-          ++candidates_from_cur;
-          if (!best_link || lnk.confidence > best_link->confidence) {
-            best_link = &lnk;
+  // Step 3: World Model prediction reference (if supplied & enabled)
+  if (cfg_.enable_world_model_integration && query.has_world_model_prediction &&
+      vec_finite(query.world_model_prediction, cfg_.target_dim)) {
+    res.world_model_used = true;
+    std::vector<std::string> wm_refs;
+    add_unique_str(wm_refs, query.world_model_ref.empty() ? "world_model" : query.world_model_ref);
+    double wm_err = 0.0;
+    bool has_err = false;
+    if (query.has_expected_outcome && vec_finite(query.observed_outcome, cfg_.target_dim)) {
+      wm_err = vec_mse(query.world_model_prediction, query.observed_outcome);
+      has_err = true;
+    }
+    add_step(ReasoningOp::WorldModelRollout,
+             "wm_state", "wm_pred",
+             std::clamp(1.0 - query.world_model_uncertainty, 0.0, 1.0),
+             std::clamp(query.world_model_uncertainty, 0.0, 1.0),
+             "world_model_prior_integrated", "OK", false,
+             {}, {}, {}, {}, wm_refs, has_err, wm_err);
+  }
+
+  // Step 4: VSA Relational Reasoning — Multi-Branch Beam Search vs Greedy Baseline (Phase F)
+  if (cfg_.enable_memory_retrieval && cfg_.enable_vsa_integration &&
+      !query.relational_links.empty()) {
+    const std::string start_node = query.target_query_subject.empty()
+                                       ? query.relational_links.front().subject
+                                       : query.target_query_subject;
+    const std::size_t max_hops = std::min<std::size_t>(cfg_.branch_max_depth,
+                                                       std::min<std::size_t>(cfg_.max_reasoning_steps, 6));
+    std::vector<std::string> vsa_refs;
+
+    if (!cfg_.enable_multi_branch_reasoning) {
+      // Legacy Greedy Baseline (preserved for Phase F / Phase I ablation comparison!)
+      std::set<std::string> visited;
+      std::string cur = start_node;
+      double chain_conf = 1.0;
+      std::size_t hops = 0;
+      bool hit_cycle = false;
+      bool hit_conflict = false;
+      RelationalBranch gbranch;
+      gbranch.nodes.push_back(cur);
+      visited.insert(cur);
+      while (hops < max_hops) {
+        const RelationalLink* best_link = nullptr;
+        std::size_t candidates_from_cur = 0;
+        for (const auto& lnk : query.relational_links) {
+          if (lnk.subject == cur) {
+            if (lnk.has_conflict) hit_conflict = true;
+            ++candidates_from_cur;
+            if (!best_link || lnk.confidence > best_link->confidence) {
+              best_link = &lnk;
+            }
           }
         }
+        if (!best_link) break;
+        if (candidates_from_cur > 1) res.ambiguity_detected = true;
+        if (visited.count(best_link->object) > 0) {
+          hit_cycle = true;
+          gbranch.hit_cycle = true;
+          break;
+        }
+        cur = best_link->object;
+        visited.insert(cur);
+        gbranch.nodes.push_back(cur);
+        gbranch.relations.push_back(best_link->relation);
+        gbranch.source_ids.push_back(best_link->source_id);
+        add_unique_str(vsa_refs, best_link->source_id + ":" + best_link->subject + "->" + best_link->object);
+        chain_conf *= std::clamp(best_link->confidence, 0.0, 1.0);
+        ++hops;
+        if (!query.target_query_goal.empty() && cur == query.target_query_goal) {
+          gbranch.reached_goal = true;
+          break;
+        }
       }
-      if (!best_link) break;
-      if (candidates_from_cur > 1) {
+      gbranch.raw_confidence = (hops > 0) ? chain_conf : 0.0;
+      gbranch.score = gbranch.raw_confidence * (hit_conflict ? 0.35 : 1.0);
+      gbranch.has_conflict = hit_conflict;
+      res.explored_branches.push_back(std::move(gbranch));
+      res.branches_expanded = hops;
+      res.cycle_detected = hit_cycle;
+      res.conflict_detected = res.conflict_detected || hit_conflict;
+      res.relational_hops_used = hops;
+      res.relational_chain_confidence = (hops > 0) ? chain_conf : 0.0;
+      res.relational_conclusion = (hops > 0) ? cur : "";
+    } else {
+      // Stage 6.3.1 (Phase F): Bounded Multi-Branch Search with Cycle/Conflict/Evidence-Aware Scoring
+      std::vector<RelationalBranch> frontier;
+      RelationalBranch init;
+      init.nodes.push_back(start_node);
+      init.raw_confidence = 1.0;
+      init.score = 1.0;
+      frontier.push_back(std::move(init));
+
+      std::vector<RelationalBranch> completed;
+      std::size_t expanded = 0;
+      std::size_t pruned = 0;
+      bool any_cycle = false;
+      bool any_conflict = false;
+      bool branch_ambiguity = false;
+
+      for (std::size_t depth = 0; depth < max_hops && !frontier.empty() &&
+                                  expanded < cfg_.branch_max_expansions;
+           ++depth) {
+        std::vector<RelationalBranch> next_frontier;
+        for (const auto& br : frontier) {
+          if (br.reached_goal || br.hit_cycle || br.pruned) {
+            completed.push_back(br);
+            continue;
+          }
+          const std::string& cur = br.nodes.back();
+          std::vector<const RelationalLink*> outgoing;
+          for (const auto& lnk : query.relational_links) {
+            if (lnk.subject == cur) {
+              outgoing.push_back(&lnk);
+            }
+          }
+          if (outgoing.empty()) {
+            completed.push_back(br);
+            continue;
+          }
+          if (outgoing.size() > 1) {
+            branch_ambiguity = true;
+          }
+          for (const auto* lnk : outgoing) {
+            if (expanded >= cfg_.branch_max_expansions) {
+              ++pruned;
+              break;
+            }
+            ++expanded;
+            RelationalBranch nb = br;
+            const bool is_cyc =
+                (std::find(nb.nodes.begin(), nb.nodes.end(), lnk->object) != nb.nodes.end());
+            if (is_cyc) {
+              nb.hit_cycle = true;
+              nb.pruned = true;
+              nb.prune_reason = "cycle_detected";
+              any_cycle = true;
+              ++pruned;
+              completed.push_back(std::move(nb));
+              continue;
+            }
+            const double edge_c = std::clamp(lnk->confidence, 0.0, 1.0);
+            nb.nodes.push_back(lnk->object);
+            nb.relations.push_back(lnk->relation);
+            nb.source_ids.push_back(lnk->source_id);
+            nb.raw_confidence *= edge_c;
+            nb.has_conflict = nb.has_conflict || lnk->has_conflict;
+            if (lnk->has_conflict) any_conflict = true;
+            // Contradiction-aware global scoring
+            const double conflict_pen = (cfg_.enable_conflict_handling && lnk->has_conflict) ? 0.35 : 1.0;
+            nb.score *= edge_c * conflict_pen;
+            add_unique_str(vsa_refs, lnk->source_id + ":" + lnk->subject + "->" + lnk->object);
+
+            if (nb.score < 0.05) {
+              nb.pruned = true;
+              nb.prune_reason = "low_score_pruned";
+              ++pruned;
+              completed.push_back(std::move(nb));
+              continue;
+            }
+            if (!query.target_query_goal.empty() && lnk->object == query.target_query_goal) {
+              nb.reached_goal = true;
+              completed.push_back(std::move(nb));
+              continue;
+            }
+            next_frontier.push_back(std::move(nb));
+          }
+        }
+        // Beam-width pruning keeping globally highest-scoring branches
+        std::sort(next_frontier.begin(), next_frontier.end(),
+                  [](const RelationalBranch& a, const RelationalBranch& b) {
+                    if (std::abs(a.score - b.score) > 1e-12) return a.score > b.score;
+                    return a.nodes.size() < b.nodes.size();
+                  });
+        if (next_frontier.size() > cfg_.branch_beam_width) {
+          pruned += (next_frontier.size() - cfg_.branch_beam_width);
+          next_frontier.resize(cfg_.branch_beam_width);
+        }
+        frontier = std::move(next_frontier);
+      }
+      for (auto& rem : frontier) completed.push_back(std::move(rem));
+
+      // Pick best valid branch: prefer reached_goal & conflict-free & highest global score
+      const RelationalBranch* best_br = nullptr;
+      for (const auto& br : completed) {
+        if (br.nodes.size() <= 1 || br.hit_cycle) continue;
+        if (!best_br) {
+          best_br = &br;
+          continue;
+        }
+        const bool br_goal = br.reached_goal;
+        const bool best_goal = best_br->reached_goal;
+        if (br_goal != best_goal) {
+          if (br_goal) best_br = &br;
+          continue;
+        }
+        if (cfg_.enable_conflict_handling && br.has_conflict != best_br->has_conflict) {
+          if (!br.has_conflict) best_br = &br;
+          continue;
+        }
+        if (br.score > best_br->score + 1e-12) {
+          best_br = &br;
+        }
+      }
+
+      res.branches_expanded = expanded;
+      res.branches_pruned = pruned;
+      res.cycle_detected = any_cycle;
+      res.conflict_detected = res.conflict_detected || any_conflict;
+      if (branch_ambiguity && completed.size() > 1) {
+        // Only flag ambiguity if no single conflict-free goal branch dominates
         res.ambiguity_detected = true;
       }
-      if (visited.count(best_link->object) > 0) {
-        hit_cycle = true;
-        break;
+      if (best_br) {
+        res.relational_hops_used = best_br->nodes.size() - 1;
+        res.relational_chain_confidence = best_br->raw_confidence;
+        res.relational_conclusion = best_br->nodes.back();
+        if (best_br->has_conflict) res.conflict_detected = true;
+      } else {
+        res.relational_hops_used = 0;
+        res.relational_chain_confidence = 0.0;
+        res.relational_conclusion = "";
       }
-      cur = best_link->object;
-      visited.insert(cur);
-      chain_conf *= std::clamp(best_link->confidence, 0.0, 1.0);
-      ++hops;
-      if (!query.target_query_goal.empty() && cur == query.target_query_goal) {
-        break;
-      }
+      res.explored_branches = std::move(completed);
     }
-    res.cycle_detected = hit_cycle;
-    res.conflict_detected = res.conflict_detected || hit_conflict;
-    res.relational_hops_used = hops;
-    res.relational_chain_confidence = (hops > 0) ? chain_conf : 0.0;
-    res.relational_conclusion = (hops > 0) ? cur : "";
+
     add_step(ReasoningOp::RetrieveVsaRelation,
-             query.target_query_subject.empty() ? "chain_start" : query.target_query_subject,
+             start_node,
              res.relational_conclusion.empty() ? "none" : res.relational_conclusion,
              res.relational_chain_confidence,
-             hit_cycle ? "cycle_detected_stopped"
-                       : (hit_conflict ? "relational_conflict_detected" : "relational_chain_ok"),
-             hit_cycle);
+             1.0 - res.relational_chain_confidence,
+             res.cycle_detected ? "cycle_detected_stopped"
+                                : (res.conflict_detected ? "relational_conflict_detected"
+                                                         : "relational_chain_ok"),
+             res.cycle_detected ? "WARN" : "OK",
+             res.cycle_detected,
+             {}, {}, {}, vsa_refs);
   }
 
-  // Step 4: If outcome feedback accompanies the query, evaluate evidence & update hypotheses
+  // Step 5: If outcome feedback accompanies query, evaluate evidence & update hypotheses
   if (query.has_expected_outcome && vec_finite(query.observed_outcome, cfg_.target_dim)) {
     auto evs = observe_outcome(query.step, query.observation, query.observed_outcome,
                                query.outcome_source_id, query.outcome_dependency_group,
-                               query.outcome_reliability, false);
+                               query.outcome_reliability, false, query.experience_id,
+                               EvidenceRole::Validation, true);
     res.events.insert(res.events.end(), evs.begin(), evs.end());
+    std::vector<std::uint64_t> ev_ids;
+    std::vector<std::uint64_t> hyp_ids;
+    for (const auto& h : hypotheses_) {
+      if (!h.is_null_model) add_unique_u64(hyp_ids, h.id);
+      for (const auto& ev : h.evidence_log) {
+        if (ev.step == query.step && ev.role != EvidenceRole::Generation) {
+          add_unique_u64(ev_ids, ev.evidence_id);
+        }
+      }
+    }
+    add_step(ReasoningOp::EvaluateEvidence, "observed_outcome", "posteriors_updated",
+             0.8, 0.2, "outcome_evidence_evaluated", "OK", false, ev_ids, hyp_ids);
   } else {
     update_posteriors_and_statuses(query.observation, query.step, res.events);
   }
 
-  // Step 5: Competition among hypotheses (including null/noise model!)
+  // Step 6: Competition among hypotheses (including null/noise model!)
   double best_c = -1.0;
   double second_c = 0.0;
   std::size_t best_idx = 0;
   double null_post = 0.0;
   bool any_conflict = res.conflict_detected;
   std::size_t eval_cnt = 0;
+  std::vector<std::uint64_t> evaluated_hyp_ids;
+  std::vector<std::uint64_t> evaluated_ev_ids;
 
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const auto& h = hypotheses_[i];
     if (h.status == HypothesisStatus::Rejected) continue;
     ++eval_cnt;
-    if (h.is_null_model) {
-      null_post = h.confidence;
+    add_unique_u64(evaluated_hyp_ids, h.id);
+    for (const auto& ev : h.evidence_log) {
+      if (ev.role == EvidenceRole::Validation || ev.role == EvidenceRole::IndependentSupport ||
+          ev.role == EvidenceRole::Contradiction) {
+        add_unique_u64(evaluated_ev_ids, ev.evidence_id);
+      }
     }
-    if (h.conflict_detected) {
-      any_conflict = true;
-    }
+    if (h.is_null_model) null_post = h.confidence;
+    if (h.conflict_detected) any_conflict = true;
     if (h.confidence > best_c) {
       second_c = std::max(0.0, best_c);
       best_c = h.confidence;
@@ -977,6 +1546,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
     res.decision = AbstentionDecision::InsufficientEvidence;
     res.rationale = "no_active_hypotheses";
     res.insufficient_evidence = true;
+    res.uncertainty.knowledge_state = "InsufficientEvidence";
     ++total_abstained_;
     return res;
   }
@@ -990,7 +1560,6 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
   res.predicted_outcome = predict_with_hypothesis(winner, query.observation);
   res.epistemic_uncertainty = winner.epistemic_uncertainty;
 
-  // Also track top two NON-NULL causal hypotheses so ambiguity between explanations is never masked.
   double best_nn = 0.0;
   double second_nn = 0.0;
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
@@ -1004,9 +1573,8 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
     }
   }
   const double nn_margin = std::max(0.0, best_nn - second_nn);
-
-  // Check if winning hypothesis is the null/noise model or below noise dominance threshold
   const bool non_null_exists = (eval_cnt > (cfg_.enable_null_model ? 1 : 0));
+
   res.noise_suspected = cfg_.enable_null_model &&
                         (winner.is_null_model || null_post >= cfg_.noise_dominance_threshold);
   res.insufficient_evidence =
@@ -1023,62 +1591,134 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
                               ",\"runner\":" + std::to_string(res.runner_up_confidence) + "}"});
   }
 
-  // Step 6: Epistemic abstention decision (NEVER force a confident wrong answer!)
-  if (cfg_.enable_abstention) {
+  // Stage 6.3.1 (Phase G): Decomposed uncertainty components
+  res.uncertainty.predictive_uncertainty = winner.predictive_uncertainty;
+  res.uncertainty.epistemic_uncertainty =
+      res.ood_detected ? std::max(winner.epistemic_uncertainty, 0.85) : winner.epistemic_uncertainty;
+  res.uncertainty.evidence_reliability = winner.evidence_reliability_mean;
+  res.uncertainty.ood_uncertainty = ood_u;
+  if (cfg_.enable_uncertainty_assessment) {
+    const double rel_factor = winner.is_null_model ? 0.5 : (0.25 + 0.75 * winner.evidence_reliability_mean);
+    res.uncertainty.hypothesis_confidence =
+        std::clamp(res.winning_confidence * (1.0 - ood_u) * rel_factor, 0.0, 1.0);
+  } else {
+    res.uncertainty.hypothesis_confidence = res.winning_confidence;
+  }
+  res.calibrated_confidence = res.uncertainty.hypothesis_confidence;
+  res.epistemic_uncertainty = res.uncertainty.epistemic_uncertainty;
+
+  // Step 7: Epistemic abstention decision (NEVER force a confident wrong answer!)
+  if (cfg_.enable_abstention && cfg_.enable_uncertainty_assessment) {
     if (res.ood_detected) {
       res.decision = AbstentionDecision::OutOfDistribution;
       res.rationale = "ood_distance_exceeded_threshold";
-      res.epistemic_uncertainty = std::max(res.epistemic_uncertainty, 0.85);
+      res.uncertainty.knowledge_state = "OutOfDistribution";
     } else if (res.noise_suspected && non_null_exists && winner.effective_support_n >= 1.5) {
       res.decision = AbstentionDecision::NoiseSuspected;
       res.rationale = "null_noise_model_competitive";
+      res.uncertainty.knowledge_state = "NoiseSuspected";
     } else if (res.insufficient_evidence) {
       res.decision = AbstentionDecision::InsufficientEvidence;
       res.rationale = "effective_evidence_below_minimum";
+      res.uncertainty.knowledge_state = "InsufficientEvidence";
     } else if (res.ambiguity_detected) {
       res.decision = AbstentionDecision::Ambiguous;
       res.rationale = "competing_hypotheses_within_ambiguity_margin";
-    } else if (res.epistemic_uncertainty >= cfg_.abstention_uncertainty_threshold ||
-               (res.conflict_detected && winner.contradiction_ratio >= 0.30)) {
+      res.uncertainty.knowledge_state = "Ambiguous";
+    } else if (res.conflict_detected && winner.contradiction_ratio >= 0.30) {
+      res.decision = AbstentionDecision::ContradictoryEvidence;
+      res.rationale = "unresolved_contradicting_evidence";
+      res.uncertainty.knowledge_state = "ContradictoryEvidence";
+    } else if (res.epistemic_uncertainty >= cfg_.abstention_uncertainty_threshold) {
       res.decision = AbstentionDecision::Abstain;
-      res.rationale = "high_epistemic_uncertainty_or_conflict";
+      res.rationale = "high_epistemic_uncertainty";
+      res.uncertainty.knowledge_state = "Abstain";
     } else if (winner.confidence >= cfg_.confirmation_min_confidence &&
                winner.effective_support_n >= cfg_.confirmation_min_eff_evidence &&
                winner.contradiction_ratio < 0.15) {
       res.decision = AbstentionDecision::Prediction;
       res.rationale = "well_supported_within_observed_scope";
+      res.uncertainty.knowledge_state = "Known";
     } else {
       res.decision = AbstentionDecision::TentativePrediction;
       res.rationale = "moderate_support_tentative";
+      res.uncertainty.knowledge_state = "Tentative";
     }
   } else {
     res.decision = AbstentionDecision::Prediction;
-    res.rationale = "abstention_disabled_ablation";
+    res.rationale = cfg_.enable_abstention ? "uncertainty_assessment_disabled_ablation"
+                                           : "abstention_disabled_ablation";
+    res.uncertainty.knowledge_state = "Known";
   }
 
-  const bool abstained =
-      (res.decision != AbstentionDecision::Prediction &&
-       res.decision != AbstentionDecision::TentativePrediction);
+  const bool abstained = is_abstain_decision(res.decision);
   if (abstained) {
     ++total_abstained_;
     res.events.push_back({"reasoning.abstained", "WARN",
                           abstention_decision_name(res.decision), res.rationale,
-                          "{\"conf\":" + std::to_string(res.winning_confidence) +
+                          "{\"conf\":" + std::to_string(res.calibrated_confidence) +
                               ",\"unc\":" + std::to_string(res.epistemic_uncertainty) +
                               ",\"ood\":" + std::to_string(res.ood_distance) + "}"});
   }
 
   add_step(ReasoningOp::CompareCompetitors, "active=" + std::to_string(eval_cnt),
-           "winner=hyp_" + std::to_string(res.winning_hypothesis_id), res.winning_confidence,
-           "margin=" + std::to_string(res.margin));
+           "winner=hyp_" + std::to_string(res.winning_hypothesis_id),
+           res.winning_confidence, res.epistemic_uncertainty,
+           "margin=" + std::to_string(res.margin), "OK", false,
+           evaluated_ev_ids, evaluated_hyp_ids);
+  add_step(ReasoningOp::EstimateUncertainty, "winner=hyp_" + std::to_string(winner.id),
+           res.uncertainty.knowledge_state,
+           res.calibrated_confidence, res.epistemic_uncertainty,
+           "ood_u=" + std::to_string(res.uncertainty.ood_uncertainty) +
+               " pred_u=" + std::to_string(res.uncertainty.predictive_uncertainty),
+           abstained ? "WARN" : "OK", false, evaluated_ev_ids, {winner.id});
   add_step(ReasoningOp::AbstainOrCommit, "decision", abstention_decision_name(res.decision),
-           1.0 - res.epistemic_uncertainty, res.rationale);
+           1.0 - res.epistemic_uncertainty, res.epistemic_uncertainty,
+           res.rationale, abstained ? "ABSTAINED" : "OK", false,
+           {}, {winner.id}, {}, {}, {}, false, 0.0, abstained ? res.rationale : "");
 
   res.hypotheses_generated = static_cast<std::size_t>(total_generated_ - gen_before);
   res.hypotheses_rejected = static_cast<std::size_t>(total_rejected_ - rej_before);
   res.hypotheses_revised = static_cast<std::size_t>(total_revised_ - rev_before);
   res.duplicate_evidence_blocked = static_cast<std::size_t>(total_duplicates_blocked_ - dup_before);
+  res.self_support_blocked = static_cast<std::size_t>(total_self_support_blocked_ - self_before);
   return res;
+}
+
+bool HypothesisEngine::validate_reasoning_trace(const ReasoningResult& res,
+                                                std::string* out_error) const {
+  std::set<std::uint64_t> known_hyps;
+  std::set<std::uint64_t> known_evs;
+  for (const auto& h : hypotheses_) {
+    known_hyps.insert(h.id);
+    for (const auto& ev : h.evidence_log) {
+      known_evs.insert(ev.evidence_id);
+    }
+  }
+  for (std::size_t i = 0; i < res.trace.size(); ++i) {
+    const auto& st = res.trace[i];
+    if (st.step_index != i) {
+      if (out_error) *out_error = "non_sequential_step_index";
+      return false;
+    }
+    if (st.has_parent_step && st.parent_step_id >= st.step_index) {
+      if (out_error) *out_error = "invalid_parent_dag_cycle";
+      return false;
+    }
+    for (std::uint64_t hid : st.hypothesis_ids) {
+      if (known_hyps.count(hid) == 0) {
+        if (out_error) *out_error = "unknown_hypothesis_id:" + std::to_string(hid);
+        return false;
+      }
+    }
+    for (std::uint64_t eid : st.evidence_ids) {
+      if (known_evs.count(eid) == 0) {
+        if (out_error) *out_error = "unknown_evidence_id:" + std::to_string(eid);
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 void HypothesisEngine::record_calibration_sample(double predicted_confidence,
@@ -1131,11 +1771,20 @@ CalibrationStats HypothesisEngine::calibration_stats() const noexcept {
 
   st.brier_score = brier_sum / static_cast<double>(st.total_evaluated);
   double ece = 0.0;
+  st.reliability_bins.reserve(kBins);
   for (std::size_t b = 0; b < kBins; ++b) {
-    if (bin_cnt[b] == 0) continue;
-    const double cnt_d = static_cast<double>(bin_cnt[b]);
-    ece += (cnt_d / static_cast<double>(st.total_evaluated)) *
-           std::abs((bin_conf[b] / cnt_d) - (bin_acc[b] / cnt_d));
+    ReliabilityBin rb;
+    rb.lower = static_cast<double>(b) / static_cast<double>(kBins);
+    rb.upper = static_cast<double>(b + 1) / static_cast<double>(kBins);
+    rb.count = bin_cnt[b];
+    if (bin_cnt[b] > 0) {
+      const double cnt_d = static_cast<double>(bin_cnt[b]);
+      rb.mean_confidence = bin_conf[b] / cnt_d;
+      rb.empirical_accuracy = bin_acc[b] / cnt_d;
+      ece += (cnt_d / static_cast<double>(st.total_evaluated)) *
+             std::abs(rb.mean_confidence - rb.empirical_accuracy);
+    }
+    st.reliability_bins.push_back(rb);
   }
   st.ece = ece;
   st.coverage = static_cast<double>(st.non_abstained) / static_cast<double>(st.total_evaluated);

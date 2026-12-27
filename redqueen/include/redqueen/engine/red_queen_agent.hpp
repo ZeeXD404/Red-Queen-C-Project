@@ -217,6 +217,13 @@ struct DeliberationInput {
   bool allow_vsa_retrieval = true;
   double wm_min_similarity = 0.72;
   std::uint64_t wm_max_age_steps = 0;
+  // Stage 6.3.1: Optional controlled HypothesisEngine integration controls
+  bool allow_hypothesis_reasoning = true;
+  bool enable_wm_reasoning_hint = true;
+  bool enable_world_model_reasoning_hint = true;
+  std::string reasoning_query_subject;
+  std::string reasoning_query_goal;
+  std::uint64_t experience_id = 0;
 };
 
 struct CognitiveCycleResult {
@@ -311,6 +318,21 @@ struct DeliberationResult {
   bool dam_conflict_detected = false;
   std::size_t dam_version_count = 0;
   double dam_log_abs_energy = -std::numeric_limits<double>::infinity();
+
+  // Stage 6.3.1: HypothesisEngine main-cycle integration telemetry
+  bool reasoning_invoked = false;
+  reasoning::AbstentionDecision reasoning_decision = reasoning::AbstentionDecision::InsufficientEvidence;
+  double reasoning_confidence = 0.0;
+  double reasoning_epistemic_uncertainty = 1.0;
+  double reasoning_ood_uncertainty = 0.0;
+  bool reasoning_abstained = false;
+  std::uint64_t reasoning_winning_hyp_id = 0;
+  std::size_t reasoning_trace_steps = 0;
+  std::size_t reasoning_wm_hints = 0;
+  std::size_t reasoning_dam_hints = 0;
+  std::size_t reasoning_vsa_links = 0;
+  bool reasoning_world_model_used = false;
+  std::string reasoning_knowledge_state;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -658,6 +680,10 @@ class RedQueenAgent {
   learning::ConsolidationBank cl_bank_;
   math::DeterministicRng cl_rng_;
   reasoning::HypothesisEngine hyp_engine_;
+  bool reasoning_in_progress_ = false;
+  math::Vector last_reasoned_obs_;
+  bool has_last_reasoned_obs_ = false;
+  std::uint64_t next_auto_exp_id_ = 1;
   diag::DiagnosticSession* diag_ = nullptr;
 };
 

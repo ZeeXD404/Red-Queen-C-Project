@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "generalization_suite_12cat",
-    "source_hash": "b6c93cef4924d2e7 (70 files)",
-    "binary_hash": "dfd472a397113460",
+    "source_hash": "2efde25ac4a5d323 (71 files)",
+    "binary_hash": "6644c6243a6b176a",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,7 +11,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-27T08:53:31Z",
+    "timestamp_utc": "2026-12-27T10:04:40Z",
     "config": "12-Category Non-Leaky Multi-Seed (10 seeds/cat) Generalization & Ablation Suite",
     "params": "10_seeds_per_category_frozen_eval_with_ablation",
     "seeds": [51001, 52001, 53001, 54001, 55001, 56001, 57001, 58001, 59001, 60001, 61001, 62001]
@@ -24,8 +24,8 @@
     "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
     "excludes_stl_heap": true,
     "tracked_live_bytes": 0,
-    "tracked_peak_bytes": 3029760,
-    "os_vm_rss_kb": 12316
+    "tracked_peak_bytes": 3083776,
+    "os_vm_rss_kb": 13000
   },
   "categories": [
     {
@@ -44,7 +44,7 @@
       "ablation_mean": 0.33726834,
       "ablation_std": 0.09932228,
       "baseline_mean": 0.34779257,
-      "compute_ms": 546.02769,
+      "compute_ms": 608.05243,
       "passed": true,
       "notes": "unseen_mse=0.021590 vs abl=0.337268"
     },
@@ -64,7 +64,7 @@
       "ablation_mean": 1.0725185,
       "ablation_std": 0.123004,
       "baseline_mean": 0.13428795,
-      "compute_ms": 1996.9384,
+      "compute_ms": 2147.8316,
       "passed": true,
       "notes": "cross_quad_mse=0.004099 vs poly1d=1.072518"
     },
@@ -84,7 +84,7 @@
       "ablation_mean": 2.8972755,
       "ablation_std": 0.45808601,
       "baseline_mean": 5.0710358,
-      "compute_ms": 1813.1393,
+      "compute_ms": 2070.0555,
       "passed": true,
       "notes": "ood_mse=0.096280 vs nn_only=2.897275"
     },
@@ -104,7 +104,7 @@
       "ablation_mean": 0.15326941,
       "ablation_std": 0.037244856,
       "baseline_mean": 0.27062324,
-      "compute_ms": 1390.4671,
+      "compute_ms": 1314.8607,
       "passed": true,
       "notes": "noisy_mse=0.051282 vs T0=0.153269"
     },
@@ -124,7 +124,7 @@
       "ablation_mean": 0.41742848,
       "ablation_std": 0.12923968,
       "baseline_mean": 0.41742848,
-      "compute_ms": 504.20071,
+      "compute_ms": 469.72192,
       "passed": true,
       "notes": "masked_mse=0.007379 vs baseline=0.417428"
     },
@@ -144,7 +144,7 @@
       "ablation_mean": 0.4925,
       "ablation_std": 0.079882727,
       "baseline_mean": 0.5,
-      "compute_ms": 2862.0836,
+      "compute_ms": 4185.6993,
       "passed": true,
       "notes": "full_acc=1.000000 vs stateless_decoy=0.492500"
     },
@@ -164,7 +164,7 @@
       "ablation_mean": 0.65,
       "ablation_std": 0.10488088,
       "baseline_mean": 0.5,
-      "compute_ms": 4190.7146,
+      "compute_ms": 3962.5453,
       "passed": true,
       "notes": "alif_acc=0.940000 vs lif_beta0=0.650000"
     },
@@ -184,7 +184,7 @@
       "ablation_mean": 27.435967,
       "ablation_std": 2.3208533,
       "baseline_mean": 9.0026248,
-      "compute_ms": 962.70912,
+      "compute_ms": 1107.6536,
       "passed": true,
       "notes": "return_A_mse=0.000000 vs unscoped=27.435967"
     },
@@ -204,7 +204,7 @@
       "ablation_mean": 0.0075,
       "ablation_std": 0.011456439,
       "baseline_mean": 0.025,
-      "compute_ms": 16.90586,
+      "compute_ms": 16.59869,
       "passed": true,
       "notes": "dam_p8=1.000000 vs hopfield_p2=0.007500"
     },
@@ -224,7 +224,7 @@
       "ablation_mean": -41.424587,
       "ablation_std": 4.0943112,
       "baseline_mean": -41.39408,
-      "compute_ms": 55600.602,
+      "compute_ms": 55553.43,
       "passed": true,
       "notes": "subgoal_ret=-14.872881 vs no_sub=-41.424587, greedy=-41.394080"
     },
@@ -244,7 +244,7 @@
       "ablation_mean": -0.15,
       "ablation_std": 2.7755576e-17,
       "baseline_mean": 1.05,
-      "compute_ms": 89.145961,
+      "compute_ms": 94.745893,
       "passed": true,
       "notes": "td_lambda_ret=2.250000 vs bandit=-0.150000"
     },
@@ -264,7 +264,7 @@
       "ablation_mean": 0.060596862,
       "ablation_std": 0.039588005,
       "baseline_mean": 0.0089176715,
-      "compute_ms": 1345.1735,
+      "compute_ms": 1311.1236,
       "passed": true,
       "notes": "A_after_B_mse=0.013079 vs no_consol=0.060597 (taskB_mse=0.008918)"
     }

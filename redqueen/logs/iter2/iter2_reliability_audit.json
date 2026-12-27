@@ -1,7 +1,7 @@
 {
   "experiment": "iter2_reliability_audit",
-  "timestamp_utc": "2026-12-27T08:54:44Z",
-  "source_hash": "b6c93cef4924d2e7 (70 files)",
+  "timestamp_utc": "2026-12-27T10:06:04Z",
+  "source_hash": "2efde25ac4a5d323 (71 files)",
   "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
   "tracked_live_bytes_end": 0,
   "integration_pairs": [
@@ -10,7 +10,7 @@
     {"id":"pair_c_reasoning_prediction","status":"PASS","metric":5.19261e-09,"baseline":0.947914,"detail":"falsified=1,revised=1"},
     {"id":"pair_d_prediction_learning","status":"PASS","metric":0.0253572,"baseline":0.487452,"detail":"tail_ratio=0.052020"},
     {"id":"pair_e_reasoning_planning","status":"PASS","metric":0,"baseline":0,"detail":"step_delta=0,fake_plus_ten=0"},
-    {"id":"pair_f_metacognition_self_correction","status":"PASS","metric":3,"baseline":7,"detail":"hyp_revs=3,dyn_objs=7,events=538"},
+    {"id":"pair_f_metacognition_self_correction","status":"PASS","metric":3,"baseline":7,"detail":"hyp_revs=3,dyn_objs=7,events=1688"},
     {"id":"pair_g_end_to_end_12step","status":"PASS","metric":12,"baseline":0,"detail":"step_count=12,errors=0,log_valid=1,state_hash=4154831b26d620c7"}
   ],
   "continual_learning": {
@@ -58,6 +58,6 @@
     {"id":"math_proc_edge_values","status":"PASS","detail":"div0_rej=1,log_neg_rej=1,tiny_ok=1,huge_rej=1"},
     {"id":"pc_numerical_edges","status":"PASS","detail":"zero=1,tiny=1,huge=1,nan_rejected=1,nan_propagates=0,inf_rejected=1,inf_propagates=0"},
     {"id":"cfc_eprop_numerical_edges","status":"PASS","detail":"cfc_huge=1,cfc_nan_rej=1,cfc_nan_prop=0,ep_huge=1,ep_nan_rej=1,ep_nan_prop=0"},
-    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[15072,15072,15072]"}
+    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[16604,16604,16604]"}
   ]
 }

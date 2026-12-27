@@ -208,8 +208,9 @@ AblationResult run_ablation_profile(const std::string& name,
     const Vector x = make_vec({1.0, 0.0, 0.0, 0.0});
     eng.create_hypothesis_from_observation(x, make_vec({2.0, 0.0, 0.0, 0.0}), 1, "init", "a", 0, 0.6);
     for (int t = 0; t < 6; ++t) {
-      eng.observe_outcome(static_cast<std::uint64_t>(t + 2), x,
-                          make_vec({-2.5, 0.0, 0.0, 0.0}),
+      eng.observe_outcome(static_cast<std::uint64_t>(t + 2),
+                          make_vec({1.0 + 0.04 * t, 0.0, 0.0, 0.0}),
+                          make_vec({-2.5 - 0.1 * t, 0.0, 0.0, 0.0}),
                           "indep_" + std::to_string(t), "g_" + std::to_string(t), 1.0, true);
     }
     ar.rejected_on_falsify = eng.rejected_hypothesis_count();
@@ -460,8 +461,9 @@ int main() {
     const auto h_bad = eng.create_hypothesis_from_observation(
         x, make_vec({3.0, 0.0, 0.0, 0.0}), 1, "bad_init", "s0", 0, 0.7);
     for (int t = 0; t < 6; ++t) {
-      eng.observe_outcome(static_cast<std::uint64_t>(t + 2), x,
-                          make_vec({-3.0, 0.0, 0.0, 0.0}),
+      eng.observe_outcome(static_cast<std::uint64_t>(t + 2),
+                          make_vec({1.0 + 0.04 * t, 0.0, 0.0, 0.0}),
+                          make_vec({-3.0 - 0.1 * t, 0.0, 0.0, 0.0}),
                           "indep_" + std::to_string(t), "g_" + std::to_string(t), 1.0, true);
     }
     bool bad_rejected = false;
@@ -534,14 +536,19 @@ int main() {
       const Vector y2 = make_vec({-2.5, 0.0, 0.0, 0.0});
       // Generate + support + balanced ambiguity + conflict + falsification + revision + rejection
       ag.evaluate_hypothesis_outcome(x, y1, "s1", "g1", 0.95);
-      ag.evaluate_hypothesis_outcome(x, y1, "s1b", "g1b", 0.95);  // emits evidence.supported
+      ag.evaluate_hypothesis_outcome(make_vec({1.05, 0.0, 0.0, 0.0}),
+                                     make_vec({1.54, 0.0, 0.0, 0.0}),
+                                     "s1b", "g1b", 0.95);  // genuinely independent supporting obs
       ag.register_relation_checked("ent_a", "rel", "ent_b", 0.9, "verified");
       ag.register_relation_checked("ent_a", "rel", "ent_alt", 0.9, "verified");
       const auto r_amb = ag.reason_about(x, {}, "ent_a", "ent_b");  // emits hypothesis.ambiguous
       // Conflict + falsification + revision + rejection
-      ag.evaluate_hypothesis_outcome(x, y2, "s3", "g3", 0.95, true);
-      ag.evaluate_hypothesis_outcome(x, y2, "s4", "g4", 0.95, true);
-      ag.evaluate_hypothesis_outcome(x, y2, "s5", "g5", 0.95, true);
+      ag.evaluate_hypothesis_outcome(make_vec({1.02, 0.0, 0.0, 0.0}),
+                                     make_vec({-2.5, 0.0, 0.0, 0.0}), "s3", "g3", 0.95, true);
+      ag.evaluate_hypothesis_outcome(make_vec({1.06, 0.0, 0.0, 0.0}),
+                                     make_vec({-2.6, 0.0, 0.0, 0.0}), "s4", "g4", 0.95, true);
+      ag.evaluate_hypothesis_outcome(make_vec({1.10, 0.0, 0.0, 0.0}),
+                                     make_vec({-2.7, 0.0, 0.0, 0.0}), "s5", "g5", 0.95, true);
       const auto r = ag.reason_about(x, {}, "ent_a", "ent_b");
       // Trigger abstention via OOD
       const auto r_ood = ag.reason_about(make_vec({20.0, -20.0, 20.0, -20.0}));

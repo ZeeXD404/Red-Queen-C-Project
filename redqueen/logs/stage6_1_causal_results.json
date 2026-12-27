@@ -1,6 +1,6 @@
 {
   "stage": "6.1",
-  "source_hash": "b6c93cef4924d2e7 (70 files)",
+  "source_hash": "2efde25ac4a5d323 (71 files)",
   "vsa_calibration": [
     {"K":1,"acc":1.00000000,"avg_sim":1.00000000,"avg_margin":0.96679687,"avg_z":45.25483400,"avg_conf":0.90000000},
     {"K":5,"acc":1.00000000,"avg_sim":0.43571063,"avg_margin":0.39922210,"avg_z":19.71801207,"avg_conf":0.88326893},
