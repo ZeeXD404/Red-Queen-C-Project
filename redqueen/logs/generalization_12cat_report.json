@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "generalization_suite_12cat",
-    "source_hash": "2efde25ac4a5d323 (71 files)",
-    "binary_hash": "6644c6243a6b176a",
+    "source_hash": "75fedffdef6b7ea9 (73 files)",
+    "binary_hash": "2349a9af3f5376f0",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,21 +11,21 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-27T10:04:40Z",
+    "timestamp_utc": "2026-12-27T13:29:17Z",
     "config": "12-Category Non-Leaky Multi-Seed (10 seeds/cat) Generalization & Ablation Suite",
     "params": "10_seeds_per_category_frozen_eval_with_ablation",
     "seeds": [51001, 52001, 53001, 54001, 55001, 56001, 57001, 58001, 59001, 60001, 61001, 62001]
   },
   "suite": "Stage 4 Non-Leaky 12-Category Multi-Seed Generalization Suite",
   "exact_bit_identical_rerun": true,
-  "passed_categories": 12,
+  "passed_categories": 10,
   "total_categories": 12,
   "memory_summary": {
     "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
     "excludes_stl_heap": true,
     "tracked_live_bytes": 0,
-    "tracked_peak_bytes": 3083776,
-    "os_vm_rss_kb": 13000
+    "tracked_peak_bytes": 3039744,
+    "os_vm_rss_kb": 11492
   },
   "categories": [
     {
@@ -34,19 +34,19 @@
       "split_protocol": "200 train steps -> 40 unseen frozen eval (enable_plasticity=false)",
       "ablation_name": "FrozenPlasticityAblation",
       "seeds": 10,
-      "passes": 10,
-      "pass_rate": 1,
-      "full_mean": 0.021589955,
-      "full_std": 0.0079471323,
-      "full_ci95": 0.0049256836,
-      "full_min": 0.012172563,
-      "full_max": 0.035066405,
-      "ablation_mean": 0.33726834,
-      "ablation_std": 0.09932228,
-      "baseline_mean": 0.34779257,
-      "compute_ms": 608.05243,
-      "passed": true,
-      "notes": "unseen_mse=0.021590 vs abl=0.337268"
+      "passes": 6,
+      "pass_rate": 0.6,
+      "full_mean": 0.050624885,
+      "full_std": 0.019119338,
+      "full_ci95": 0.011850289,
+      "full_min": 0.030133482,
+      "full_max": 0.094583544,
+      "ablation_mean": 0.28428084,
+      "ablation_std": 0.07401176,
+      "baseline_mean": 0.28898253,
+      "compute_ms": 764.70065,
+      "passed": false,
+      "notes": "unseen_mse=0.050625 vs abl=0.284281"
     },
     {
       "id": "cat02_unseen_feature_combinations",
@@ -54,19 +54,19 @@
       "split_protocol": "Train Q1/Q2/Q3 -> Frozen eval completely unseen Q4 (x0>0, x1<0)",
       "ablation_name": "Poly1DSingleFeatureAblation",
       "seeds": 10,
-      "passes": 10,
-      "pass_rate": 1,
-      "full_mean": 0.004098906,
-      "full_std": 0.0052014919,
-      "full_ci95": 0.0032239181,
-      "full_min": 4.72153e-09,
-      "full_max": 0.013867252,
+      "passes": 8,
+      "pass_rate": 0.8,
+      "full_mean": 0.47025648,
+      "full_std": 0.87918367,
+      "full_ci95": 0.54492368,
+      "full_min": 0.0095938627,
+      "full_max": 2.2539363,
       "ablation_mean": 1.0725185,
       "ablation_std": 0.123004,
       "baseline_mean": 0.13428795,
-      "compute_ms": 2147.8316,
+      "compute_ms": 827.62033,
       "passed": true,
-      "notes": "cross_quad_mse=0.004099 vs poly1d=1.072518"
+      "notes": "cross_quad_mse=0.470256 vs poly1d=1.072518"
     },
     {
       "id": "cat03_ood_distribution_shift",
@@ -74,19 +74,19 @@
       "split_protocol": "Train [-1.45,1.45]^4 -> Frozen eval OOD [1.65,2.15] annulus",
       "ablation_name": "NeuralOnlyNoHypothesisAblation",
       "seeds": 10,
-      "passes": 8,
-      "pass_rate": 0.8,
-      "full_mean": 0.096280498,
-      "full_std": 0.13068127,
-      "full_ci95": 0.08099709,
-      "full_min": 1.9200533e-08,
-      "full_max": 0.40529486,
-      "ablation_mean": 2.8972755,
-      "ablation_std": 0.45808601,
+      "passes": 3,
+      "pass_rate": 0.3,
+      "full_mean": 0.76752841,
+      "full_std": 0.96103938,
+      "full_ci95": 0.59565838,
+      "full_min": 0.05931861,
+      "full_max": 3.5125372,
+      "ablation_mean": 3.0173001,
+      "ablation_std": 0.35996709,
       "baseline_mean": 5.0710358,
-      "compute_ms": 2070.0555,
-      "passed": true,
-      "notes": "ood_mse=0.096280 vs nn_only=2.897275"
+      "compute_ms": 1639.3672,
+      "passed": false,
+      "notes": "ood_mse=0.767528 vs nn_only=3.017300"
     },
     {
       "id": "cat04_sensor_noise",
@@ -104,7 +104,7 @@
       "ablation_mean": 0.15326941,
       "ablation_std": 0.037244856,
       "baseline_mean": 0.27062324,
-      "compute_ms": 1314.8607,
+      "compute_ms": 1442.9114,
       "passed": true,
       "notes": "noisy_mse=0.051282 vs T0=0.153269"
     },
@@ -124,7 +124,7 @@
       "ablation_mean": 0.41742848,
       "ablation_std": 0.12923968,
       "baseline_mean": 0.41742848,
-      "compute_ms": 469.72192,
+      "compute_ms": 530.57625,
       "passed": true,
       "notes": "masked_mse=0.007379 vs baseline=0.417428"
     },
@@ -141,12 +141,12 @@
       "full_ci95": 0,
       "full_min": 1,
       "full_max": 1,
-      "ablation_mean": 0.4925,
-      "ablation_std": 0.079882727,
+      "ablation_mean": 0.475,
+      "ablation_std": 0.079056942,
       "baseline_mean": 0.5,
-      "compute_ms": 4185.6993,
+      "compute_ms": 4849.7098,
       "passed": true,
-      "notes": "full_acc=1.000000 vs stateless_decoy=0.492500"
+      "notes": "full_acc=1.000000 vs stateless_decoy=0.475000"
     },
     {
       "id": "cat07_long_sequence_dependency",
@@ -164,7 +164,7 @@
       "ablation_mean": 0.65,
       "ablation_std": 0.10488088,
       "baseline_mean": 0.5,
-      "compute_ms": 3962.5453,
+      "compute_ms": 4544.3123,
       "passed": true,
       "notes": "alif_acc=0.940000 vs lif_beta0=0.650000"
     },
@@ -176,17 +176,17 @@
       "seeds": 10,
       "passes": 10,
       "pass_rate": 1,
-      "full_mean": 2.6821551e-13,
-      "full_std": 1.8560203e-13,
-      "full_ci95": 1.1503733e-13,
-      "full_min": 7.0250959e-14,
-      "full_max": 7.1707853e-13,
-      "ablation_mean": 27.435967,
-      "ablation_std": 2.3208533,
+      "full_mean": 3.1278439e-13,
+      "full_std": 2.0492018e-13,
+      "full_ci95": 1.2701084e-13,
+      "full_min": 7.6329401e-14,
+      "full_max": 7.3469266e-13,
+      "ablation_mean": 27.435969,
+      "ablation_std": 2.3208535,
       "baseline_mean": 9.0026248,
-      "compute_ms": 1107.6536,
+      "compute_ms": 1113.9079,
       "passed": true,
-      "notes": "return_A_mse=0.000000 vs unscoped=27.435967"
+      "notes": "return_A_mse=0.000000 vs unscoped=27.435969"
     },
     {
       "id": "cat09_distractor_interference",
@@ -204,7 +204,7 @@
       "ablation_mean": 0.0075,
       "ablation_std": 0.011456439,
       "baseline_mean": 0.025,
-      "compute_ms": 16.59869,
+      "compute_ms": 15.850109,
       "passed": true,
       "notes": "dam_p8=1.000000 vs hopfield_p2=0.007500"
     },
@@ -224,7 +224,7 @@
       "ablation_mean": -41.424587,
       "ablation_std": 4.0943112,
       "baseline_mean": -41.39408,
-      "compute_ms": 55553.43,
+      "compute_ms": 62501.456,
       "passed": true,
       "notes": "subgoal_ret=-14.872881 vs no_sub=-41.424587, greedy=-41.394080"
     },
@@ -244,7 +244,7 @@
       "ablation_mean": -0.15,
       "ablation_std": 2.7755576e-17,
       "baseline_mean": 1.05,
-      "compute_ms": 94.745893,
+      "compute_ms": 122.22052,
       "passed": true,
       "notes": "td_lambda_ret=2.250000 vs bandit=-0.150000"
     },
@@ -264,10 +264,10 @@
       "ablation_mean": 0.060596862,
       "ablation_std": 0.039588005,
       "baseline_mean": 0.0089176715,
-      "compute_ms": 1311.1236,
+      "compute_ms": 1534.6739,
       "passed": true,
       "notes": "A_after_B_mse=0.013079 vs no_consol=0.060597 (taskB_mse=0.008918)"
     }
   ],
-  "all_passed": true
+  "all_passed": false
 }

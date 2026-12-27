@@ -173,9 +173,26 @@ std::uint64_t HypothesisEngine::compute_pair_signature(const math::Vector& obs,
 
 std::string HypothesisEngine::content_correlation_group(const math::Vector& obs,
                                                         const math::Vector& outcome) {
-  std::ostringstream oss;
-  oss << "cg_" << std::hex << compute_pair_signature(obs, outcome);
-  return oss.str();
+  std::uint64_t sig = compute_pair_signature(obs, outcome);
+  char buf[24];
+  buf[0] = 'c';
+  buf[1] = 'g';
+  buf[2] = '_';
+  if (sig == 0) {
+    buf[3] = '0';
+    return std::string(buf, 4);
+  }
+  char tmp[16];
+  int len = 0;
+  static constexpr char kHex[] = "0123456789abcdef";
+  while (sig > 0) {
+    tmp[len++] = kHex[sig & 0xFULL];
+    sig >>= 4;
+  }
+  for (int i = 0; i < len; ++i) {
+    buf[3 + i] = tmp[len - 1 - i];
+  }
+  return std::string(buf, static_cast<std::size_t>(3 + len));
 }
 
 HypothesisEngine::HypothesisEngine(const HypothesisEngineConfig& cfg)
@@ -208,6 +225,7 @@ void HypothesisEngine::reset() {
   hypotheses_.clear();
   pending_preds_.clear();
   cal_samples_.clear();
+  cal_write_idx_ = 0;
   obs_mean_ = math::Vector(cfg_.obs_dim, 0.0);
   obs_m2_ = math::Vector(cfg_.obs_dim, 0.0);
   obs_count_ = 0;
@@ -472,6 +490,7 @@ void HypothesisEngine::append_evidence(HypothesisEntry& h, HypothesisEvidence ev
 
 void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
   struct GroupAgg {
+    std::string key;
     double sup_sum = 0.0;
     double con_sum = 0.0;
     double rel_sum = 0.0;
@@ -479,9 +498,17 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
     std::size_t con_cnt = 0;
     double llr_sum = 0.0;
     std::size_t cnt = 0;
+    bool has_indep_source = false;
   };
-  std::map<std::string, GroupAgg> groups;
-  std::set<std::string> indep_sources;
+  std::vector<GroupAgg> groups;
+  groups.reserve(std::min<std::size_t>(h.evidence_log.size(), 16));
+  auto find_or_add_group = [&](const std::string& k) -> GroupAgg& {
+    for (auto& entry : groups) {
+      if (entry.key == k) return entry;
+    }
+    groups.push_back(GroupAgg{k, 0.0, 0.0, 0.0, 0, 0, 0.0, 0, false});
+    return groups.back();
+  };
   double rel_total = 0.0;
   std::size_t rel_count = 0;
   std::size_t prov_count = 0;
@@ -524,6 +551,10 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
           if (other.role == EvidenceRole::Generation || other.role == EvidenceRole::Fitting) continue;
           if (other.validation_status == EvidenceValidationStatus::DuplicateBlocked ||
               other.validation_status == EvidenceValidationStatus::SelfOriginBlocked) continue;
+          if (other.observation.size() != ev.observation.size() ||
+              other.outcome.size() != ev.outcome.size()) continue;
+          if (std::abs(other.observation[0] - ev.observation[0]) >= 1e-6 ||
+              std::abs(other.outcome[0] - ev.outcome[0]) >= 1e-6) continue;
           if (vec_l2_diff(other.observation, ev.observation) < 1e-6 &&
               vec_l2_diff(other.outcome, ev.outcome) < 1e-6) {
             gkey = content_correlation_group(ev.observation, ev.outcome);
@@ -535,7 +566,7 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
       gkey = ev.source_id + "#" + std::to_string(ev.evidence_id);
     }
 
-    auto& g = groups[gkey];
+    auto& g = find_or_add_group(gkey);
     g.rel_sum += ev.reliability;
     g.llr_sum += ev.log_likelihood_ratio * ev.reliability;
     ++g.cnt;
@@ -557,15 +588,17 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
     if (ev.independent && ev.reliability >= 0.4 &&
         ev.role != EvidenceRole::Generation && ev.role != EvidenceRole::Fitting &&
         ev.role != EvidenceRole::Provisional) {
-      indep_sources.insert(gkey);
+      g.has_indep_source = true;
     }
   }
 
   double eff_sup = 0.0;
   double eff_con = 0.0;
   double eff_llr = 0.0;
-  for (const auto& [_, g] : groups) {
+  std::size_t indep_count = 0;
+  for (const auto& g : groups) {
     if (g.cnt == 0) continue;
+    if (g.has_indep_source) ++indep_count;
     // Sub-linear damping inside a correlated dependency/content group:
     // 1 source = 1.0x; 10 correlated copies = ~1.27x (NOT 10x!)
     const double sup_factor =
@@ -594,7 +627,7 @@ void HypothesisEngine::recompute_hypothesis_evidence_stats(HypothesisEntry& h) {
 
   h.effective_support_n = eff_sup;
   h.effective_contradict_n = eff_con;
-  h.independent_sources = indep_sources.size();
+  h.independent_sources = indep_count;
   h.evidence_reliability_mean = (rel_count > 0) ? (rel_total / static_cast<double>(rel_count)) : 0.0;
   h.provisional_evidence_count = prov_count;
   h.self_support_blocked_count = self_blocked;
@@ -828,6 +861,26 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
   }
 }
 
+std::uint64_t HypothesisEngine::record_pending_prediction(const ReasoningQuery& query,
+                                                       const ReasoningResult& res) {
+  PendingPrediction pp;
+  pp.prediction_id = next_pred_id_++;
+  pp.hypothesis_id = res.winning_hypothesis_id;
+  pp.source_experience_id = query.experience_id;
+  pp.step = query.step;
+  pp.observation = query.observation;
+  pp.predicted_outcome = res.predicted_outcome;
+  pp.confidence = res.calibrated_confidence;
+  pp.uncertainty = res.uncertainty;
+  pp.resolved = false;
+
+  if (pending_preds_.size() >= cfg_.max_pending_predictions) {
+    pending_preds_.erase(pending_preds_.begin());
+  }
+  pending_preds_.push_back(std::move(pp));
+  return pending_preds_.back().prediction_id;
+}
+
 PendingPrediction HypothesisEngine::predict_and_record(const math::Vector& observation,
                                                        std::uint64_t step,
                                                        std::uint64_t source_experience_id) {
@@ -836,23 +889,9 @@ PendingPrediction HypothesisEngine::predict_and_record(const math::Vector& obser
   q.experience_id = source_experience_id;
   q.observation = observation;
   const ReasoningResult r = reason(q);
-
-  PendingPrediction pp;
-  pp.prediction_id = next_pred_id_++;
-  pp.hypothesis_id = r.winning_hypothesis_id;
-  pp.source_experience_id = source_experience_id;
-  pp.step = step;
-  pp.observation = observation;
-  pp.predicted_outcome = r.predicted_outcome;
-  pp.confidence = r.calibrated_confidence;
-  pp.uncertainty = r.uncertainty;
-  pp.resolved = false;
-
-  if (pending_preds_.size() >= cfg_.max_pending_predictions) {
-    pending_preds_.erase(pending_preds_.begin());
-  }
-  pending_preds_.push_back(pp);
-  return pp;
+  const std::uint64_t pid = record_pending_prediction(q, r);
+  (void)pid;
+  return pending_preds_.back();
 }
 
 double HypothesisEngine::resolve_prediction(std::uint64_t prediction_id,
@@ -861,7 +900,9 @@ double HypothesisEngine::resolve_prediction(std::uint64_t prediction_id,
                                             const std::string& source_id,
                                             const std::string& dependency_group,
                                             double reliability,
-                                            std::vector<ReasoningEvent>* out_events) {
+                                            std::vector<ReasoningEvent>* out_events,
+                                            bool is_conflict,
+                                            bool allow_model_update) {
   for (auto& pp : pending_preds_) {
     if (pp.prediction_id != prediction_id || pp.resolved) continue;
     pp.resolved = true;
@@ -884,14 +925,38 @@ double HypothesisEngine::resolve_prediction(std::uint64_t prediction_id,
     record_calibration_sample(pp.confidence, ok, ab, should_abstain);
 
     auto evs = observe_outcome(step, pp.observation, actual_outcome, source_id, dependency_group,
-                               reliability, false, pp.source_experience_id,
-                               EvidenceRole::Validation, false);
+                               reliability, is_conflict, pp.source_experience_id,
+                               EvidenceRole::Validation, allow_model_update);
     if (out_events) {
       out_events->insert(out_events->end(), evs.begin(), evs.end());
     }
     return mse;
   }
   return -1.0;
+}
+
+const PendingPrediction* HypothesisEngine::find_pending_prediction(
+    std::uint64_t prediction_id) const noexcept {
+  for (const auto& pp : pending_preds_) {
+    if (pp.prediction_id == prediction_id) return &pp;
+  }
+  return nullptr;
+}
+
+bool HypothesisEngine::has_hypothesis(std::uint64_t hypothesis_id) const noexcept {
+  for (const auto& h : hypotheses_) {
+    if (h.id == hypothesis_id) return true;
+  }
+  return false;
+}
+
+bool HypothesisEngine::has_evidence(std::uint64_t evidence_id) const noexcept {
+  for (const auto& h : hypotheses_) {
+    for (const auto& ev : h.evidence_log) {
+      if (ev.evidence_id == evidence_id) return true;
+    }
+  }
+  return false;
 }
 
 std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
@@ -1613,7 +1678,8 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
       res.decision = AbstentionDecision::OutOfDistribution;
       res.rationale = "ood_distance_exceeded_threshold";
       res.uncertainty.knowledge_state = "OutOfDistribution";
-    } else if (res.noise_suspected && non_null_exists && winner.effective_support_n >= 1.5) {
+    } else if (res.noise_suspected && non_null_exists &&
+               (winner.is_null_model ? (out_count_ >= 4) : (winner.effective_support_n >= 1.5))) {
       res.decision = AbstentionDecision::NoiseSuspected;
       res.rationale = "null_noise_model_competitive";
       res.uncertainty.knowledge_state = "NoiseSuspected";
@@ -1725,8 +1791,14 @@ void HypothesisEngine::record_calibration_sample(double predicted_confidence,
                                                  bool outcome_correct,
                                                  bool abstained,
                                                  bool should_abstain) {
-  cal_samples_.push_back({std::clamp(predicted_confidence, 0.0, 1.0),
-                          outcome_correct, abstained, should_abstain});
+  const CalibrationSample s{std::clamp(predicted_confidence, 0.0, 1.0),
+                            outcome_correct, abstained, should_abstain};
+  if (cal_samples_.size() < kMaxCalibrationSamples) {
+    cal_samples_.push_back(s);
+  } else {
+    cal_samples_[cal_write_idx_ % kMaxCalibrationSamples] = s;
+    cal_write_idx_ = (cal_write_idx_ + 1) % kMaxCalibrationSamples;
+  }
 }
 
 CalibrationStats HypothesisEngine::calibration_stats() const noexcept {

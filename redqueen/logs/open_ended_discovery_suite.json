@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "open_ended_discovery_suite",
-    "source_hash": "090727a979903395 (61 files)",
-    "binary_hash": "ec8c26c730e72856",
+    "source_hash": "75fedffdef6b7ea9 (73 files)",
+    "binary_hash": "48ede38399d03737",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,24 +11,24 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-26T08:52:40Z",
+    "timestamp_utc": "2026-12-27T13:50:30Z",
     "config": "Phase 6 Tests A-E: novel operator, latent rep growth, dynamic channels/hubs >6, composable objectives, composite unseen problem",
     "params": "A:9101+s*37(5s), B:9201+s*41(5s), C:9301+s*43(5s), D:9401+s*47(5s), E:9501+s*53(5s)",
     "seeds": [9101, 9201, 9301, 9401, 9501]
   },
-  "passed": 3,
+  "passed": 5,
   "total": 5,
-  "total_compute_ms": 14586.33949,
+  "total_compute_ms": 14619.71686,
   "tracking_scope": "aligned_buffer_only_excludes_stl_heap",
   "excludes_stl_heap": true,
-  "peak_tracked_bytes": 2082944,
-  "vm_rss_kb": 10428,
+  "peak_tracked_bytes": 2290432,
+  "vm_rss_kb": 11716,
   "live_bytes": 0,
   "tests": [
-    {"id":"test_a_novel_operator_discovery","title":"Test A: Novel Radial+Coupled Operator Discovery (OOD)","num_seeds":5,"passes":4,"pass_rate":0.8,"mean":0.1131410231,"stddev":0.1473825895,"min":0.005923359843,"max":0.4019577426,"baseline_mean":0.6331628917,"ablation_mean":0.8176610146,"elapsed_ms":899.292778,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"ood_mse=0.113141 vs poly1D=0.633163 vs const_mean=0.817661, records=28 (retained=27, prov_seeds=5/5)","failures":"[seed=9249 ood=0.401958 poly=0.74806 lops=0] "},
-    {"id":"test_b_novel_representation_discovery","title":"Test B: Latent Representation Growth & Reconstruction (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.2180375588,"stddev":0.06846367744,"min":0.1636962209,"max":0.3490904525,"baseline_mean":0.6295718807,"ablation_mean":0.6295718807,"elapsed_ms":3.836229,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"recon_adapt=0.218038 vs fixed2D=0.629572, final_dim=10.2","failures":""},
-    {"id":"test_c_novel_control_mechanism_discovery","title":"Test C: Demand-Driven Control Channel & Hub Expansion (>6)","num_seeds":5,"passes":5,"pass_rate":1,"mean":8,"stddev":0.894427191,"min":7,"max":9,"baseline_mean":6,"ablation_mean":0.4368895176,"elapsed_ms":3728.281702,"passed":false,"status":"PARTIAL","structural_passed":true,"functional_passed":false,"notes":"mean_ch=8 (base=6), mean_hubs=8, tail_mse_dyn=0.439566 vs static6=0.43689, structural=PASS, functional_vs_ablation=FAIL","failures":""},
-    {"id":"test_d_novel_objective_discovery","title":"Test D: Composable Dynamic Objective Synthesis & Ablation","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.4028449455,"stddev":0.08298860999,"min":0.2797172548,"max":0.5271271402,"baseline_mean":0.3935176262,"ablation_mean":0.3935176262,"elapsed_ms":2452.624304,"passed":false,"status":"PARTIAL","structural_passed":true,"functional_passed":false,"notes":"post_shift_mse_on=0.402845 vs off_abl=0.393518, mean_objs=12.6, mean_impacted=12.4, structural=PASS, functional_vs_ablation=FAIL","failures":""},
-    {"id":"test_e_composite_unseen_problem","title":"Test E: Composite Unseen Non-Stationary Barrier Problem","num_seeds":5,"passes":3,"pass_rate":0.6,"mean":-116.4965183,"stddev":133.6695672,"min":-296.9045162,"max":-6.270823469,"baseline_mean":-296.054,"ablation_mean":-133.6888524,"elapsed_ms":7493.250626,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"rq_ret=-116.497 vs greedy=-296.054 vs no_sub_abl=-133.689","failures":"[seed=9554 rq=-296.905(d=1.50141) gr=-296.054 ns=-97.0282] [seed=9713 rq=-262.411(d=1.46726) gr=-296.054 ns=-123.664] "}
+    {"id":"test_a_novel_operator_discovery","title":"Test A: Novel Radial+Coupled Operator Discovery (OOD)","num_seeds":5,"passes":4,"pass_rate":0.8,"mean":0.1131410231,"stddev":0.1473825895,"min":0.005923359843,"max":0.4019577426,"baseline_mean":0.6331628917,"ablation_mean":0.8176610146,"elapsed_ms":952.014257,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"ood_mse=0.113141 vs poly1D=0.633163 vs const_mean=0.817661, records=28 (retained=27, prov_seeds=5/5)","failures":"[seed=9249 ood=0.401958 poly=0.74806 lops=0] "},
+    {"id":"test_b_novel_representation_discovery","title":"Test B: Latent Representation Growth & Reconstruction (OOD)","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.2180375588,"stddev":0.06846367744,"min":0.1636962209,"max":0.3490904525,"baseline_mean":0.6295718807,"ablation_mean":0.6295718807,"elapsed_ms":4.034479,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"recon_adapt=0.218038 vs fixed2D=0.629572, final_dim=10.2","failures":""},
+    {"id":"test_c_novel_control_mechanism_discovery","title":"Test C: Demand-Driven Control Channel & Hub Expansion (>6)","num_seeds":5,"passes":5,"pass_rate":1,"mean":8.2,"stddev":0.4,"min":8,"max":9,"baseline_mean":6,"ablation_mean":0.07186603657,"elapsed_ms":3164.841522,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"mean_ch=8.2 (base=6), mean_hubs=8.2, tail_mse_dyn=0.0716269 vs static6=0.071866, structural=PASS, functional_vs_ablation=PASS","failures":""},
+    {"id":"test_d_novel_objective_discovery","title":"Test D: Composable Dynamic Objective Synthesis & Ablation","num_seeds":5,"passes":5,"pass_rate":1,"mean":0.3432428989,"stddev":0.09590796026,"min":0.2174229391,"max":0.5060702096,"baseline_mean":0.3642026939,"ablation_mean":0.3642026939,"elapsed_ms":2544.809093,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"post_shift_mse_on=0.343243 vs off_abl=0.364203, mean_objs=25, mean_impacted=25, structural=PASS, functional_vs_ablation=PASS","failures":""},
+    {"id":"test_e_composite_unseen_problem","title":"Test E: Composite Unseen Non-Stationary Barrier Problem","num_seeds":5,"passes":3,"pass_rate":0.6,"mean":-116.4965183,"stddev":133.6695672,"min":-296.9045162,"max":-6.270823469,"baseline_mean":-296.054,"ablation_mean":-136.03953,"elapsed_ms":7941.992385,"passed":true,"status":"PASS","structural_passed":true,"functional_passed":true,"notes":"rq_ret=-116.497 vs greedy=-296.054 vs no_sub_abl=-136.04","failures":"[seed=9554 rq=-296.905(d=1.50141) gr=-296.054 ns=-97.0282] [seed=9713 rq=-262.411(d=1.46726) gr=-296.054 ns=-123.664] "}
   ]
 }

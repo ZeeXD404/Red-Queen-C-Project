@@ -158,10 +158,16 @@ class VsaReasoningEngine final : public arch::IReasoningEngine {
   std::size_t estimated_memory_bytes() const noexcept;
 
  private:
+  struct SymbolCacheEntry {
+    const math::Vector* vec = nullptr;
+    double inv_norm = 0.0;
+  };
+
   VsaConfig cfg_;
   math::DeterministicRng rng_;
   std::unordered_map<std::string, math::Vector> symbols_;
   std::vector<std::string> symbol_order_;
+  std::vector<SymbolCacheEntry> symbol_cache_;
 };
 
 }  // namespace redqueen::reasoning

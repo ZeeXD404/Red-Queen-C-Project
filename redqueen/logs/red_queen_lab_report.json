@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "red_queen_lab",
-    "source_hash": "2efde25ac4a5d323 (71 files)",
-    "binary_hash": "f3fa958efb69780d",
+    "source_hash": "75fedffdef6b7ea9 (73 files)",
+    "binary_hash": "0f8b180f382b7c11",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,7 +11,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-27T10:03:08Z",
+    "timestamp_utc": "2026-12-27T13:47:43Z",
     "config": "10-category cognitive laboratory (RedQueenConfig defaults per category)",
     "params": "seed=202611, repro_cat02_cat08, multi_seed_cat08=202612,202613",
     "seeds": [202611, 202612, 202613]
@@ -31,8 +31,8 @@
     "excludes_stl_heap": true,
     "tracked_live_bytes": 0,
     "tracked_peak_bytes": 1188288,
-    "os_vm_rss_kb": 10188,
-    "os_vm_hwm_kb": 10188
+    "os_vm_rss_kb": 10968,
+    "os_vm_hwm_kb": 10968
   },
   "categories": [
     {
@@ -46,9 +46,9 @@
       "prediction_error": 0.015856928,
       "unseen_generalization": 0.00025144215,
       "ablation_metric": 51.103165,
-      "compute_ms": 0.159189,
+      "compute_ms": 0.210188,
       "peak_tracked_bytes": 0,
-      "os_vm_rss_kb": 6744,
+      "os_vm_rss_kb": 7492,
       "passed": true,
       "notes": "BIC selected deg=2, sqrt(5) err=0.000000"
     },
@@ -63,9 +63,9 @@
       "prediction_error": 0.13820669,
       "unseen_generalization": 0.01910109,
       "ablation_metric": 0.058135451,
-      "compute_ms": 182.01699,
+      "compute_ms": 188.86415,
       "peak_tracked_bytes": 11072,
-      "os_vm_rss_kb": 6796,
+      "os_vm_rss_kb": 7544,
       "passed": true,
       "notes": "Unseen MSE PC=0.019101 vs T_inf=0 Abl=0.058135"
     },
@@ -80,9 +80,9 @@
       "prediction_error": 0,
       "unseen_generalization": 1,
       "ablation_metric": 0,
-      "compute_ms": 16.95995,
+      "compute_ms": 14.874706,
       "peak_tracked_bytes": 249856,
-      "os_vm_rss_kb": 7280,
+      "os_vm_rss_kb": 8032,
       "passed": true,
       "notes": "K=80 recall: DAM(p=8)=1.000000 vs Hopfield(p=2)=0.000000"
     },
@@ -96,12 +96,12 @@
       "final_metric": 0.0054242334,
       "prediction_error": 0.073649395,
       "unseen_generalization": 0.0054242334,
-      "ablation_metric": 8.3102029,
-      "compute_ms": 571.4777,
+      "ablation_metric": 8.1274717,
+      "compute_ms": 634.53305,
       "peak_tracked_bytes": 249856,
-      "os_vm_rss_kb": 7328,
+      "os_vm_rss_kb": 8080,
       "passed": true,
-      "notes": "CfC unseen Duffing MSE=0.005424, speedup=8.310203x"
+      "notes": "CfC unseen Duffing MSE=0.005424, speedup=8.127472x"
     },
     {
       "id": "cat_05_abstract_problem_solving",
@@ -114,9 +114,9 @@
       "prediction_error": 0,
       "unseen_generalization": 1,
       "ablation_metric": 0.5,
-      "compute_ms": 3.160677,
+      "compute_ms": 3.431582,
       "peak_tracked_bytes": 249856,
-      "os_vm_rss_kb": 7428,
+      "os_vm_rss_kb": 8204,
       "passed": true,
       "notes": "VSA='Peso', 1-2-AX acc=1.000000"
     },
@@ -131,9 +131,9 @@
       "prediction_error": 0.054184693,
       "unseen_generalization": 0.069121996,
       "ablation_metric": 1.5097779,
-      "compute_ms": 2456.3241,
+      "compute_ms": 2540.4735,
       "peak_tracked_bytes": 249856,
-      "os_vm_rss_kb": 7720,
+      "os_vm_rss_kb": 8504,
       "passed": true,
       "notes": "CEM ret=-6.176855 (dist=0.069122) vs Random ret=-21.457355"
     },
@@ -148,9 +148,9 @@
       "prediction_error": 0.033333333,
       "unseen_generalization": 0.96666667,
       "ablation_metric": 0.6,
-      "compute_ms": 1276.2673,
+      "compute_ms": 1364.4958,
       "peak_tracked_bytes": 249856,
-      "os_vm_rss_kb": 7884,
+      "os_vm_rss_kb": 8672,
       "passed": true,
       "notes": "ALIF unseen cue acc=0.966667 vs LIF(beta=0)=0.600000"
     },
@@ -165,9 +165,9 @@
       "prediction_error": 0.062504875,
       "unseen_generalization": 0.0039068594,
       "ablation_metric": 0.30681672,
-      "compute_ms": 159.49272,
+      "compute_ms": 176.62168,
       "peak_tracked_bytes": 1188288,
-      "os_vm_rss_kb": 10096,
+      "os_vm_rss_kb": 10936,
       "passed": true,
       "notes": "Shift MSE Frozen=0.306817 -> Adaptive=0.003907"
     },
@@ -182,9 +182,9 @@
       "prediction_error": 0.033220915,
       "unseen_generalization": 0.0018293981,
       "ablation_metric": 0.15290065,
-      "compute_ms": 86.429363,
+      "compute_ms": 89.654956,
       "peak_tracked_bytes": 1188288,
-      "os_vm_rss_kb": 9856,
+      "os_vm_rss_kb": 10700,
       "passed": true,
       "notes": "TaskA after TaskB: ReplayMSE=0.000378 vs NoReplay=0.152901"
     },
@@ -199,9 +199,9 @@
       "prediction_error": 0.20377043,
       "unseen_generalization": 0.20377043,
       "ablation_metric": 1.8170808,
-      "compute_ms": 2805.7759,
+      "compute_ms": 2899.7745,
       "peak_tracked_bytes": 1188288,
-      "os_vm_rss_kb": 9856,
+      "os_vm_rss_kb": 10700,
       "passed": true,
       "notes": "OOD v0!=0, dt=0.30, damp=0.80: CEM dist=0.203770 vs Random=1.817081"
     }

@@ -420,6 +420,10 @@ class HypothesisEngine {
                                        std::uint64_t step,
                                        std::uint64_t source_experience_id = 0);
 
+  // Stage 6.3.2 (Phase D): Record pre-outcome pending prediction directly from closed-loop ReasoningResult.
+  std::uint64_t record_pending_prediction(const ReasoningQuery& query,
+                                          const ReasoningResult& res);
+
   // Resolves a recorded pending prediction against actual outcome & updates validation metrics.
   double resolve_prediction(std::uint64_t prediction_id,
                             const math::Vector& actual_outcome,
@@ -427,7 +431,9 @@ class HypothesisEngine {
                             const std::string& source_id = "env",
                             const std::string& dependency_group = "env",
                             double reliability = 1.0,
-                            std::vector<ReasoningEvent>* out_events = nullptr);
+                            std::vector<ReasoningEvent>* out_events = nullptr,
+                            bool is_conflict = false,
+                            bool allow_model_update = false);
 
   // Explicit post-prediction outcome feedback for hypothesis revision/falsification & calibration.
   std::vector<ReasoningEvent> observe_outcome(std::uint64_t step,
@@ -471,6 +477,9 @@ class HypothesisEngine {
 
   const std::vector<HypothesisEntry>& hypotheses() const noexcept { return hypotheses_; }
   const std::vector<PendingPrediction>& pending_predictions() const noexcept { return pending_preds_; }
+  const PendingPrediction* find_pending_prediction(std::uint64_t prediction_id) const noexcept;
+  bool has_hypothesis(std::uint64_t hypothesis_id) const noexcept;
+  bool has_evidence(std::uint64_t evidence_id) const noexcept;
   std::size_t active_hypothesis_count() const noexcept;
   std::size_t rejected_hypothesis_count() const noexcept;
   std::size_t evidence_count_total() const noexcept;
@@ -518,10 +527,12 @@ class HypothesisEngine {
     bool should_abstain = false;
   };
 
+  static constexpr std::size_t kMaxCalibrationSamples = 1024;
   HypothesisEngineConfig cfg_;
   std::vector<HypothesisEntry> hypotheses_;
   std::vector<PendingPrediction> pending_preds_;
   std::vector<CalibrationSample> cal_samples_;
+  std::size_t cal_write_idx_ = 0;
   math::Vector obs_mean_;
   math::Vector obs_m2_;
   std::size_t obs_count_ = 0;

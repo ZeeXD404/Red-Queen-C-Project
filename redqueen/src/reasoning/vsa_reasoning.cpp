@@ -99,6 +99,8 @@ const math::Vector& VsaReasoningEngine::symbol(const std::string& name) {
   }
   symbol_order_.push_back(name);
   auto [inserted_it, _] = symbols_.emplace(name, std::move(vec));
+  const double nrm = math::l2_norm(inserted_it->second.span());
+  symbol_cache_.push_back({&inserted_it->second, (nrm > 1e-12) ? (1.0 / nrm) : 0.0});
   return inserted_it->second;
 }
 
@@ -119,7 +121,11 @@ bool VsaReasoningEngine::erase_symbol(const std::string& name) {
   symbols_.erase(it);
   auto oit = std::find(symbol_order_.begin(), symbol_order_.end(), name);
   if (oit != symbol_order_.end()) {
+    const auto idx = static_cast<std::size_t>(oit - symbol_order_.begin());
     symbol_order_.erase(oit);
+    if (idx < symbol_cache_.size()) {
+      symbol_cache_.erase(symbol_cache_.begin() + static_cast<std::ptrdiff_t>(idx));
+    }
   }
   return true;
 }
@@ -151,9 +157,21 @@ std::vector<CleanupResult> VsaReasoningEngine::cleanup(const math::Vector& noisy
   }
   std::vector<CleanupResult> results;
   results.reserve(symbol_order_.size());
-  for (const auto& name : symbol_order_) {
-    const auto& vec = symbols_.at(name);
-    results.push_back({name, math::cosine_similarity(noisy_query.span(), vec.span())});
+  const double q_norm = math::l2_norm(noisy_query.span());
+  const bool fast_q = std::isfinite(q_norm) && q_norm >= 1e-100 && q_norm <= 1e100;
+  const double inv_qn = fast_q ? (1.0 / q_norm) : 0.0;
+  for (std::size_t i = 0; i < symbol_order_.size(); ++i) {
+    const auto& entry = symbol_cache_[i];
+    double sim = 0.0;
+    if (fast_q && entry.inv_norm > 0.0) {
+      sim = math::dot(noisy_query.span(), entry.vec->span()) * (inv_qn * entry.inv_norm);
+      if (!std::isfinite(sim)) {
+        sim = math::cosine_similarity(noisy_query.span(), entry.vec->span());
+      }
+    } else {
+      sim = math::cosine_similarity(noisy_query.span(), entry.vec->span());
+    }
+    results.push_back({symbol_order_[i], sim});
   }
   std::sort(results.begin(), results.end(), [](const CleanupResult& a, const CleanupResult& b) {
     return a.similarity > b.similarity;
@@ -223,9 +241,17 @@ VsaQueryResult VsaReasoningEngine::evaluate_relation_query(const math::Vector& k
   const math::Vector* s_vec = find_symbol(subj);
   const math::Vector* r_vec = find_symbol(rel);
   if (s_vec && r_vec && math::l2_norm(kb.span()) > 1e-12) {
-    const math::Vector cue = bind(*s_vec, permute(*r_vec, 1));
-    const math::Vector permuted_obj = bind(kb, cue);
-    const math::Vector noisy_obj = permute(permuted_obj, -2);
+    math::Vector noisy_obj(cfg_.dim);
+    const std::size_t d = cfg_.dim;
+    const double* pkb = kb.data();
+    const double* ps = s_vec->data();
+    const double* pr = r_vec->data();
+    double* po = noisy_obj.data();
+    for (std::size_t i = 0; i < d; ++i) {
+      const std::size_t j2 = (i + 2 < d) ? (i + 2) : (i + 2 - d);
+      const std::size_t j1 = (i + 1 < d) ? (i + 1) : (i + 1 - d);
+      po[i] = pkb[j2] * (ps[j2] * pr[j1]);
+    }
     out.raw_candidates = cleanup(noisy_obj, std::max<std::size_t>(top_k, 2));
     // Verify candidates via individual role-bound fact vectors when available (limits cross-talk interference
     // while keeping VSA similarity as the primary retrieval signal).

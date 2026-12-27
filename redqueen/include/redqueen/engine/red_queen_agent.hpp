@@ -224,6 +224,81 @@ struct DeliberationInput {
   std::string reasoning_query_subject;
   std::string reasoning_query_goal;
   std::uint64_t experience_id = 0;
+  // Stage 6.3.2: Closed-loop decision integration, safe abstention policy & tracing
+  bool apply_reasoning_to_decision = true;  // Ablation Arm J toggle when false
+  bool allow_decision_deferral = true;
+  bool defer_action_on_insufficient_evidence = false;
+  bool request_more_info_on_abstain = true;
+  double safe_abstention_action_scale = 0.25;
+  double reasoning_prediction_max_weight = 0.85;
+  bool record_decision_trace = true;
+};
+
+enum class DecisionStage : std::uint8_t {
+  ObserveInput = 1,
+  RetrieveMemory = 2,
+  WorldModelPrior = 3,
+  HypothesisReason = 4,
+  ComputeBaseline = 5,
+  SelectFinalDecision = 6,
+  ObserveOutcome = 7,
+  ResolveAndRevise = 8
+};
+
+struct DecisionTrace {
+  std::uint64_t cycle_id = 0;
+  std::uint64_t observation_id = 0;
+  std::uint64_t timestamp_step = 0;
+  bool temporal_order_valid = true;
+  std::vector<std::uint8_t> stage_sequence;
+
+  std::vector<std::string> memory_refs;
+  std::vector<std::string> vsa_refs;
+  std::vector<std::string> world_model_refs;
+  std::vector<std::uint64_t> retrieved_hypothesis_ids;
+  std::vector<std::uint64_t> generated_hypothesis_ids;
+  std::vector<std::uint64_t> evidence_refs;
+  std::vector<std::uint64_t> outcome_evidence_refs;
+  std::uint64_t winning_hypothesis_id = 0;
+  std::uint64_t pending_prediction_id = 0;
+
+  math::Vector baseline_prediction;
+  math::Vector reasoning_prediction;
+  math::Vector final_prediction;
+
+  double reasoning_confidence = 0.0;
+  double epistemic_uncertainty = 1.0;
+  double ood_uncertainty = 0.0;
+  std::string knowledge_state;
+  reasoning::AbstentionDecision reasoning_decision =
+      reasoning::AbstentionDecision::InsufficientEvidence;
+
+  bool reasoning_invoked = false;
+  bool reasoning_applied = false;
+  bool abstained = false;
+  bool action_deferred = false;
+  bool info_requested = false;
+
+  std::vector<std::string> candidate_strategies;
+  math::Vector baseline_strategy_gains;
+  math::Vector final_strategy_gains;
+  std::string baseline_decision;
+  std::string final_decision;
+  bool decision_changed = false;
+  std::string decision_change_reason;
+
+  math::Vector baseline_action;
+  math::Vector selected_action;
+
+  bool has_outcome = false;
+  std::string outcome_ref;
+  double pre_outcome_prediction_error = 0.0;
+  double baseline_prediction_error = 0.0;
+  double prediction_error = 0.0;
+  std::size_t hypothesis_revisions_after = 0;
+  bool hypothesis_revised_from_outcome = false;
+  bool target_leakage_detected = false;
+  std::vector<reasoning::ReasoningStep> reasoning_steps;
 };
 
 struct CognitiveCycleResult {
@@ -333,6 +408,23 @@ struct DeliberationResult {
   std::size_t reasoning_vsa_links = 0;
   bool reasoning_world_model_used = false;
   std::string reasoning_knowledge_state;
+
+  // Stage 6.3.2: Closed-loop decision influence, abstention policy & trace attribution
+  bool reasoning_applied_to_decision = false;
+  bool decision_changed = false;
+  bool decision_abstention_applied = false;
+  bool action_deferred = false;
+  bool info_requested = false;
+  std::string decision_change_reason;
+  math::Vector baseline_prediction;
+  math::Vector baseline_strategy_gains;
+  CognitiveStrategy baseline_chosen_strategy = CognitiveStrategy::PredictiveInference;
+  math::Vector baseline_action;
+  std::uint64_t reasoning_pending_pred_id = 0;
+  double pre_outcome_prediction_mse = 0.0;
+  double resolved_prediction_mse = -1.0;
+  std::size_t reasoning_outcome_revisions = 0;
+  DecisionTrace decision_trace;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -481,6 +573,10 @@ class RedQueenAgent {
                                    bool is_conflict = false);
   reasoning::HypothesisEngine& hypothesis_engine() noexcept { return hyp_engine_; }
   const reasoning::HypothesisEngine& hypothesis_engine() const noexcept { return hyp_engine_; }
+  const DecisionTrace& last_decision_trace() const noexcept { return last_decision_trace_; }
+  static bool validate_decision_trace(const DecisionTrace& trace,
+                                      const reasoning::HypothesisEngine* engine_opt = nullptr,
+                                      std::string* out_error = nullptr);
 
   learning::ConsolidationBank& continual_bank() noexcept { return cl_bank_; }
   const learning::ConsolidationBank& continual_bank() const noexcept { return cl_bank_; }
@@ -680,6 +776,7 @@ class RedQueenAgent {
   learning::ConsolidationBank cl_bank_;
   math::DeterministicRng cl_rng_;
   reasoning::HypothesisEngine hyp_engine_;
+  DecisionTrace last_decision_trace_;
   bool reasoning_in_progress_ = false;
   math::Vector last_reasoned_obs_;
   bool has_last_reasoned_obs_ = false;

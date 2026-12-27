@@ -65,6 +65,35 @@ double l2_norm(std::span<const double> v) {
   if (v.empty()) {
     return 0.0;
   }
+  const std::size_t n = v.size();
+  const double* pv = v.data();
+  double sum_sq_fast = 0.0;
+#if defined(__AVX2__)
+  __m256d acc = _mm256_setzero_pd();
+  std::size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d vx = _mm256_loadu_pd(pv + i);
+#if defined(__FMA__)
+    acc = _mm256_fmadd_pd(vx, vx, acc);
+#else
+    acc = _mm256_add_pd(acc, _mm256_mul_pd(vx, vx));
+#endif
+  }
+  alignas(32) double tmp[4];
+  _mm256_store_pd(tmp, acc);
+  sum_sq_fast = (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]);
+  for (; i < n; ++i) {
+    sum_sq_fast += pv[i] * pv[i];
+  }
+#else
+  for (std::size_t i = 0; i < n; ++i) {
+    sum_sq_fast += pv[i] * pv[i];
+  }
+#endif
+  if (std::isfinite(sum_sq_fast) && sum_sq_fast >= 1e-200 && sum_sq_fast <= 1e200) {
+    return std::sqrt(sum_sq_fast);
+  }
+
   double max_abs = 0.0;
   bool has_nan = false;
   bool has_inf = false;
@@ -102,14 +131,70 @@ double cosine_similarity(std::span<const double> a, std::span<const double> b, d
   if (a.size() != b.size()) {
     throw std::invalid_argument("cosine_similarity: dimension mismatch");
   }
+  const std::size_t n = a.size();
+  const double* pa = a.data();
+  const double* pb = b.data();
+  double sum_ab_fast = 0.0;
+  double sum_aa_fast = 0.0;
+  double sum_bb_fast = 0.0;
+#if defined(__AVX2__)
+  __m256d acc_ab = _mm256_setzero_pd();
+  __m256d acc_aa = _mm256_setzero_pd();
+  __m256d acc_bb = _mm256_setzero_pd();
+  std::size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    __m256d va = _mm256_loadu_pd(pa + i);
+    __m256d vb = _mm256_loadu_pd(pb + i);
+#if defined(__FMA__)
+    acc_ab = _mm256_fmadd_pd(va, vb, acc_ab);
+    acc_aa = _mm256_fmadd_pd(va, va, acc_aa);
+    acc_bb = _mm256_fmadd_pd(vb, vb, acc_bb);
+#else
+    acc_ab = _mm256_add_pd(acc_ab, _mm256_mul_pd(va, vb));
+    acc_aa = _mm256_add_pd(acc_aa, _mm256_mul_pd(va, va));
+    acc_bb = _mm256_add_pd(acc_bb, _mm256_mul_pd(vb, vb));
+#endif
+  }
+  alignas(32) double tab[4], taa[4], tbb[4];
+  _mm256_store_pd(tab, acc_ab);
+  _mm256_store_pd(taa, acc_aa);
+  _mm256_store_pd(tbb, acc_bb);
+  sum_ab_fast = (tab[0] + tab[1]) + (tab[2] + tab[3]);
+  sum_aa_fast = (taa[0] + taa[1]) + (taa[2] + taa[3]);
+  sum_bb_fast = (tbb[0] + tbb[1]) + (tbb[2] + tbb[3]);
+  for (; i < n; ++i) {
+    const double va = pa[i];
+    const double vb = pb[i];
+    sum_ab_fast += va * vb;
+    sum_aa_fast += va * va;
+    sum_bb_fast += vb * vb;
+  }
+#else
+  for (std::size_t i = 0; i < n; ++i) {
+    const double va = pa[i];
+    const double vb = pb[i];
+    sum_ab_fast += va * vb;
+    sum_aa_fast += va * va;
+    sum_bb_fast += vb * vb;
+  }
+#endif
+  if (std::isfinite(sum_ab_fast) && std::isfinite(sum_aa_fast) && std::isfinite(sum_bb_fast) &&
+      sum_aa_fast >= 1e-200 && sum_aa_fast <= 1e200 &&
+      sum_bb_fast >= 1e-200 && sum_bb_fast <= 1e200) {
+    const double denom = std::sqrt(sum_aa_fast) * std::sqrt(sum_bb_fast);
+    if (denom > 0.0 && std::isfinite(denom)) {
+      return sum_ab_fast / denom;
+    }
+  }
+
   double max_a = 0.0;
   double max_b = 0.0;
-  for (std::size_t i = 0; i < a.size(); ++i) {
-    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) {
+  for (std::size_t idx = 0; idx < n; ++idx) {
+    if (!std::isfinite(pa[idx]) || !std::isfinite(pb[idx])) {
       return std::numeric_limits<double>::quiet_NaN();
     }
-    const double aa = std::abs(a[i]);
-    const double bb = std::abs(b[i]);
+    const double aa = std::abs(pa[idx]);
+    const double bb = std::abs(pb[idx]);
     if (aa > max_a) max_a = aa;
     if (bb > max_b) max_b = bb;
   }
@@ -119,9 +204,9 @@ double cosine_similarity(std::span<const double> a, std::span<const double> b, d
   double sum_ab = 0.0;
   double sum_aa = 0.0;
   double sum_bb = 0.0;
-  for (std::size_t i = 0; i < a.size(); ++i) {
-    const double sa = a[i] / max_a;
-    const double sb = b[i] / max_b;
+  for (std::size_t idx = 0; idx < n; ++idx) {
+    const double sa = pa[idx] / max_a;
+    const double sb = pb[idx] / max_b;
     sum_ab += sa * sb;
     sum_aa += sa * sa;
     sum_bb += sb * sb;

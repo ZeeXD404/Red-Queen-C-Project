@@ -1,33 +1,33 @@
 {
   "experiment": "iter2_reliability_audit",
-  "timestamp_utc": "2026-12-27T10:06:04Z",
-  "source_hash": "2efde25ac4a5d323 (71 files)",
+  "timestamp_utc": "2026-12-27T13:50:53Z",
+  "source_hash": "75fedffdef6b7ea9 (73 files)",
   "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude",
   "tracked_live_bytes_end": 0,
   "integration_pairs": [
-    {"id":"pair_a_learning_memory","status":"PASS","metric":0.0481785,"baseline":0.0605741,"detail":"ep_cnt=24,mean_fam=1.000000"},
+    {"id":"pair_a_learning_memory","status":"PASS","metric":0.0361761,"baseline":0.0498605,"detail":"ep_cnt=24,mean_fam=1.000000"},
     {"id":"pair_b_memory_reasoning","status":"PASS","metric":1,"baseline":1,"detail":"rel_ok=1,ana_ok=1,step_delta=0"},
-    {"id":"pair_c_reasoning_prediction","status":"PASS","metric":5.19261e-09,"baseline":0.947914,"detail":"falsified=1,revised=1"},
-    {"id":"pair_d_prediction_learning","status":"PASS","metric":0.0253572,"baseline":0.487452,"detail":"tail_ratio=0.052020"},
+    {"id":"pair_c_reasoning_prediction","status":"PASS","metric":0.00454561,"baseline":0.955085,"detail":"falsified=1,revised=1"},
+    {"id":"pair_d_prediction_learning","status":"PASS","metric":0.0268836,"baseline":0.459256,"detail":"tail_ratio=0.058537"},
     {"id":"pair_e_reasoning_planning","status":"PASS","metric":0,"baseline":0,"detail":"step_delta=0,fake_plus_ten=0"},
-    {"id":"pair_f_metacognition_self_correction","status":"PASS","metric":3,"baseline":7,"detail":"hyp_revs=3,dyn_objs=7,events=1688"},
-    {"id":"pair_g_end_to_end_12step","status":"PASS","metric":12,"baseline":0,"detail":"step_count=12,errors=0,log_valid=1,state_hash=4154831b26d620c7"}
+    {"id":"pair_f_metacognition_self_correction","status":"PASS","metric":2,"baseline":13,"detail":"hyp_revs=2,dyn_objs=13,events=1682"},
+    {"id":"pair_g_end_to_end_12step","status":"PASS","metric":12,"baseline":0,"detail":"step_count=12,errors=0,log_valid=1,state_hash=56df283531274516"}
   ],
   "continual_learning": {
     "seeds": 10,
-    "a_before": {"n":10,"mean":2.513566e-05,"median":6.8903173e-07,"stddev":5.3974683e-05,"min":3.0182131e-10,"max":0.00017012761},
-    "seq_a_after_b": {"n":10,"mean":0.90712878,"median":0.85061701,"stddev":0.23047491,"min":0.61059105,"max":1.3739613},
-    "seq_b": {"n":10,"mean":0.0013538194,"median":5.1774599e-08,"stddev":0.0029469004,"min":3.6031939e-09,"max":0.0087467787},
-    "seq_a_after_bc": {"n":10,"mean":0.47921445,"median":0.48107526,"stddev":0.13723092,"min":0.29633188,"max":0.6917765},
-    "consol_a_after_b": {"n":10,"mean":0.92503806,"median":0.85058036,"stddev":0.25458762,"min":0.61060377,"max":1.4652405},
-    "consol_b": {"n":10,"mean":0.0005446256,"median":4.4928668e-08,"stddev":0.0016053085,"min":2.3572238e-08,"max":0.0051031187},
-    "inter_a_after_b": {"n":10,"mean":0.45076554,"median":0.46451851,"stddev":0.15947244,"min":0.24229706,"max":0.63634583},
-    "inter_b": {"n":10,"mean":0.28391034,"median":0.24954242,"stddev":0.21537333,"min":0.093772878,"max":0.85371467},
+    "a_before": {"n":10,"mean":0.018404376,"median":0.002625769,"stddev":0.044310829,"min":1.3479579e-06,"max":0.14319776},
+    "seq_a_after_b": {"n":10,"mean":0.84454366,"median":0.78197652,"stddev":0.21493529,"min":0.57779551,"max":1.3209163},
+    "seq_b": {"n":10,"mean":0.0040783225,"median":0.0032582646,"stddev":0.0023471852,"min":0.0015958989,"max":0.0098775843},
+    "seq_a_after_bc": {"n":10,"mean":0.48019566,"median":0.46727729,"stddev":0.12560718,"min":0.26316763,"max":0.67274345},
+    "consol_a_after_b": {"n":10,"mean":0.84753159,"median":0.80111083,"stddev":0.22880449,"min":0.57115881,"max":1.3800905},
+    "consol_b": {"n":10,"mean":0.0039717108,"median":0.0030604682,"stddev":0.0026006218,"min":0.0020059282,"max":0.010636658},
+    "inter_a_after_b": {"n":10,"mean":0.43038332,"median":0.33320015,"stddev":0.35051209,"min":0.037405177,"max":1.1267693},
+    "inter_b": {"n":10,"mean":0.34756148,"median":0.27764053,"stddev":0.25892209,"min":0.017452981,"max":0.98860862},
     "cls_replay_on_a": {"n":10,"mean":0.21434179,"median":0.19961734,"stddev":0.08228775,"min":0.097167321,"max":0.37002333},
     "cls_replay_off_a": {"n":10,"mean":0.43856329,"median":0.40476669,"stddev":0.092101975,"min":0.32611174,"max":0.56756011},
     "retention_pass_seq": 1,
-    "retention_pass_consol": 1,
-    "retention_pass_inter": 10
+    "retention_pass_consol": 2,
+    "retention_pass_inter": 8
   },
   "mechanism_synthesizer_ablation": {
     "gated_full": {"n":10,"mean":0.21932656,"median":0.18870991,"stddev":0.12980327,"min":0.0069130968,"max":0.46418918},
@@ -40,11 +40,11 @@
     "nongated_linear": {"n":10,"mean":0.49562787,"median":0.48157751,"stddev":0.094515443,"min":0.37755316,"max":0.65345056}
   },
   "shift_severities": [
-    {"regime":"small_shift_0.15","adapt":{"n":10,"mean":0.0042928682,"median":0.0031437117,"stddev":0.0029051912,"min":0.0018308649,"max":0.0091489553},"frozen":{"n":10,"mean":0.022731725,"median":0.022571749,"stddev":0.00057072142,"min":0.022238447,"max":0.024312251},"beats_frozen":10},
-    {"regime":"moderate_shift_0.45","adapt":{"n":10,"mean":0.00038043159,"median":2.1943477e-05,"stddev":0.00071475209,"min":2.5329924e-10,"max":0.0021523053},"frozen":{"n":10,"mean":0.20261443,"median":0.20249404,"stddev":0.00034834699,"min":0.20230459,"max":0.20352935},"beats_frozen":10},
-    {"regime":"severe_shift_1.0","adapt":{"n":10,"mean":0.0024525565,"median":0.0013646111,"stddev":0.0028256464,"min":1.8025819e-07,"max":0.0088198063},"frozen":{"n":10,"mean":0.99937176,"median":0.99994202,"stddev":0.0066700216,"min":0.98701433,"max":1.0131967},"beats_frozen":10},
-    {"regime":"abrupt_sign_flip","adapt":{"n":10,"mean":0.0014323134,"median":0.00081485217,"stddev":0.0017463403,"min":2.2551446e-10,"max":0.0050204527},"frozen":{"n":10,"mean":1.8044775,"median":1.7763405,"stddev":0.30874267,"min":1.3014461,"max":2.4466408},"beats_frozen":10},
-    {"regime":"gradual_drift","adapt":{"n":10,"mean":0.29943263,"median":0.21588479,"stddev":0.19286664,"min":0.10062026,"max":0.69165991},"frozen":{"n":10,"mean":1.0134142,"median":0.97315797,"stddev":0.28567982,"min":0.64682844,"max":1.4852637},"beats_frozen":10}
+    {"regime":"small_shift_0.15","adapt":{"n":10,"mean":0.025131668,"median":0.023919519,"stddev":0.0071369091,"min":0.017444047,"max":0.04384085},"frozen":{"n":10,"mean":0.026384547,"median":0.026110846,"stddev":0.0072957795,"min":0.017326624,"max":0.042248991},"beats_frozen":6},
+    {"regime":"moderate_shift_0.45","adapt":{"n":10,"mean":0.0034196507,"median":0.0030893477,"stddev":0.0030063054,"min":0.00011281668,"max":0.0087395657},"frozen":{"n":10,"mean":0.19155951,"median":0.19647561,"stddev":0.017981509,"min":0.14753226,"max":0.21103334},"beats_frozen":10},
+    {"regime":"severe_shift_1.0","adapt":{"n":10,"mean":0.0046531441,"median":0.0041369039,"stddev":0.0037137827,"min":0.00095816507,"max":0.012052489},"frozen":{"n":10,"mean":0.93211533,"median":0.94148541,"stddev":0.06774659,"min":0.80685856,"max":1.0180885},"beats_frozen":10},
+    {"regime":"abrupt_sign_flip","adapt":{"n":10,"mean":0.014576626,"median":0.0030933676,"stddev":0.036419037,"min":0.0014399005,"max":0.1181382},"frozen":{"n":10,"mean":1.6146614,"median":1.5854317,"stddev":0.367633,"min":1.165143,"max":2.3451093},"beats_frozen":10},
+    {"regime":"gradual_drift","adapt":{"n":10,"mean":0.17302727,"median":0.1706673,"stddev":0.067632135,"min":0.078742767,"max":0.26199065},"frozen":{"n":10,"mean":0.95163553,"median":0.88637108,"stddev":0.27796884,"min":0.5857362,"max":1.4537544},"beats_frozen":10}
   ],
   "memory_audit": {
     "relevant_mse": {"n":10,"mean":0.0012885503,"median":1.1284295e-09,"stddev":0.004069806,"min":3.1699884e-17,"max":0.012871415},
@@ -58,6 +58,6 @@
     {"id":"math_proc_edge_values","status":"PASS","detail":"div0_rej=1,log_neg_rej=1,tiny_ok=1,huge_rej=1"},
     {"id":"pc_numerical_edges","status":"PASS","detail":"zero=1,tiny=1,huge=1,nan_rejected=1,nan_propagates=0,inf_rejected=1,inf_propagates=0"},
     {"id":"cfc_eprop_numerical_edges","status":"PASS","detail":"cfc_huge=1,cfc_nan_rej=1,cfc_nan_prop=0,ep_huge=1,ep_nan_rej=1,ep_nan_prop=0"},
-    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[16604,16604,16604]"}
+    {"id":"long_run_400_memory_rls_stress","status":"PASS","detail":"all_fin=1,live_delta=0,rss_kb=[16012,16012,16012]"}
   ]
 }
