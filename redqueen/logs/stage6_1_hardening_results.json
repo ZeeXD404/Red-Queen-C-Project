@@ -1,9 +1,9 @@
 {
   "source_hash": "hardened_stage6_1",
-  "horizon_1k": {"vsa_facts": 64, "vsa_bytes": 2952078, "dam_patterns": 64, "uordblks_end": 3914432, "vmrss_kb_end": 15140, "anchor_acc": 1},
-  "horizon_5k": {"vsa_facts": 64, "vsa_bytes": 3034602, "dam_patterns": 64, "uordblks_end": 4438864, "vmrss_kb_end": 15324, "anchor_acc": 1},
-  "horizon_10k_seed1001": {"vsa_facts": 64, "vsa_bytes": 3150055, "vsa_kb_norm": 6.30678, "dam_patterns": 64, "dam_versions": 874, "aligned_2_5k": 3568000, "aligned_5k": 3576128, "aligned_7_5k": 3920512, "aligned_10k": 3726912, "uordblks_2_5k": 4367872, "uordblks_5k": 4448272, "uordblks_7_5k": 4825808, "uordblks_10k": 4689920, "fordblks_end": 2965504, "vmrss_kb_mid": 15292, "vmrss_kb_end": 15632, "aligned_growth_5k_10k": 150784, "uordblks_growth_5k_10k": 241648, "anchor_acc": 1},
-  "horizon_10k_seed2002": {"vsa_facts": 64, "uordblks_end": 4747824, "anchor_acc": 1},
-  "horizon_10k_seed3003": {"vsa_facts": 64, "uordblks_end": 4814832, "anchor_acc": 1},
+  "horizon_1k": {"vsa_facts": 64, "vsa_bytes": 2952078, "dam_patterns": 64, "uordblks_end": 3912720, "vmrss_kb_end": 13604, "anchor_acc": 1},
+  "horizon_5k": {"vsa_facts": 64, "vsa_bytes": 3034602, "dam_patterns": 64, "uordblks_end": 4439776, "vmrss_kb_end": 13792, "anchor_acc": 1},
+  "horizon_10k_seed1001": {"vsa_facts": 64, "vsa_bytes": 3150055, "vsa_kb_norm": 6.30678, "dam_patterns": 64, "dam_versions": 874, "aligned_2_5k": 3568000, "aligned_5k": 3576128, "aligned_7_5k": 3920512, "aligned_10k": 3726912, "uordblks_2_5k": 4370576, "uordblks_5k": 4450304, "uordblks_7_5k": 4827536, "uordblks_10k": 4690912, "fordblks_end": 3206176, "vmrss_kb_mid": 13788, "vmrss_kb_end": 14364, "aligned_growth_5k_10k": 150784, "uordblks_growth_5k_10k": 240608, "anchor_acc": 1},
+  "horizon_10k_seed2002": {"vsa_facts": 64, "uordblks_end": 4746768, "anchor_acc": 1},
+  "horizon_10k_seed3003": {"vsa_facts": 64, "uordblks_end": 4816064, "anchor_acc": 1},
   "determinism_10k_match": true
 }

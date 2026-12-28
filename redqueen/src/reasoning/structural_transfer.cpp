@@ -180,8 +180,9 @@ double StructuralAdapter::compute_surface_similarity(const StructureGraph& a,
 
 double StructuralAdapter::compute_functional_equivalence(const StructureGraph& a,
                                                          const StructureGraph& b,
-                                                         const std::vector<int>& mapping) {
-  // Compare transform magnitudes & role-aligned state delta behavior, invariant to label renaming.
+                                                         const std::vector<int>& mapping,
+                                                         bool enable_role_mapping) {
+  // Compare role-aligned edge flow and role-mapped state deltas, invariant to label/index permutation.
   double edge_flow_match = 0.0;
   std::size_t matched_edges = 0;
   for (const auto& ea : a.edges) {
@@ -204,52 +205,281 @@ double StructuralAdapter::compute_functional_equivalence(const StructureGraph& a
 
   double transform_score = flow_score;
   if (!a.transform_delta.empty() && !b.transform_delta.empty()) {
-    const double na = math::l2_norm(a.transform_delta.span());
+    const VectorMappingResult mapped =
+        map_vector_with_provenance(a.transform_delta, a, b, mapping, enable_role_mapping);
+    const math::Vector& cmp_vec = mapped.mapped_vector;
+    const double na = math::l2_norm(cmp_vec.span());
     const double nb = math::l2_norm(b.transform_delta.span());
     const double mag_sim =
         (na + nb > 1e-9) ? (1.0 - std::min(1.0, std::abs(na - nb) / std::max(na, nb))) : 1.0;
-    const double cos_t = 0.5 * (1.0 + vec_cosine_safe(a.transform_delta, b.transform_delta));
-    transform_score = 0.55 * flow_score + 0.25 * mag_sim + 0.20 * cos_t;
+    const double cos_t = 0.5 * (1.0 + vec_cosine_safe(cmp_vec, b.transform_delta));
+    if (a.edges.empty() && b.edges.empty()) {
+      transform_score = 0.55 * cos_t + 0.45 * mag_sim;
+    } else {
+      transform_score = 0.55 * flow_score + 0.25 * mag_sim + 0.20 * cos_t;
+    }
+    if (!mapped.safe_transfer) {
+      transform_score *= 0.5;
+    }
   } else if (matched_edges == 0 && !a.subgoal_rel_delta.empty() && !b.subgoal_rel_delta.empty()) {
-    transform_score = 0.5 * (1.0 + vec_cosine_safe(a.subgoal_rel_delta, b.subgoal_rel_delta));
+    const VectorMappingResult mapped_sg =
+        map_vector_with_provenance(a.subgoal_rel_delta, a, b, mapping, enable_role_mapping);
+    transform_score = 0.5 * (1.0 + vec_cosine_safe(mapped_sg.mapped_vector, b.subgoal_rel_delta));
   }
   return std::clamp(transform_score, 0.0, 1.0);
+}
+
+VectorMappingResult StructuralAdapter::map_vector_with_provenance(
+    const math::Vector& src_vec,
+    const StructureGraph& source,
+    const StructureGraph& target,
+    const std::vector<int>& mapping,
+    bool enable_role_mapping) {
+  VectorMappingResult res;
+  res.was_scalar_rescaled = false;
+
+  if (src_vec.empty()) {
+    res.mapping_mode = "empty";
+    res.safe_transfer = true;
+    return res;
+  }
+
+  auto node_role_label = [](const StructureNode& n, std::size_t idx) -> std::string {
+    if (!n.role.empty()) return n.role;
+    if (!n.name.empty()) return n.name;
+    return "role_" + std::to_string(idx);
+  };
+
+  if (!enable_role_mapping) {
+    // Explicit ablation mode: ignores role mapping and copies identity positions only.
+    const std::size_t out_dim =
+        (!target.coordinate_roles.empty())
+            ? target.coordinate_roles.size()
+            : ((src_vec.size() == source.nodes.size() && !target.nodes.empty())
+                   ? target.nodes.size()
+                   : src_vec.size());
+    res.mapped_vector = math::Vector(out_dim, 0.0);
+    res.mapping_mode = "ablation_identity";
+    res.role_mapping_applied = false;
+    res.dimension_mismatch = (src_vec.size() != out_dim);
+    const std::size_t copy_n = std::min(src_vec.size(), out_dim);
+    for (std::size_t i = 0; i < copy_n; ++i) {
+      res.mapped_vector[i] = src_vec[i];
+      res.provenance.push_back(
+          {i, i, "src_dim_" + std::to_string(i), "tgt_dim_" + std::to_string(i),
+           src_vec[i], res.mapped_vector[i], "ablation_identity"});
+    }
+    res.safe_transfer = !res.dimension_mismatch;
+    return res;
+  }
+
+  // Case 1: Explicit coordinate_roles on source and/or target
+  if (!source.coordinate_roles.empty() || !target.coordinate_roles.empty()) {
+    const std::size_t src_dim = src_vec.size();
+    const std::size_t src_role_count = source.coordinate_roles.size();
+    const std::size_t tgt_dim = !target.coordinate_roles.empty()
+                                    ? target.coordinate_roles.size()
+                                    : target.nodes.size();
+    res.mapping_mode = "explicit_coordinate_roles";
+    res.role_mapping_applied = true;
+    res.dimension_mismatch = (src_dim != tgt_dim) || (src_dim != src_role_count);
+    res.mapped_vector = math::Vector(tgt_dim, 0.0);
+
+    std::vector<bool> tgt_filled(tgt_dim, false);
+    for (std::size_t i = 0; i < src_dim; ++i) {
+      if (i >= src_role_count) {
+        res.unsupported_dimensions.push_back(i);
+        res.safe_transfer = false;
+        res.requires_more_info = true;
+        res.provenance.push_back({i, tgt_dim, "undefined_src_role_" + std::to_string(i), "",
+                                  src_vec[i], 0.0, "unsupported_source_dim"});
+        continue;
+      }
+      const std::string& srole = source.coordinate_roles[i];
+      // Find matching target coordinate role directly, or via node role correspondence pi.
+      int tgt_pos = -1;
+      if (!target.coordinate_roles.empty()) {
+        for (std::size_t j = 0; j < target.coordinate_roles.size(); ++j) {
+          if (target.coordinate_roles[j] == srole) {
+            tgt_pos = static_cast<int>(j);
+            break;
+          }
+        }
+      } else {
+        for (std::size_t si = 0; si < source.nodes.size() && si < mapping.size(); ++si) {
+          if (node_role_label(source.nodes[si], si) == srole && mapping[si] >= 0 &&
+              static_cast<std::size_t>(mapping[si]) < tgt_dim) {
+            tgt_pos = mapping[si];
+            break;
+          }
+        }
+      }
+      if (tgt_pos >= 0 && static_cast<std::size_t>(tgt_pos) < tgt_dim && !tgt_filled[tgt_pos]) {
+        const std::size_t j = static_cast<std::size_t>(tgt_pos);
+        const std::string trole = !target.coordinate_roles.empty()
+                                      ? target.coordinate_roles[j]
+                                      : node_role_label(target.nodes[j], j);
+        res.mapped_vector[j] = src_vec[i];
+        tgt_filled[j] = true;
+        res.provenance.push_back({i, j, srole, trole, src_vec[i], src_vec[i], "mapped"});
+      } else {
+        push_uniq(res.missing_source_roles, srole);
+        if (std::abs(src_vec[i]) > 1e-12) {
+          res.missing_nonzero_source_mass = true;
+          res.safe_transfer = false;
+          res.requires_more_info = true;
+        }
+        res.provenance.push_back({i, tgt_dim, srole, "", src_vec[i], 0.0, "unmapped_source"});
+      }
+    }
+    for (std::size_t j = 0; j < tgt_dim; ++j) {
+      if (!tgt_filled[j]) {
+        const std::string trole = !target.coordinate_roles.empty()
+                                      ? target.coordinate_roles[j]
+                                      : node_role_label(target.nodes[j], j);
+        push_uniq(res.additional_target_roles, trole);
+        res.provenance.push_back(
+            {src_dim, j, "", trole, 0.0, 0.0, "additional_target_zero_filled"});
+      }
+    }
+    if (!res.safe_transfer && res.error.empty()) {
+      res.error = !res.unsupported_dimensions.empty()
+                      ? "unsupported_source_vector_dimensions"
+                      : "unmapped_nonzero_source_role";
+    }
+    return res;
+  }
+
+  // Case 2: Unsupported source vector dimension exceeding source role/node cardinality
+  if (src_vec.size() > source.nodes.size()) {
+    res.mapping_mode = "unsupported_overflow";
+    res.role_mapping_applied = true;
+    res.dimension_mismatch = true;
+    res.safe_transfer = false;
+    res.requires_more_info = true;
+    res.error = "source_vector_dim_exceeds_source_roles";
+    res.mapped_vector = math::Vector(target.nodes.size(), 0.0);
+    for (std::size_t i = source.nodes.size(); i < src_vec.size(); ++i) {
+      res.unsupported_dimensions.push_back(i);
+      res.provenance.push_back({i, target.nodes.size(), "no_role_" + std::to_string(i), "",
+                                src_vec[i], 0.0, "unsupported_source_dim"});
+    }
+    return res;
+  }
+
+  // Case 3: Exact node-indexed role bijection (src_vec.size() == source.nodes.size())
+  if (src_vec.size() == source.nodes.size()) {
+    const std::size_t tgt_dim = target.nodes.size();
+    res.mapping_mode = "exact_node_bijection";
+    res.role_mapping_applied = true;
+    res.dimension_mismatch = (src_vec.size() != tgt_dim);
+    res.mapped_vector = math::Vector(tgt_dim, 0.0);
+
+    std::vector<bool> tgt_filled(tgt_dim, false);
+    for (std::size_t si = 0; si < source.nodes.size(); ++si) {
+      const std::string srole = node_role_label(source.nodes[si], si);
+      const int ti_signed = (si < mapping.size()) ? mapping[si] : -1;
+      if (ti_signed >= 0 && static_cast<std::size_t>(ti_signed) < tgt_dim &&
+          !tgt_filled[static_cast<std::size_t>(ti_signed)]) {
+        const std::size_t ti = static_cast<std::size_t>(ti_signed);
+        const std::string trole = node_role_label(target.nodes[ti], ti);
+        res.mapped_vector[ti] = src_vec[si];
+        tgt_filled[ti] = true;
+        res.provenance.push_back({si, ti, srole, trole, src_vec[si], src_vec[si], "mapped"});
+      } else {
+        push_uniq(res.missing_source_roles, srole);
+        if (std::abs(src_vec[si]) > 1e-12) {
+          res.missing_nonzero_source_mass = true;
+          res.safe_transfer = false;
+          res.requires_more_info = true;
+        }
+        res.provenance.push_back({si, tgt_dim, srole, "", src_vec[si], 0.0, "unmapped_source"});
+      }
+    }
+    for (std::size_t ti = 0; ti < tgt_dim; ++ti) {
+      if (!tgt_filled[ti]) {
+        const std::string trole = node_role_label(target.nodes[ti], ti);
+        push_uniq(res.additional_target_roles, trole);
+        res.provenance.push_back(
+            {source.nodes.size(), ti, "", trole, 0.0, 0.0, "additional_target_zero_filled"});
+      }
+    }
+    if (!res.safe_transfer && res.error.empty()) {
+      res.error = "unmapped_nonzero_source_role";
+    }
+    return res;
+  }
+
+  // Case 4: Partial subspace vector (src_vec.size() < source.nodes.size(), no explicit coordinate_roles).
+  // Preserves role bijection within the active coordinate subspace without fabricating scalar rescaling.
+  res.mapping_mode = "partial_node_subspace";
+  res.role_mapping_applied = true;
+  const std::size_t out_dim = src_vec.size();
+  res.mapped_vector = math::Vector(out_dim, 0.0);
+  std::vector<bool> out_filled(out_dim, false);
+  for (std::size_t si = 0; si < src_vec.size(); ++si) {
+    const std::string srole = node_role_label(source.nodes[si], si);
+    const int ti_signed = (si < mapping.size()) ? mapping[si] : -1;
+    if (ti_signed >= 0 && static_cast<std::size_t>(ti_signed) < out_dim &&
+        !out_filled[static_cast<std::size_t>(ti_signed)]) {
+      const std::size_t ti = static_cast<std::size_t>(ti_signed);
+      const std::string trole = node_role_label(target.nodes[ti], ti);
+      res.mapped_vector[ti] = src_vec[si];
+      out_filled[ti] = true;
+      res.provenance.push_back({si, ti, srole, trole, src_vec[si], src_vec[si], "mapped"});
+    } else if (ti_signed >= 0 && static_cast<std::size_t>(ti_signed) < target.nodes.size()) {
+      // Mapped outside subspace dimension: record explicitly as unmapped within subspace.
+      push_uniq(res.missing_source_roles, srole);
+      res.dimension_mismatch = true;
+      if (std::abs(src_vec[si]) > 1e-12) {
+        res.missing_nonzero_source_mass = true;
+        res.safe_transfer = false;
+        res.requires_more_info = true;
+      }
+      res.provenance.push_back({si, static_cast<std::size_t>(ti_signed), srole,
+                                node_role_label(target.nodes[static_cast<std::size_t>(ti_signed)],
+                                                static_cast<std::size_t>(ti_signed)),
+                                src_vec[si], 0.0, "unmapped_source"});
+    } else {
+      push_uniq(res.missing_source_roles, srole);
+      if (std::abs(src_vec[si]) > 1e-12) {
+        res.missing_nonzero_source_mass = true;
+        res.safe_transfer = false;
+        res.requires_more_info = true;
+      }
+      res.provenance.push_back({si, out_dim, srole, "", src_vec[si], 0.0, "unmapped_source"});
+    }
+  }
+  if (!res.safe_transfer && res.error.empty()) {
+    res.error = "subspace_role_mapping_incomplete";
+  }
+  return res;
 }
 
 math::Vector StructuralAdapter::adapt_vector_by_mapping(const math::Vector& src_vec,
                                                         const StructureGraph& a,
                                                         const StructureGraph& b,
-                                                        const std::vector<int>& mapping) {
-  if (src_vec.empty()) return {};
-  math::Vector out = src_vec;
-  // If role mapping reveals aligned coordinate roles (feature signatures encode active target basis),
-  // align magnitude/direction safely to target transform scale when available.
-  if (!b.transform_delta.empty() && b.transform_delta.size() == src_vec.size() &&
-      !a.transform_delta.empty() && a.transform_delta.size() == src_vec.size()) {
-    const double na = math::l2_norm(a.transform_delta.span());
-    const double nb = math::l2_norm(b.transform_delta.span());
-    if (na > 1e-9 && nb > 1e-9) {
-      const double scale = std::clamp(nb / na, 0.25, 4.0);
-      for (double& x : out.span()) x *= scale;
-    }
-  }
-  (void)mapping;
-  return out;
+                                                        const std::vector<int>& mapping,
+                                                        bool enable_role_mapping) {
+  return map_vector_with_provenance(src_vec, a, b, mapping, enable_role_mapping).mapped_vector;
 }
 
 TransferCandidate StructuralAdapter::align_and_evaluate(
     const StructureGraph& source,
     const StructureGraph& target,
     const std::vector<std::string>& target_constraints,
-    bool enable_negative_transfer_guard) const {
+    bool enable_negative_transfer_guard,
+    bool enable_role_mapping) const {
   TransferCandidate cand;
   cand.source_schema_id = source.schema_id;
   cand.target_domain_id = target.domain_id;
+  cand.source_provenance = source.provenance;
   cand.metrics.surface_similarity = compute_surface_similarity(source, target);
 
   if (source.nodes.empty() || target.nodes.empty()) {
     cand.decision = TransferDecision::DeferInsufficientStructuralMatch;
     cand.validation_passed = false;
+    cand.requires_more_info = true;
     cand.notes = "empty_structure_graph";
     return cand;
   }
@@ -266,6 +496,35 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
     if (e.dst_idx < target.nodes.size()) ++tgt_in[e.dst_idx];
   }
 
+  auto node_constraints_conflict = [](const StructureNode& sn, const StructureNode& tn,
+                                      const std::vector<std::string>& tcons) -> bool {
+    for (const auto& st : sn.constraint_tags) {
+      if (st.rfind("requires:", 0) == 0) {
+        const std::string key = st.substr(9);
+        if (contains_s(tn.constraint_tags, "forbid:" + key) ||
+            contains_s(tcons, "forbid:" + key)) {
+          return true;
+        }
+      }
+      if (st.rfind("forbid:", 0) == 0) {
+        const std::string key = st.substr(7);
+        if (contains_s(tn.constraint_tags, "requires:" + key) ||
+            contains_s(tn.constraint_tags, key) ||
+            contains_s(tcons, "requires:" + key) ||
+            contains_s(tcons, key)) {
+          return true;
+        }
+      }
+      if (st.rfind("violates:", 0) == 0) {
+        const std::string key = st.substr(9);
+        if (contains_s(tn.constraint_tags, key) || contains_s(tcons, key)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
   auto node_compat = [&](std::size_t si, std::size_t ti) -> double {
     const auto& sn = source.nodes[si];
     const auto& tn = target.nodes[ti];
@@ -280,26 +539,48 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
     const double d_in = std::abs(static_cast<double>(src_in[si]) - static_cast<double>(tgt_in[ti]));
     const double d_out = std::abs(static_cast<double>(src_out[si]) - static_cast<double>(tgt_out[ti]));
     const double deg_sim = 1.0 / (1.0 + 0.5 * (d_in + d_out));
-    const double role_bonus = (!sn.role.empty() && sn.role == tn.role) ? 0.15 : 0.0;
-    return std::clamp(deg_sim + role_bonus, 0.0, 1.0);
+    const double role_match =
+        (!sn.role.empty() && !tn.role.empty() && sn.role == tn.role) ? 1.0 : 0.0;
+    double score = 0.70 * deg_sim + 0.30 * role_match;
+    if (node_constraints_conflict(sn, tn, target_constraints)) {
+      score *= 0.25;  // Penalize severely; negative-transfer guard records explicit violation below.
+    }
+    return std::clamp(score, 0.0, 1.0);
+  };
+
+  auto is_generic_role = [](const std::string& r) {
+    return r.empty() || r.rfind("role_", 0) == 0;
   };
 
   auto score_mapping = [&](const std::vector<int>& map,
                            double& out_struct_sim,
                            double& out_causal_equiv,
-                           std::size_t& out_causal_inversions) {
-    std::size_t mapped_nodes = 0;
+                           std::size_t& out_causal_inversions,
+                           double& out_align_obj) {
     double node_compat_sum = 0.0;
+    std::size_t mapped_cnt = 0;
+    std::size_t exact_role_cnt = 0;
     for (std::size_t si = 0; si < source.nodes.size(); ++si) {
       if (map[si] >= 0) {
-        ++mapped_nodes;
-        node_compat_sum += std::max(0.0, node_compat(si, static_cast<std::size_t>(map[si])));
+        ++mapped_cnt;
+        const std::size_t ti = static_cast<std::size_t>(map[si]);
+        node_compat_sum += std::max(0.0, node_compat(si, ti));
+        if (!is_generic_role(source.nodes[si].role) &&
+            source.nodes[si].role == target.nodes[ti].role) {
+          ++exact_role_cnt;
+        }
       }
     }
-    const double node_cov =
-        node_compat_sum / static_cast<double>(std::max(source.nodes.size(), target.nodes.size()));
+    const double max_nodes =
+        static_cast<double>(std::max<std::size_t>(1, std::max(source.nodes.size(), target.nodes.size())));
+    const double min_nodes =
+        static_cast<double>(std::max<std::size_t>(1, std::min(source.nodes.size(), target.nodes.size())));
+    const double node_cov = node_compat_sum / max_nodes;
+    const double mapped_ratio = static_cast<double>(mapped_cnt) / min_nodes;
+    const double exact_role_ratio = static_cast<double>(exact_role_cnt) / min_nodes;
 
     double edge_struct_sum = 0.0;
+    double edge_dir_sum = 0.0;
     double causal_sum = 0.0;
     std::size_t causal_total = 0;
     std::size_t causal_inversions = 0;
@@ -328,6 +609,9 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
           if (exact_match) break;
         }
       }
+      if (dir_match) {
+        edge_dir_sum += 1.0;
+      }
       if (exact_match) {
         edge_struct_sum += 1.0;
       } else if (dir_match) {
@@ -348,6 +632,7 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
     const double max_edges =
         static_cast<double>(std::max<std::size_t>(1, std::max(source.edges.size(), target.edges.size())));
     const double edge_cov = edge_struct_sum / max_edges;
+    const double edge_dir_cov = edge_dir_sum / max_edges;
     out_struct_sim = source.edges.empty() && target.edges.empty()
                          ? node_cov
                          : std::clamp(0.30 * node_cov + 0.70 * edge_cov, 0.0, 1.0);
@@ -364,13 +649,37 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
       precond_match = static_cast<double>(satisfied) / static_cast<double>(source.preconditions.size());
     }
     const double causal_edge_ratio =
-        (causal_total > 0) ? (causal_sum / static_cast<double>(causal_total)) : edge_cov;
+        (causal_total > 0) ? (causal_sum / static_cast<double>(causal_total)) : node_cov;
     const double inv_pen = (causal_inversions > 0)
                                ? (0.55 * static_cast<double>(causal_inversions) /
                                   static_cast<double>(std::max<std::size_t>(1, causal_total)))
                                : 0.0;
     out_causal_equiv = std::clamp(0.70 * causal_edge_ratio + 0.30 * precond_match - inv_pen, 0.0, 1.0);
     out_causal_inversions = causal_inversions;
+
+    // Alignment objective separates structural/role correspondence from causal-sign rejection:
+    // - exact_role_ratio keeps explicit roles (e.g. input->input, output->output) aligned
+    // - edge_dir_cov aligns directed graph edges EVEN when sign flips, so the negative-transfer
+    //   guard catches causal inversions instead of letting DFS hide them by dropping nodes
+    // - mapped_ratio favors maximal feasible correspondence (subject to role preservation)
+    const double topo_dir = source.edges.empty() && target.edges.empty() ? node_cov : edge_dir_cov;
+    // Detect whether any explicit non-generic source role appears in target
+    std::size_t shared_explicit_roles = 0;
+    for (const auto& sn : source.nodes) {
+      if (is_generic_role(sn.role)) continue;
+      for (const auto& tn : target.nodes) {
+        if (tn.role == sn.role) {
+          ++shared_explicit_roles;
+          break;
+        }
+      }
+    }
+    if (shared_explicit_roles > 0) {
+      // Strong explicit role preservation: align shared roles faithfully before checking edges.
+      out_align_obj = 0.50 * exact_role_ratio + 0.25 * topo_dir + 0.15 * node_cov + 0.10 * mapped_ratio;
+    } else {
+      out_align_obj = 0.45 * topo_dir + 0.30 * node_cov + 0.25 * mapped_ratio;
+    }
   };
 
   // Bounded constraint-preserving backtracking over source -> target role bijections.
@@ -390,12 +699,11 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
     if (search_steps >= kMaxSearchSteps) return;
     if (si >= n_src) {
       ++search_steps;
-      double s_sim = 0.0, c_eq = 0.0;
+      double s_sim = 0.0, c_eq = 0.0, align_obj = 0.0;
       std::size_t inv = 0;
-      score_mapping(cur_map, s_sim, c_eq, inv);
-      const double obj = 0.55 * s_sim + 0.45 * c_eq - 0.35 * static_cast<double>(inv);
-      if (obj > best_combined) {
-        best_combined = obj;
+      score_mapping(cur_map, s_sim, c_eq, inv, align_obj);
+      if (align_obj > best_combined) {
+        best_combined = align_obj;
         best_map = cur_map;
         best_struct = s_sim;
         best_causal = c_eq;
@@ -422,38 +730,73 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
       used_tgt[ti] = false;
       if (search_steps >= kMaxSearchSteps) return;
     }
-    // Also allow leaving node unmapped if target has fewer compatible nodes.
-    if (cands.empty()) {
-      cur_map[si] = -1;
-      self(self, si + 1);
-    }
+    // Also allow leaving node unmapped when target lacks an explicit matching role or has fewer nodes.
+    cur_map[si] = -1;
+    self(self, si + 1);
   };
   dfs(dfs, 0);
 
-  cand.metrics.structural_similarity = best_struct;
-  cand.metrics.causal_equivalence = best_causal;
-  cand.metrics.functional_equivalence = compute_functional_equivalence(source, target, best_map);
-
+  // Build explicit role mapping entries
   for (std::size_t si = 0; si < best_map.size(); ++si) {
     if (best_map[si] >= 0) {
       const std::size_t ti = static_cast<std::size_t>(best_map[si]);
       RoleMappingEntry entry;
       entry.src_idx = si;
       entry.tgt_idx = ti;
-      entry.src_role = source.nodes[si].name.empty() ? source.nodes[si].role : source.nodes[si].name;
-      entry.tgt_role = target.nodes[ti].name.empty() ? target.nodes[ti].role : target.nodes[ti].name;
+      entry.src_role = !source.nodes[si].role.empty() ? source.nodes[si].role : source.nodes[si].name;
+      entry.tgt_role = !target.nodes[ti].role.empty() ? target.nodes[ti].role : target.nodes[ti].name;
       entry.compatibility = std::max(0.0, node_compat(si, ti));
       cand.role_mapping.push_back(std::move(entry));
     }
   }
 
-  cand.adapted_transform_delta =
-      adapt_vector_by_mapping(source.transform_delta, source, target, best_map);
-  cand.adapted_subgoal_rel =
-      adapt_vector_by_mapping(source.subgoal_rel_delta, source, target, best_map);
+  // Role-aware coordinate mapping with full provenance (NO scalar rescaling!)
+  cand.transform_mapping = map_vector_with_provenance(
+      source.transform_delta, source, target, best_map, enable_role_mapping);
+  cand.subgoal_mapping = map_vector_with_provenance(
+      source.subgoal_rel_delta, source, target, best_map, enable_role_mapping);
+  cand.adapted_transform_delta = cand.transform_mapping.mapped_vector;
+  cand.adapted_subgoal_rel = cand.subgoal_mapping.mapped_vector;
   cand.adapted_preconditions = source.preconditions;
 
-  // Negative transfer & constraint violation checks
+  cand.role_mapping_applied =
+      cand.transform_mapping.role_mapping_applied || cand.subgoal_mapping.role_mapping_applied;
+  cand.dimension_mismatch =
+      cand.transform_mapping.dimension_mismatch || cand.subgoal_mapping.dimension_mismatch ||
+      (source.nodes.size() != target.nodes.size());
+  cand.was_scalar_rescaled =
+      cand.transform_mapping.was_scalar_rescaled || cand.subgoal_mapping.was_scalar_rescaled;
+
+  for (const auto& r : cand.transform_mapping.missing_source_roles) {
+    push_uniq(cand.missing_source_roles, r);
+  }
+  for (const auto& r : cand.subgoal_mapping.missing_source_roles) {
+    push_uniq(cand.missing_source_roles, r);
+  }
+  for (const auto& r : cand.transform_mapping.additional_target_roles) {
+    push_uniq(cand.additional_target_roles, r);
+  }
+  for (const auto& r : cand.subgoal_mapping.additional_target_roles) {
+    push_uniq(cand.additional_target_roles, r);
+  }
+  for (std::size_t d : cand.transform_mapping.unsupported_dimensions) {
+    cand.unsupported_dimensions.push_back(d);
+  }
+  for (std::size_t d : cand.subgoal_mapping.unsupported_dimensions) {
+    if (std::find(cand.unsupported_dimensions.begin(), cand.unsupported_dimensions.end(), d) ==
+        cand.unsupported_dimensions.end()) {
+      cand.unsupported_dimensions.push_back(d);
+    }
+  }
+  cand.requires_more_info =
+      cand.transform_mapping.requires_more_info || cand.subgoal_mapping.requires_more_info;
+
+  cand.metrics.structural_similarity = best_struct;
+  cand.metrics.causal_equivalence = best_causal;
+  cand.metrics.functional_equivalence =
+      compute_functional_equivalence(source, target, best_map, enable_role_mapping);
+
+  // Negative transfer & constraint violation checks (graph-level AND node-level)
   bool neg_risk_triggered = false;
   double risk = 0.0;
   if (best_inversions > 0) {
@@ -467,6 +810,18 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
       neg_risk_triggered = true;
       risk = std::max(risk, 0.90);
       push_uniq(cand.negative_transfer_reasons, "target_constraint_violated:" + tc);
+    }
+  }
+  for (std::size_t si = 0; si < best_map.size(); ++si) {
+    if (best_map[si] >= 0) {
+      const std::size_t ti = static_cast<std::size_t>(best_map[si]);
+      if (node_constraints_conflict(source.nodes[si], target.nodes[ti], target_constraints)) {
+        neg_risk_triggered = true;
+        risk = std::max(risk, 0.88);
+        push_uniq(cand.negative_transfer_reasons,
+                  "node_constraint_incompatible:" + source.nodes[si].role + "->" +
+                      target.nodes[ti].role);
+      }
     }
   }
   if (cand.metrics.surface_similarity >= 0.45 &&
@@ -489,13 +844,27 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
           0.25 * cand.metrics.functional_equivalence * prec.reliability_ema,
       0.0, 1.0);
 
+  const bool unsafe_vector_mapping =
+      !cand.transform_mapping.safe_transfer || !cand.subgoal_mapping.safe_transfer;
+
   if (enable_negative_transfer_guard && neg_risk_triggered) {
     cand.decision = TransferDecision::RejectNegativeTransfer;
     cand.validation_passed = false;
     cand.notes = "blocked_by_negative_transfer_guard";
+  } else if (unsafe_vector_mapping || !cand.unsupported_dimensions.empty()) {
+    cand.decision = TransferDecision::DeferInsufficientStructuralMatch;
+    cand.validation_passed = false;
+    cand.requires_more_info = true;
+    cand.validation_error = !cand.transform_mapping.error.empty()
+                                ? cand.transform_mapping.error
+                                : (!cand.subgoal_mapping.error.empty()
+                                       ? cand.subgoal_mapping.error
+                                       : "unsafe_coordinate_mapping");
+    cand.notes = "deferred_unsafe_or_incomplete_role_mapping";
   } else if (cand.metrics.structural_similarity >= 0.78 &&
              cand.metrics.causal_equivalence >= 0.75 &&
-             cand.metrics.surface_similarity >= 0.65) {
+             cand.metrics.surface_similarity >= 0.65 &&
+             !cand.dimension_mismatch) {
     cand.decision = TransferDecision::Apply;
     cand.validation_passed = validate_candidate(cand, 0.50, 0.48, &cand.validation_error);
     cand.notes = cand.validation_passed ? "direct_structural_and_causal_match" : cand.validation_error;
@@ -503,10 +872,14 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
              cand.metrics.causal_equivalence >= 0.48) {
     cand.decision = TransferDecision::Adapt;
     cand.validation_passed = validate_candidate(cand, 0.50, 0.48, &cand.validation_error);
-    cand.notes = cand.validation_passed ? "adapted_across_isomorphic_structure" : cand.validation_error;
+    cand.notes = cand.validation_passed
+                     ? (cand.dimension_mismatch ? "adapted_with_explicit_extra_target_roles"
+                                                : "adapted_across_isomorphic_structure")
+                     : cand.validation_error;
   } else {
     cand.decision = TransferDecision::DeferInsufficientStructuralMatch;
     cand.validation_passed = false;
+    cand.requires_more_info = true;
     cand.notes = "insufficient_structural_or_causal_equivalence";
   }
   return cand;
@@ -515,14 +888,16 @@ TransferCandidate StructuralAdapter::align_and_evaluate(
 TransferCandidate StructuralAdapter::find_best_transfer(
     const StructureGraph& target,
     const std::vector<std::string>& target_constraints,
-    bool enable_negative_transfer_guard) const {
+    bool enable_negative_transfer_guard,
+    bool enable_role_mapping) const {
   TransferCandidate best;
   best.target_domain_id = target.domain_id;
   best.decision = TransferDecision::DeferInsufficientStructuralMatch;
   double best_score = -1.0;
 
   for (const auto& sc : schemas_) {
-    auto cand = align_and_evaluate(sc, target, target_constraints, enable_negative_transfer_guard);
+    auto cand = align_and_evaluate(sc, target, target_constraints, enable_negative_transfer_guard,
+                                   enable_role_mapping);
     const double s =
         (cand.decision == TransferDecision::Apply || cand.decision == TransferDecision::Adapt)
             ? cand.confidence
@@ -545,6 +920,13 @@ bool StructuralAdapter::validate_candidate(const TransferCandidate& cand,
   };
   if (cand.decision == TransferDecision::RejectNegativeTransfer) {
     return fail("candidate_flagged_negative_transfer");
+  }
+  if (!cand.unsupported_dimensions.empty()) {
+    return fail("unsupported_dimensions_present");
+  }
+  if (cand.transform_mapping.missing_nonzero_source_mass ||
+      cand.subgoal_mapping.missing_nonzero_source_mass) {
+    return fail("unmapped_nonzero_source_role");
   }
   if (cand.metrics.structural_similarity < min_structural_sim) {
     return fail("structural_similarity_below_min");

@@ -244,6 +244,7 @@ struct DeliberationInput {
   bool allow_structural_transfer = true;
   bool allow_procedural_skill_gating = true;
   bool allow_negative_transfer_guard = true;
+  bool allow_transfer_role_mapping = true;
   bool allow_transitivity_checks = true;
   bool allow_type_checks = true;
   bool allow_intermediate_state_tracking = true;
@@ -349,6 +350,18 @@ struct DecisionTrace {
 
   bool post_outcome_transfer_updated = false;
   bool post_outcome_skill_updated = false;
+
+  // Stage 6.4.1 Role-Mapping Provenance & Closed-Loop Component Attribution
+  bool transfer_role_mapping_applied = false;
+  bool transfer_dimension_mismatch = false;
+  bool transfer_scalar_rescaled = false;
+  bool transfer_requires_more_info = false;
+  std::vector<std::string> transfer_missing_source_roles;
+  std::vector<std::string> transfer_additional_target_roles;
+  std::vector<std::size_t> transfer_unsupported_dimensions;
+  std::size_t transfer_vector_provenance_count = 0;
+  std::vector<std::string> active_components_chain;
+  std::vector<std::string> component_influence_notes;
 };
 
 struct CognitiveCycleResult {
@@ -520,6 +533,16 @@ struct DeliberationResult {
 
   bool post_outcome_transfer_updated = false;
   bool post_outcome_skill_updated = false;
+
+  // Stage 6.4.1 Role-Mapping Provenance Telemetry
+  bool transfer_role_mapping_applied = false;
+  bool transfer_dimension_mismatch = false;
+  bool transfer_scalar_rescaled = false;
+  bool transfer_requires_more_info = false;
+  std::vector<std::string> transfer_missing_source_roles;
+  std::vector<std::string> transfer_additional_target_roles;
+  std::vector<std::size_t> transfer_unsupported_dimensions;
+  std::size_t transfer_vector_provenance_count = 0;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:

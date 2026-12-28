@@ -1921,7 +1921,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                   "transient_target", input.domain_id, input.typed_relations);
     if (tgt_graph.domain_id.empty()) tgt_graph.domain_id = input.domain_id;
     active_transfer_cand_ = structural_adapter_.find_best_transfer(
-        tgt_graph, input.active_constraints, input.allow_negative_transfer_guard);
+        tgt_graph, input.active_constraints, input.allow_negative_transfer_guard,
+        input.allow_transfer_role_mapping);
     has_active_transfer_cand_ = true;
 
     out.structural_transfer_invoked = true;
@@ -1935,6 +1936,19 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     out.negative_transfer_rejected =
         (active_transfer_cand_.decision == reasoning::TransferDecision::RejectNegativeTransfer);
     out.transfer_rejection_reasons = active_transfer_cand_.negative_transfer_reasons;
+    out.transfer_role_mapping_applied = active_transfer_cand_.role_mapping_applied;
+    out.transfer_dimension_mismatch = active_transfer_cand_.dimension_mismatch;
+    out.transfer_scalar_rescaled = active_transfer_cand_.was_scalar_rescaled;
+    out.transfer_requires_more_info = active_transfer_cand_.requires_more_info;
+    out.transfer_missing_source_roles = active_transfer_cand_.missing_source_roles;
+    out.transfer_additional_target_roles = active_transfer_cand_.additional_target_roles;
+    out.transfer_unsupported_dimensions = active_transfer_cand_.unsupported_dimensions;
+    out.transfer_vector_provenance_count =
+        active_transfer_cand_.transform_mapping.provenance.size() +
+        active_transfer_cand_.subgoal_mapping.provenance.size();
+    if (active_transfer_cand_.requires_more_info) {
+      out.info_requested = true;
+    }
   }
 
   // Stage 5: ComputeBaseline (strictly target-free telemetry, adaptive rep, TD(t-1), baseline strategy & prediction)
@@ -3724,6 +3738,56 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     trace.skill_gate_reason = out.skill_gate_reason;
     trace.post_outcome_transfer_updated = out.post_outcome_transfer_updated;
     trace.post_outcome_skill_updated = out.post_outcome_skill_updated;
+    trace.transfer_role_mapping_applied = out.transfer_role_mapping_applied;
+    trace.transfer_dimension_mismatch = out.transfer_dimension_mismatch;
+    trace.transfer_scalar_rescaled = out.transfer_scalar_rescaled;
+    trace.transfer_requires_more_info = out.transfer_requires_more_info;
+    trace.transfer_missing_source_roles = out.transfer_missing_source_roles;
+    trace.transfer_additional_target_roles = out.transfer_additional_target_roles;
+    trace.transfer_unsupported_dimensions = out.transfer_unsupported_dimensions;
+    trace.transfer_vector_provenance_count = out.transfer_vector_provenance_count;
+    trace.active_components_chain.push_back("observation");
+    if (out.wm_retrieval_hit || input.allow_wm_retrieval) {
+      trace.active_components_chain.push_back("working_memory");
+      if (out.wm_used_in_prediction) {
+        trace.component_influence_notes.push_back("wm_shifted_prediction_prior");
+      }
+    }
+    if (out.dam_familiarity > 0.0 || out.dam_version_count > 0) {
+      trace.active_components_chain.push_back("episodic_dam");
+    }
+    if (out.vsa_retrieval_hit || out.used_vsa_binding) {
+      trace.active_components_chain.push_back("vsa_kb");
+    }
+    if (out.reasoning_invoked) {
+      trace.active_components_chain.push_back("hypothesis_engine");
+      if (out.reasoning_applied_to_decision) {
+        trace.component_influence_notes.push_back("hypothesis_engine_modulated_prediction_or_strategy");
+      }
+    }
+    if (out.multi_hop_invoked) {
+      trace.active_components_chain.push_back("multi_hop_reasoner");
+      if (out.multi_hop_found) {
+        trace.component_influence_notes.push_back("multi_hop_found:" + out.multi_hop_conclusion);
+      } else if (out.multi_hop_abstained) {
+        trace.component_influence_notes.push_back("multi_hop_abstained");
+      }
+    }
+    if (out.structural_transfer_invoked) {
+      trace.active_components_chain.push_back("structural_transfer");
+      trace.component_influence_notes.push_back(
+          std::string("transfer_") + reasoning::transfer_decision_name(out.transfer_decision) +
+          (out.transfer_role_mapping_applied ? ":role_mapped" : ":identity_ablation"));
+    }
+    if (out.skill_gate_invoked) {
+      trace.active_components_chain.push_back("procedural_skill_gate");
+      trace.component_influence_notes.push_back(
+          std::string("skill_gate_") + skill_gate_outcome_name(out.skill_gate_outcome));
+    }
+    if (out.post_outcome_transfer_updated || out.post_outcome_skill_updated ||
+        out.reasoning_outcome_revisions > 0) {
+      trace.active_components_chain.push_back("outcome_feedback_revision");
+    }
     last_decision_trace_ = trace;
     out.decision_trace = std::move(trace);
   }

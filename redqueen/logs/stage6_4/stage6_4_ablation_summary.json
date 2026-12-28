@@ -6,136 +6,136 @@
       "arm_id": "A_Full_Stage6_4",
       "label": "Full Stage 6.4 Beam + Constraints + Transfer + SkillGate",
       "pass_rate": {"mean":1.000000,"std":0.000000,"ci95_low":1.000000,"ci95_high":1.000000,"n":5},
-      "mean_score": {"mean":0.987299,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1086.108666,"std":14.499420,"n":5},
+      "mean_score": {"mean":0.982499,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1258.710928,"std":42.784091,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":1.000000,
         "S04_non_transitive_reject_mean":1.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "B_Greedy_Search",
       "label": "Greedy Search Baseline",
       "pass_rate": {"mean":0.866667,"std":0.000000,"ci95_low":0.866667,"ci95_high":0.866667,"n":5},
-      "mean_score": {"mean":0.853965,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1090.495288,"std":17.649238,"n":5},
+      "mean_score": {"mean":0.849165,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1188.292490,"std":21.144494,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":0.000000,
         "S04_non_transitive_reject_mean":1.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "C_Relation_Retrieval_Only",
       "label": "1-Hop Relation Retrieval Only",
       "pass_rate": {"mean":0.533333,"std":0.000000,"ci95_low":0.533333,"ci95_high":0.533333,"n":5},
-      "mean_score": {"mean":0.520632,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1098.614630,"std":25.481188,"n":5},
+      "mean_score": {"mean":0.515832,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1195.899776,"std":43.067775,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":0.000000,
         "S02_3_4hop_mean":0.000000,
         "S03_beam_distractor_mean":0.000000,
         "S04_non_transitive_reject_mean":0.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "D_No_Search_Baseline",
       "label": "No-Search Baseline",
       "pass_rate": {"mean":0.400000,"std":0.000000,"ci95_low":0.400000,"ci95_high":0.400000,"n":5},
-      "mean_score": {"mean":0.387299,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1111.714150,"std":45.790842,"n":5},
+      "mean_score": {"mean":0.382499,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1178.068017,"std":25.334459,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":0.000000,
         "S02_3_4hop_mean":0.000000,
         "S03_beam_distractor_mean":0.000000,
         "S04_non_transitive_reject_mean":0.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "E_No_Transitivity_No_Type",
       "label": "Ablation: No Transitivity/Type Checks",
       "pass_rate": {"mean":0.933333,"std":0.000000,"ci95_low":0.933333,"ci95_high":0.933333,"n":5},
-      "mean_score": {"mean":0.920632,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1067.875374,"std":13.661275,"n":5},
+      "mean_score": {"mean":0.915832,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1181.568275,"std":13.163325,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":1.000000,
         "S04_non_transitive_reject_mean":0.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "F_No_Intermediate_State",
       "label": "Ablation: No Intermediate State Tracking",
       "pass_rate": {"mean":0.933333,"std":0.000000,"ci95_low":0.933333,"ci95_high":0.933333,"n":5},
-      "mean_score": {"mean":0.920632,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1089.966592,"std":29.596628,"n":5},
+      "mean_score": {"mean":0.915832,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1193.741705,"std":19.531152,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":1.000000,
         "S04_non_transitive_reject_mean":1.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "G_No_Negative_Transfer_Guard",
       "label": "Ablation: No Negative Transfer Guard",
       "pass_rate": {"mean":0.866667,"std":0.000000,"ci95_low":0.866667,"ci95_high":0.866667,"n":5},
-      "mean_score": {"mean":0.853965,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1095.295513,"std":20.013905,"n":5},
+      "mean_score": {"mean":0.849165,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1191.745211,"std":29.350339,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":1.000000,
         "S04_non_transitive_reject_mean":1.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":0.000000,
         "S12_skill_gate_mean":1.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
       "arm_id": "H_No_Skill_Gating",
       "label": "Ablation: No Procedural Skill Gating",
       "pass_rate": {"mean":0.933333,"std":0.000000,"ci95_low":0.933333,"ci95_high":0.933333,"n":5},
-      "mean_score": {"mean":0.920632,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1126.620267,"std":13.616571,"n":5},
+      "mean_score": {"mean":0.915832,"std":0.000000,"n":5},
+      "wall_ms_per_seed": {"mean":1195.924163,"std":45.098422,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,
         "S03_beam_distractor_mean":1.000000,
         "S04_non_transitive_reject_mean":1.000000,
-        "S09_transfer_ood_mean":0.898065,
+        "S09_transfer_ood_mean":0.862065,
         "S11_neg_transfer_reject_mean":1.000000,
         "S12_skill_gate_mean":0.000000,
-        "S13_heldout_ood_mean":0.911417
+        "S13_heldout_ood_mean":0.875417
       }
     },
     {
@@ -143,7 +143,7 @@
       "label": "Ablation: No Structural Transfer",
       "pass_rate": {"mean":0.733333,"std":0.000000,"ci95_low":0.733333,"ci95_high":0.733333,"n":5},
       "mean_score": {"mean":0.733333,"std":0.000000,"n":5},
-      "wall_ms_per_seed": {"mean":1101.113426,"std":43.353986,"n":5},
+      "wall_ms_per_seed": {"mean":1183.043517,"std":38.617727,"n":5},
       "key_scenarios": {
         "S01_2hop_mean":1.000000,
         "S02_3_4hop_mean":1.000000,

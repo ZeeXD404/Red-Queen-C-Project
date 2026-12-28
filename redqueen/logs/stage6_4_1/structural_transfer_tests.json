@@ -1,0 +1,17 @@
+{
+  "suite": "test_stage6_4_1_structural_transfer",
+  "passed": 10,
+  "failed": 0,
+  "checks": [
+    {"id":"ST-1_role_permutation","status":"PASS","detail":"mapped=[0.800000,0.200000]"},
+    {"id":"ST-2_role_reordering","status":"PASS","detail":"4-role bijection preserved coordinates exactly"},
+    {"id":"ST-3_different_dimensions","status":"PASS","detail":"2->3 mapped=[0.8,0.0,0.2] aux zero-filled; 4->3 overflow safely deferred"},
+    {"id":"ST-4_missing_source_role","status":"PASS","detail":"missing 'filter' with mass=0.5 explicitly flagged and deferred"},
+    {"id":"ST-5_additional_target_role","status":"PASS","detail":"safety_bias zero-filled with explicit provenance"},
+    {"id":"ST-6_incompatible_constraints","status":"PASS","detail":"node constraint requires:shielded vs forbid:shielded rejected"},
+    {"id":"ST-7_non_identical_transform_no_scalar_rescale","status":"PASS","detail":"permuted [0.2,0.8]->[0.8,0.2] preserving exact norm despite target [3.0,1.0]"},
+    {"id":"ST-8_mapping_ablation_observable_diff","status":"PASS","detail":"l2_diff=0.848528"},
+    {"id":"NEG-1_novel_env_distinct_topologies","status":"PASS","detail":"distinct_heldout_topologies=6/7"},
+    {"id":"CL-641_closed_loop_role_mapping_trace","status":"PASS","detail":"prov_count=4 chain_len=7"}
+  ]
+}

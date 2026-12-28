@@ -1,17 +1,17 @@
 {
     "fingerprint": {
     "suite": "stage6_3_reasoning",
-    "source_hash": "e3f463e22da6a53f (87 files)",
-    "binary_hash": "0113e8125346a53e",
+    "source_hash": "87729f1ef3695f28 (91 files)",
+    "binary_hash": "603dbf766a119f01",
     "compiler": "g++/clang 12.2.0",
-    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mno-avx2 -Iinclude ",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
-    "avx2": false,
+    "avx2": true,
     "fma": false,
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-28T17:43:23Z",
+    "timestamp_utc": "2026-12-28T18:22:33Z",
     "config": "hyp_engine_default",
     "params": "deterministic",
     "seeds": [63001, 6363]

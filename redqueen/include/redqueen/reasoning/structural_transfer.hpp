@@ -40,6 +40,9 @@ struct StructureGraph {
   std::vector<StructureEdge> edges;
   std::vector<std::string> preconditions;
   std::vector<std::string> invariants;
+  // Optional explicit role names aligned 1:1 with transform_delta / subgoal_rel_delta coordinates.
+  // When empty and vec.size() == nodes.size(), coordinate roles are taken directly from nodes[i].
+  std::vector<std::string> coordinate_roles;
   math::Vector transform_delta;
   math::Vector subgoal_rel_delta;
   std::string provenance = "experienced";
@@ -63,6 +66,32 @@ struct RoleMappingEntry {
   double compatibility = 0.0;
 };
 
+struct VectorCoordinateProvenance {
+  std::size_t src_dim = 0;
+  std::size_t tgt_dim = 0;
+  std::string src_role;
+  std::string tgt_role;
+  double value_in = 0.0;
+  double value_out = 0.0;
+  std::string status;  // "mapped" | "unmapped_source" | "additional_target_zero_filled" | "unsupported_source_dim" | "ablation_identity"
+};
+
+struct VectorMappingResult {
+  math::Vector mapped_vector;
+  std::vector<VectorCoordinateProvenance> provenance;
+  std::vector<std::string> missing_source_roles;
+  std::vector<std::string> additional_target_roles;
+  std::vector<std::size_t> unsupported_dimensions;
+  std::string mapping_mode = "none";  // "exact_node_bijection" | "explicit_coordinate_roles" | "partial_node_subspace" | "ablation_identity" | "empty"
+  bool role_mapping_applied = false;
+  bool dimension_mismatch = false;
+  bool missing_nonzero_source_mass = false;
+  bool was_scalar_rescaled = false;
+  bool safe_transfer = true;
+  bool requires_more_info = false;
+  std::string error;
+};
+
 enum class TransferDecision : std::uint8_t {
   Apply = 0,
   Adapt = 1,
@@ -73,11 +102,21 @@ enum class TransferDecision : std::uint8_t {
 struct TransferCandidate {
   std::string source_schema_id;
   std::string target_domain_id;
+  std::string source_provenance;
   TransferMetrics metrics{};
   std::vector<RoleMappingEntry> role_mapping;
   math::Vector adapted_transform_delta;
   math::Vector adapted_subgoal_rel;
+  VectorMappingResult transform_mapping;
+  VectorMappingResult subgoal_mapping;
   std::vector<std::string> adapted_preconditions;
+  std::vector<std::string> missing_source_roles;
+  std::vector<std::string> additional_target_roles;
+  std::vector<std::size_t> unsupported_dimensions;
+  bool role_mapping_applied = false;
+  bool dimension_mismatch = false;
+  bool was_scalar_rescaled = false;
+  bool requires_more_info = false;
   double negative_transfer_risk = 0.0;
   std::vector<std::string> negative_transfer_reasons;
   TransferDecision decision = TransferDecision::DeferInsufficientStructuralMatch;
@@ -110,11 +149,19 @@ class StructuralAdapter {
   TransferCandidate align_and_evaluate(const StructureGraph& source,
                                          const StructureGraph& target,
                                          const std::vector<std::string>& target_constraints = {},
-                                         bool enable_negative_transfer_guard = true) const;
+                                         bool enable_negative_transfer_guard = true,
+                                         bool enable_role_mapping = true) const;
 
   TransferCandidate find_best_transfer(const StructureGraph& target,
                                        const std::vector<std::string>& target_constraints = {},
-                                       bool enable_negative_transfer_guard = true) const;
+                                       bool enable_negative_transfer_guard = true,
+                                       bool enable_role_mapping = true) const;
+
+  static VectorMappingResult map_vector_with_provenance(const math::Vector& src_vec,
+                                                        const StructureGraph& source,
+                                                        const StructureGraph& target,
+                                                        const std::vector<int>& mapping,
+                                                        bool enable_role_mapping = true);
 
   static bool validate_candidate(const TransferCandidate& cand,
                                  double min_structural_sim = 0.50,
@@ -134,11 +181,13 @@ class StructuralAdapter {
                                            const StructureGraph& b);
   static double compute_functional_equivalence(const StructureGraph& a,
                                                const StructureGraph& b,
-                                               const std::vector<int>& mapping);
+                                               const std::vector<int>& mapping,
+                                               bool enable_role_mapping = true);
   static math::Vector adapt_vector_by_mapping(const math::Vector& src_vec,
                                               const StructureGraph& a,
                                               const StructureGraph& b,
-                                              const std::vector<int>& mapping);
+                                              const std::vector<int>& mapping,
+                                              bool enable_role_mapping = true);
 
   std::vector<StructureGraph> schemas_;
   std::unordered_map<std::string, DomainTransferRecord> pair_ledger_;
