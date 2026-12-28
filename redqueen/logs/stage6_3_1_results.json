@@ -1,8 +1,8 @@
 {
     "fingerprint": {
     "suite": "stage6_3_1_hardening",
-    "source_hash": "87729f1ef3695f28 (91 files)",
-    "binary_hash": "0cfdbfd256abfc9b",
+    "source_hash": "5173b0e25c3c4ecd (93 files)",
+    "binary_hash": "2b1858835f4448e7",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,14 +11,14 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-28T18:22:46Z",
+    "timestamp_utc": "2026-12-28T19:19:34Z",
     "config": "hyp_engine_v2",
     "params": "deterministic",
     "seeds": [63101, 63102, 63103, 63104, 63105]
   },
   "passed": 69,
   "failed": 0,
-  "memory": {"tracking_scope":"aligned_buffer_only_excludes_stl_heap","tracked_live_bytes":0,"tracked_peak_bytes":1155072,"os_vm_rss_kb":8728},
+  "memory": {"tracking_scope":"aligned_buffer_only_excludes_stl_heap","tracked_live_bytes":0,"tracked_peak_bytes":1155072,"os_vm_rss_kb":9448},
   "generalization": [
     {"name":"interpolation","test_mse_mean":0.0519,"test_mse_std":0.0097,"test_mse_min":0.0376,"test_mse_max":0.0633,"test_mse_ci95":0.0085,"test_mae_mean":0.1848,"train_mse_mean":0.0659,"gen_gap_mean":-0.0140,"brier_mean":0.1003,"ece_mean":0.2668,"false_conf_mean":0.0000,"abstain_rate_mean":0.0000},
     {"name":"extrapolation_limited","test_mse_mean":0.4741,"test_mse_std":0.2400,"test_mse_min":0.2359,"test_mse_max":0.7919,"test_mse_ci95":0.2104,"test_mae_mean":0.6467,"train_mse_mean":0.0659,"gen_gap_mean":0.4081,"brier_mean":0.2505,"ece_mean":0.4753,"false_conf_mean":0.1875,"abstain_rate_mean":0.0000},
@@ -32,15 +32,15 @@
     {"name":"pure_noise","test_mse_mean":4.7612,"test_mse_std":1.0939,"test_mse_min":3.4004,"test_mse_max":6.1803,"test_mse_ci95":0.9589,"test_mae_mean":1.7338,"train_mse_mean":5.3031,"gen_gap_mean":-0.5419,"brier_mean":0.0724,"ece_mean":0.2395,"false_conf_mean":0.0000,"abstain_rate_mean":1.0000}
   ],
   "ablations": [
-    {"name":"A_full_integration","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.9620},
-    {"name":"B_no_indep_validation","clean_test_mse":0.0520,"self_support_n":1.0685,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0343,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.0925},
-    {"name":"C_no_hyp_competition","clean_test_mse":0.1479,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.3837,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.0179},
-    {"name":"D_no_contradiction","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":0,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.2496},
-    {"name":"E_no_uncertainty_assess","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":0.0000,"noise_abstain_rate":0.0000,"false_conf":0.3333,"brier":0.3666,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.8347},
-    {"name":"F_no_memory_retrieval","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":0,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.0039},
-    {"name":"G_no_vsa_integration","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.3255},
-    {"name":"H_no_world_model","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":0,"revised_cnt":1,"compute_ms":1.9497},
-    {"name":"I_no_revision","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":0,"compute_ms":0.9852},
-    {"name":"J_no_multi_branch_greedy","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.6164}
+    {"name":"A_full_integration","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.8368},
+    {"name":"B_no_indep_validation","clean_test_mse":0.0520,"self_support_n":1.0685,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0343,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.8113},
+    {"name":"C_no_hyp_competition","clean_test_mse":0.1479,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.3837,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.7357},
+    {"name":"D_no_contradiction","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":0,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":1.1849},
+    {"name":"E_no_uncertainty_assess","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":0.0000,"noise_abstain_rate":0.0000,"false_conf":0.3333,"brier":0.3666,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.7423},
+    {"name":"F_no_memory_retrieval","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":0,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.7633},
+    {"name":"G_no_vsa_integration","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.7670},
+    {"name":"H_no_world_model","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":0,"revised_cnt":1,"compute_ms":0.7436},
+    {"name":"I_no_revision","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":1,"wm_ref_ok":12,"revised_cnt":0,"compute_ms":0.7464},
+    {"name":"J_no_multi_branch_greedy","clean_test_mse":0.0520,"self_support_n":0.0000,"ood_abstain_rate":1.0000,"noise_abstain_rate":1.0000,"false_conf":0.0000,"brier":0.0517,"rejected_cnt":3,"mem_hints_used":1,"branch_goal_ok":0,"wm_ref_ok":12,"revised_cnt":1,"compute_ms":0.7614}
   ]
 }

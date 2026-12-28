@@ -1,0 +1,20 @@
+{
+  "suite": "stage6_4_2_heldout_confirmation",
+  "seeds": [99100,99101,99102,99103,99104],
+  "results": [
+    {"exp":"E-7_memory_driven_rebuilt","arm":"FullArchitecture","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-7_memory_driven_rebuilt","arm":"DAM_WM_NoInteraction","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-7_memory_driven_rebuilt","arm":"IsolatedComponents","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-9_emergent_strategy_formation","arm":"FullArchitecture","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-9_emergent_strategy_formation","arm":"NoCrossComponentInteraction","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-9_emergent_strategy_formation","arm":"IsolatedComponents","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-10_novel_compositional","arm":"FullArchitecture","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-10_novel_compositional","arm":"NoCrossComponentInteraction","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-10_novel_compositional","arm":"IsolatedComponents","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-10_novel_compositional","arm":"SimpleBaseline","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-11_cross_component_adaptive","arm":"ContinualInteraction","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-11_cross_component_adaptive","arm":"NoFeedback","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-11_cross_component_adaptive","arm":"NoMemoryUpdate","n":5,"mean":0.800000,"std":0.447214,"ci95":[0.400000,1.000000]},
+    {"exp":"E-11_cross_component_adaptive","arm":"IsolatedComponents","n":5,"mean":0.400000,"std":0.547723,"ci95":[0.000000,0.800000]}
+  ]
+}

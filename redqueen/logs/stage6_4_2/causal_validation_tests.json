@@ -1,0 +1,14 @@
+{
+  "suite": "test_stage6_4_2_causal_validation",
+  "passed": 7,
+  "failed": 0,
+  "checks": [
+    {"id":"CV-1_isolated_zero_internal_flows","status":"PASS","detail":"active=0 blocked=9"},
+    {"id":"CV-2_no_shared_state_leakage_when_isolated","status":"PASS","detail":"pred_diff=0.000000 act_diff=0.000000"},
+    {"id":"CV-3_info_flow_provenance_complete","status":"PASS","detail":"flows=5"},
+    {"id":"CV-4_paired_output_substitution_causal_impact","status":"PASS","detail":"dam_diff=1.639011 wm_diff=1.389243 hyp_diff=1.444991"},
+    {"id":"CV-5_multihop_to_planner_edge_cut_and_substitution","status":"PASS","detail":"on_app=2 cut_app=1 sub_app=1 on_def=0 cut_def=1 sub_def=1"},
+    {"id":"CV-6_feedback_to_models_edge_gate","status":"PASS","detail":"on_attempts=1 off_attempts=0"},
+    {"id":"CV-7_counterfactual_dam_replay_separation","status":"PASS","detail":"d_empty=0.574215 d_alt=0.872797 d_conf=0.622080"}
+  ]
+}

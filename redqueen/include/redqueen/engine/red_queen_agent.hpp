@@ -252,6 +252,63 @@ struct DeliberationInput {
   bool allow_multi_hop_contradiction_checks = true;
   bool allow_multi_hop_confidence_propagation = true;
   double available_skill_budget = 1.0;
+
+  // Stage 6.4.2: Runtime Causal Edge Gates & Counterfactual Output Substitution Hooks
+  struct CausalEdgeControls {
+    bool dam_to_hyp = true;
+    bool wm_to_hyp = true;
+    bool cl_to_hyp = true;
+    bool dam_to_pred = true;
+    bool wm_to_pred = true;
+    bool vsa_to_pred = true;
+    bool vsa_to_multihop = true;
+    bool multihop_to_hyp = true;
+    bool multihop_to_planner = true;
+    bool transfer_to_planner = true;
+    bool hyp_to_pred = true;
+    bool hyp_to_planner = true;
+    bool feedback_to_models = true;
+    bool isolate_all_internal_edges = false;
+
+    bool allow(bool flag) const noexcept { return !isolate_all_internal_edges && flag; }
+  };
+  CausalEdgeControls edge_controls{};
+
+  // Counterfactual output substitution / perturbation hooks (paired-seed intervention)
+  bool override_dam_output = false;
+  math::Vector substituted_dam_value;
+  std::string substituted_dam_tag;
+  bool override_dam_conflict = false;
+  bool substituted_dam_conflict = false;
+
+  bool override_wm_output = false;
+  math::Vector substituted_wm_value;
+  std::string substituted_wm_tag;
+
+  bool override_hyp_output = false;
+  math::Vector substituted_hyp_value;
+  std::string substituted_hyp_tag;
+
+  bool override_multihop_states = false;
+  std::vector<std::string> substituted_multihop_states;
+  std::string substituted_multihop_tag;
+
+  bool override_transfer_subgoal = false;
+  math::Vector substituted_transfer_subgoal;
+  std::string substituted_transfer_tag;
+};
+
+struct InformationFlowRecord {
+  std::string source_component;
+  std::string destination_component;
+  std::string input_fingerprint;
+  std::string output_fingerprint;
+  std::string causal_dep_id;
+  double decision_impact = 0.0;
+  std::uint64_t step = 0;
+  std::string provenance;
+  bool edge_enabled = true;
+  std::string intervention_mode = "normal";
 };
 
 enum class DecisionStage : std::uint8_t {
@@ -362,6 +419,8 @@ struct DecisionTrace {
   std::size_t transfer_vector_provenance_count = 0;
   std::vector<std::string> active_components_chain;
   std::vector<std::string> component_influence_notes;
+  // Stage 6.4.2 Runtime Information Flow Trace
+  std::vector<InformationFlowRecord> info_flows;
 };
 
 struct CognitiveCycleResult {
@@ -543,6 +602,8 @@ struct DeliberationResult {
   std::vector<std::string> transfer_additional_target_roles;
   std::vector<std::size_t> transfer_unsupported_dimensions;
   std::size_t transfer_vector_provenance_count = 0;
+  // Stage 6.4.2 Runtime Information Flow Summary
+  std::vector<InformationFlowRecord> info_flows;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:

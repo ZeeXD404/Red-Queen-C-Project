@@ -1,0 +1,10 @@
+{
+  "suite": "stage6_4_2_runtime_causal_trace",
+  "flows": [
+    {"src":"working_memory","dst":"hypothesis_engine","in_fp":"78afa4acf6c032c5","out_fp":"78afa4acf6c032c5","dep_id":"e_wm_hyp_1","impact":0.95,"step":1,"prov":"wm_hint","enabled":true,"mode":"normal"},
+    {"src":"episodic_dam","dst":"hypothesis_engine","in_fp":"c0f364613c956055","out_fp":"c0f364613c956055","dep_id":"e_dam_hyp_1","impact":1,"step":1,"prov":"dam_hint","enabled":true,"mode":"normal"},
+    {"src":"vsa_kb","dst":"multi_hop_reasoner","in_fp":"4310831c9538f335","out_fp":"08950607b53f1062","dep_id":"e_vsa_mh_1","impact":0.92,"step":1,"prov":"typed_vsa_grounding","enabled":true,"mode":"normal"},
+    {"src":"episodic_dam","dst":"prediction","in_fp":"c0f364613c956055","out_fp":"4e0d16a82fc107a3","dep_id":"e_dam_pred_1","impact":0.491897,"step":1,"prov":"dam_fast_recall","enabled":true,"mode":"normal"},
+    {"src":"working_memory","dst":"prediction","in_fp":"78afa4acf6c032c5","out_fp":"d60e42b05b95dda2","dep_id":"e_wm_pred_1","impact":0.38359,"step":1,"prov":"wm_blend","enabled":true,"mode":"normal"}
+  ]
+}

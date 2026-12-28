@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -1319,6 +1320,51 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     trace.stage_sequence.reserve(8);
     trace.stage_sequence.push_back(static_cast<std::uint8_t>(DecisionStage::ObserveInput));
   }
+  const auto& ec = input.edge_controls;
+  auto vec_fp = [](const math::Vector& v) -> std::string {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (std::size_t i = 0; i < v.size(); ++i) {
+      const std::int64_t q = static_cast<std::int64_t>(std::llround(v[i] * 1e6));
+      const std::uint64_t u = static_cast<std::uint64_t>(q);
+      h ^= u;
+      h *= 1099511628211ULL;
+    }
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return std::string(buf);
+  };
+  auto str_fp = [](const std::string& s) -> std::string {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : s) {
+      h ^= c;
+      h *= 1099511628211ULL;
+    }
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(h));
+    return std::string(buf);
+  };
+  auto record_flow = [&](const std::string& src, const std::string& dst,
+                         const std::string& in_fp, const std::string& out_fp,
+                         const std::string& dep_id, double impact,
+                         const std::string& prov, bool enabled,
+                         const std::string& mode = "normal") {
+    InformationFlowRecord rec;
+    rec.source_component = src;
+    rec.destination_component = dst;
+    rec.input_fingerprint = in_fp;
+    rec.output_fingerprint = out_fp;
+    rec.causal_dep_id = dep_id;
+    rec.decision_impact = impact;
+    rec.step = step_count_;
+    rec.provenance = prov;
+    rec.edge_enabled = enabled;
+    rec.intervention_mode = mode;
+    out.info_flows.push_back(rec);
+    if (input.record_decision_trace) {
+      trace.info_flows.push_back(std::move(rec));
+    }
+  };
+  const std::string obs_fp = vec_fp(input.observation);
 
   // Stage 1b: Pre-outcome self-supervision targetless updates moved to Stage 7/8
   // so Stages 1-6 maintain bit-exact invariance to target presence and value.
@@ -1330,14 +1376,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   const auto dam_det = input.allow_dam_retrieval
                            ? cls_.hippocampus().recall_detailed(input.observation)
                            : decltype(cls_.hippocampus().recall_detailed(input.observation)){};
-  const bool dam_hit = dam_det.found;
+  const bool dam_hit = dam_det.found || (input.override_dam_output && !input.substituted_dam_value.empty());
   const math::Vector& dam_key = dam_det.key;
-  const math::Vector& dam_val = dam_det.value;
+  math::Vector dam_val_eff = (input.override_dam_output) ? input.substituted_dam_value : dam_det.value;
+  const math::Vector& dam_val = dam_val_eff;
+  const bool dam_conflict_eff = input.override_dam_conflict ? input.substituted_dam_conflict : dam_det.has_conflict;
   const double dam_energy = dam_det.energy;
   const double dam_cos = dam_det.best_cos;
-  out.dam_conflict_detected = dam_det.has_conflict;
+  out.dam_conflict_detected = dam_conflict_eff;
   out.dam_version_count = dam_det.version_count;
   out.dam_log_abs_energy = dam_det.log_abs_energy;
+  const std::string dam_mode = input.override_dam_output
+                                   ? (input.substituted_dam_tag.empty() ? "substituted" : input.substituted_dam_tag)
+                                   : (input.override_dam_conflict ? "conflict_override" : "normal");
+  const std::string dam_out_fp = dam_hit ? vec_fp(dam_val) : "miss";
 
   if (dam_hit && dam_key.size() == cfg_.obs_dim) {
     const double q_norm = math::l2_norm(input.observation.span());
@@ -1457,6 +1509,15 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                           "", diag::EvidenceOrigin::Observed);
       }
     }
+  }
+  if (input.override_wm_output) {
+    wm_keyed.content = input.substituted_wm_value;
+    wm_keyed.found = !input.substituted_wm_value.empty();
+    wm_keyed.ambiguous = false;
+    wm_keyed.has_conflict = false;
+    if (wm_keyed.found && wm_keyed.confidence <= 0.0) wm_keyed.confidence = 0.90;
+    if (wm_keyed.found && wm_keyed.best_similarity <= 0.0) wm_keyed.best_similarity = 0.95;
+    out.wm_retrieval_hit = wm_keyed.found;
   }
 
   // Stage 3: WorldModelPrior + Neural Forward Pass + Concept Resonance + Pre-Decision Active Hyp
@@ -1680,43 +1741,70 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       rq.target_query_goal = input.reasoning_query_goal;
 
       if (hyp_engine_.config().enable_memory_retrieval) {
-        if (input.enable_wm_reasoning_hint && wm_keyed.found && !wm_keyed.content.empty()) {
-          reasoning::MemoryHint wmh;
-          wmh.observation = input.observation;
-          wmh.outcome = math::Vector(cfg_.target_dim, 0.0);
-          for (std::size_t d = 0; d < std::min(cfg_.target_dim, wm_keyed.content.size()); ++d) {
-            wmh.outcome[d] = wm_keyed.content[d];
+        const bool allow_wm_h = ec.allow(ec.wm_to_hyp) && input.enable_wm_reasoning_hint;
+        const bool allow_dam_h = ec.allow(ec.dam_to_hyp);
+        const bool allow_cl_h = ec.allow(ec.cl_to_hyp);
+        if (wm_keyed.found && !wm_keyed.content.empty()) {
+          const std::string wm_fp_h = vec_fp(wm_keyed.content);
+          const std::string wm_mode =
+              input.override_wm_output
+                  ? (input.substituted_wm_tag.empty() ? "substituted" : input.substituted_wm_tag)
+                  : "normal";
+          if (allow_wm_h) {
+            reasoning::MemoryHint wmh;
+            wmh.observation = input.observation;
+            wmh.outcome = math::Vector(cfg_.target_dim, 0.0);
+            for (std::size_t d = 0; d < std::min(cfg_.target_dim, wm_keyed.content.size()); ++d) {
+              wmh.outcome[d] = wm_keyed.content[d];
+            }
+            wmh.source_experience_id = exp_id;
+            wmh.store_origin = "wm";
+            wmh.source_id = "wm_slot_" + std::to_string(wm_keyed.selected_slot);
+            wmh.dependency_group = "wm";
+            wmh.origin = "working_memory";
+            wmh.reliability = wm_keyed.has_conflict ? 0.30 : std::clamp(wm_keyed.confidence, 0.2, 1.0);
+            wmh.has_conflict = wm_keyed.has_conflict;
+            wmh.provisional = true;
+            rq.memory_hints.push_back(std::move(wmh));
+            ++out.reasoning_wm_hints;
+            record_flow("working_memory", "hypothesis_engine", wm_fp_h, wm_fp_h,
+                        "e_wm_hyp_" + std::to_string(step_count_), wm_keyed.confidence,
+                        "wm_hint", true, wm_mode);
+          } else {
+            record_flow("working_memory", "hypothesis_engine", wm_fp_h, "blocked",
+                        "e_wm_hyp_" + std::to_string(step_count_), 0.0,
+                        "edge_ablated", false, "edge_cut");
           }
-          wmh.source_experience_id = exp_id;
-          wmh.store_origin = "wm";
-          wmh.source_id = "wm_slot_" + std::to_string(wm_keyed.selected_slot);
-          wmh.dependency_group = "wm";
-          wmh.origin = "working_memory";
-          wmh.reliability = wm_keyed.has_conflict ? 0.30 : std::clamp(wm_keyed.confidence, 0.2, 1.0);
-          wmh.has_conflict = wm_keyed.has_conflict;
-          wmh.provisional = true;
-          rq.memory_hints.push_back(std::move(wmh));
-          ++out.reasoning_wm_hints;
         }
-        if (dam_hit && dam_det.raw_key.size() == cfg_.obs_dim &&
-            dam_det.value.size() == cfg_.target_dim) {
-          reasoning::MemoryHint dmh;
-          dmh.observation = dam_det.raw_key;
-          dmh.outcome = dam_det.value;
-          dmh.source_experience_id = dam_det.matched_id;
-          dmh.store_origin = "dam";
-          dmh.source_id = "dam_rec_" + std::to_string(dam_det.matched_id);
-          dmh.dependency_group = "dam";
-          dmh.origin = "dam_recall";
-          dmh.reliability = dam_det.has_conflict ? 0.30 : std::clamp(dam_det.confidence, 0.2, 1.0);
-          dmh.has_conflict = dam_det.has_conflict;
-          dmh.provisional = true;
-          rq.memory_hints.push_back(std::move(dmh));
-          ++out.reasoning_dam_hints;
+        if (dam_hit && dam_val.size() == cfg_.target_dim &&
+            (dam_det.raw_key.size() == cfg_.obs_dim || input.override_dam_output)) {
+          if (allow_dam_h) {
+            reasoning::MemoryHint dmh;
+            dmh.observation =
+                (dam_det.raw_key.size() == cfg_.obs_dim) ? dam_det.raw_key : input.observation;
+            dmh.outcome = dam_val;
+            dmh.source_experience_id = dam_det.matched_id;
+            dmh.store_origin = "dam";
+            dmh.source_id = "dam_rec_" + std::to_string(dam_det.matched_id);
+            dmh.dependency_group = "dam";
+            dmh.origin = "dam_recall";
+            dmh.reliability = dam_conflict_eff ? 0.30 : std::clamp(dam_det.confidence, 0.2, 1.0);
+            dmh.has_conflict = dam_conflict_eff;
+            dmh.provisional = true;
+            rq.memory_hints.push_back(std::move(dmh));
+            ++out.reasoning_dam_hints;
+            record_flow("episodic_dam", "hypothesis_engine", dam_out_fp, dam_out_fp,
+                        "e_dam_hyp_" + std::to_string(step_count_),
+                        std::max(0.01, out.dam_familiarity), "dam_hint", true, dam_mode);
+          } else {
+            record_flow("episodic_dam", "hypothesis_engine", dam_out_fp, "blocked",
+                        "e_dam_hyp_" + std::to_string(step_count_), 0.0,
+                        "edge_ablated", false, "edge_cut");
+          }
         }
         // Pass similarity-filtered non-conflicting ConsolidationBank hints strictly as provisional
         const auto& cl_recs = cl_bank_.records();
-        if (!cl_recs.empty()) {
+        if (allow_cl_h && !cl_recs.empty()) {
           const double qn = math::l2_norm(input.observation.span());
           const std::size_t odim = cfg_.obs_dim;
           const double* qdata = input.observation.data();
@@ -1885,7 +1973,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     mq.ablation.enable_contradiction_checks = input.allow_multi_hop_contradiction_checks;
     mq.ablation.enable_confidence_propagation = input.allow_multi_hop_confidence_propagation;
 
-    const auto mh_res = multi_hop_kb_.query(mq, input.typed_relations, &vsa_);
+    const bool allow_vsa_mh = ec.allow(ec.vsa_to_multihop);
+    const auto mh_res = multi_hop_kb_.query(mq, input.typed_relations, allow_vsa_mh ? &vsa_ : nullptr);
     out.multi_hop_invoked = true;
     out.multi_hop_found = mh_res.found;
     out.multi_hop_abstained = mh_res.abstained;
@@ -1899,15 +1988,33 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     out.multi_hop_cycles_rejected = mh_res.cycles_rejected;
     out.multi_hop_invalid_transitivity_rejected = mh_res.invalid_transitivity_rejected;
     out.multi_hop_type_mismatch_rejected = mh_res.type_mismatch_rejected;
-    out.multi_hop_intermediate_states = mh_res.final_intermediate_state_tags;
+    out.multi_hop_intermediate_states =
+        input.override_multihop_states ? input.substituted_multihop_states
+                                       : mh_res.final_intermediate_state_tags;
     out.multi_hop_provenance = mh_res.provenance_chain;
+    record_flow("vsa_kb", "multi_hop_reasoner", obs_fp,
+                allow_vsa_mh ? str_fp(mh_res.conclusion_node) : "blocked",
+                "e_vsa_mh_" + std::to_string(step_count_),
+                allow_vsa_mh ? mh_res.calibrated_confidence : 0.0,
+                "typed_vsa_grounding", allow_vsa_mh, allow_vsa_mh ? "normal" : "edge_cut");
 
     if (mh_res.contradiction_detected && rres_valid) {
-      rres.conflict_detected = true;
-      if (rres.decision == reasoning::AbstentionDecision::Prediction) {
-        rres.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
-        out.reasoning_abstained = true;
-        out.reasoning_decision = rres.decision;
+      if (ec.allow(ec.multihop_to_hyp)) {
+        rres.conflict_detected = true;
+        if (rres.decision == reasoning::AbstentionDecision::Prediction) {
+          rres.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
+          out.reasoning_abstained = true;
+          out.reasoning_decision = rres.decision;
+        }
+        record_flow("multi_hop_reasoner", "hypothesis_engine",
+                    str_fp("contradiction"), str_fp("ContradictoryEvidence"),
+                    "e_mh_hyp_" + std::to_string(step_count_), 1.0,
+                    "contradiction_propagation", true, "normal");
+      } else {
+        record_flow("multi_hop_reasoner", "hypothesis_engine",
+                    str_fp("contradiction"), "blocked",
+                    "e_mh_hyp_" + std::to_string(step_count_), 0.0,
+                    "edge_ablated", false, "edge_cut");
       }
     }
   }
@@ -1923,6 +2030,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     active_transfer_cand_ = structural_adapter_.find_best_transfer(
         tgt_graph, input.active_constraints, input.allow_negative_transfer_guard,
         input.allow_transfer_role_mapping);
+    if (input.override_transfer_subgoal) {
+      active_transfer_cand_.adapted_subgoal_rel = input.substituted_transfer_subgoal;
+    }
     has_active_transfer_cand_ = true;
 
     out.structural_transfer_invoked = true;
@@ -2163,11 +2273,15 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   // Compute baseline prediction (neural/hyp + DAM/Concept + WM + clear VSA, without HypothesisEngine)
   const math::Vector pre_mem_pred = initial_pred;
   math::Vector baseline_pred = initial_pred;
-  const bool dam_usable = dam_hit && out.dam_familiarity > 0.15 && !dam_det.has_conflict;
+  const bool dam_usable =
+      dam_hit && (out.dam_familiarity > 0.15 || input.override_dam_output) && !dam_conflict_eff &&
+      dam_val.size() == cfg_.target_dim;
   const bool concept_resonant =
       out.has_active_concept && (out.concept_similarity >= input.concept_resonance_threshold) &&
-      !(dam_hit && dam_det.has_conflict);
-  if (base_g_mem > 0.25 && (dam_usable || concept_resonant) && !hyp_law_active) {
+      !(dam_hit && dam_conflict_eff);
+  const bool allow_dam_p = ec.allow(ec.dam_to_pred);
+  if (allow_dam_p && base_g_mem > 0.25 && (dam_usable || concept_resonant) && !hyp_law_active) {
+    const math::Vector pred_before_dam = baseline_pred;
     out.used_fast_recall = true;
     const math::Vector& mem_target =
         dam_usable ? dam_val : concepts_[out.active_concept_id].expected_target;
@@ -2175,9 +2289,23 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
       baseline_pred[d] = (1.0 - mem_blend) * baseline_pred[d] + mem_blend * mem_target[d];
     }
+    double dam_delta = 0.0;
+    for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+      const double df = baseline_pred[d] - pred_before_dam[d];
+      dam_delta += df * df;
+    }
+    record_flow("episodic_dam", "prediction", dam_out_fp, vec_fp(baseline_pred),
+                "e_dam_pred_" + std::to_string(step_count_), std::sqrt(dam_delta),
+                dam_usable ? "dam_fast_recall" : "concept_recall", true, dam_mode);
+  } else if (!allow_dam_p && dam_usable) {
+    record_flow("episodic_dam", "prediction", dam_out_fp, "blocked",
+                "e_dam_pred_" + std::to_string(step_count_), 0.0,
+                "edge_ablated", false, "edge_cut");
   }
-  if (input.allow_wm_retrieval && wm_keyed.found && !wm_keyed.ambiguous &&
+  const bool allow_wm_p = ec.allow(ec.wm_to_pred);
+  if (allow_wm_p && input.allow_wm_retrieval && wm_keyed.found && !wm_keyed.ambiguous &&
       !wm_keyed.has_conflict && !hyp_law_active && !wm_keyed.content.empty()) {
+    const math::Vector pred_before_wm = baseline_pred;
     const double wm_w = std::clamp(
         wm_keyed.confidence * wm_keyed.best_similarity * (0.40 + 0.40 * base_g_mem), 0.0, 0.75);
     const std::size_t n_blend = std::min(cfg_.target_dim, wm_keyed.content.size());
@@ -2186,8 +2314,24 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
     out.wm_used_in_prediction = true;
     out.used_fast_recall = true;
+    double wm_delta = 0.0;
+    for (std::size_t d = 0; d < n_blend; ++d) {
+      const double df = baseline_pred[d] - pred_before_wm[d];
+      wm_delta += df * df;
+    }
+    record_flow("working_memory", "prediction", vec_fp(wm_keyed.content), vec_fp(baseline_pred),
+                "e_wm_pred_" + std::to_string(step_count_), std::sqrt(wm_delta),
+                "wm_blend", true,
+                input.override_wm_output
+                    ? (input.substituted_wm_tag.empty() ? "substituted" : input.substituted_wm_tag)
+                    : "normal");
+  } else if (!allow_wm_p && wm_keyed.found && !wm_keyed.content.empty()) {
+    record_flow("working_memory", "prediction", vec_fp(wm_keyed.content), "blocked",
+                "e_wm_pred_" + std::to_string(step_count_), 0.0,
+                "edge_ablated", false, "edge_cut");
   }
-  if (vsa_queried && vsa_q.status == reasoning::VsaQueryStatus::Clear && !hyp_law_active) {
+  const bool allow_vsa_p = ec.allow(ec.vsa_to_pred);
+  if (allow_vsa_p && vsa_queried && vsa_q.status == reasoning::VsaQueryStatus::Clear && !hyp_law_active) {
     math::Vector sym_eff;
     if (lookup_symbol_effect(vsa_q.top_symbol, sym_eff)) {
       const double vw = std::clamp(0.45 * vsa_q.calibrated_confidence, 0.0, 0.45);
@@ -2210,7 +2354,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   std::string decision_change_reason = "no_change_within_tolerance";
 
   if (rres_valid) {
-    if (input.apply_reasoning_to_decision) {
+    if (input.override_hyp_output) {
+      rres.predicted_outcome = input.substituted_hyp_value;
+      rres.decision = reasoning::AbstentionDecision::Prediction;
+      out.reasoning_abstained = false;
+    }
+    const bool allow_hyp_p = ec.allow(ec.hyp_to_pred) && input.apply_reasoning_to_decision;
+    if (allow_hyp_p) {
+      const math::Vector pred_before_hyp = final_pred;
       out.reasoning_applied_to_decision = true;
       const bool has_conflict_signal = rres.conflict_detected || out.dam_conflict_detected ||
                                        out.wm_retrieval_conflict || out.vsa_retrieval_conflict;
@@ -2246,6 +2397,17 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
             final_pred[d] = (1.0 - rw) * final_pred[d] + rw * rres.predicted_outcome[d];
           }
+          double hyp_delta = 0.0;
+          for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+            const double df = final_pred[d] - pred_before_hyp[d];
+            hyp_delta += df * df;
+          }
+          record_flow("hypothesis_engine", "prediction", vec_fp(rres.predicted_outcome),
+                      vec_fp(final_pred), "e_hyp_pred_" + std::to_string(step_count_),
+                      std::sqrt(hyp_delta), "hypothesis_fusion", true,
+                      input.override_hyp_output
+                          ? (input.substituted_hyp_tag.empty() ? "substituted" : input.substituted_hyp_tag)
+                          : "normal");
         }
         if (!input.force_strategy) {
           if (rres.decision == reasoning::AbstentionDecision::Prediction) {
@@ -2759,13 +2921,45 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     sctx.domain_id = input.domain_id;
     sctx.context_tags = input.context_tags;
     sctx.active_constraints = input.active_constraints;
-    sctx.observed_intermediate_states = out.multi_hop_intermediate_states;
+    const bool allow_mh_plan = ec.allow(ec.multihop_to_planner);
+    const bool allow_hyp_plan = ec.allow(ec.hyp_to_planner);
+    const bool allow_tr_plan = ec.allow(ec.transfer_to_planner);
+    sctx.observed_intermediate_states =
+        allow_mh_plan ? out.multi_hop_intermediate_states : std::vector<std::string>{};
     sctx.available_budget = input.available_skill_budget;
     sctx.epistemic_uncertainty =
-        out.reasoning_invoked ? out.reasoning_epistemic_uncertainty : out.epistemic_uncertainty;
-    sctx.has_transfer_candidate = has_active_transfer_cand_;
-    if (has_active_transfer_cand_) {
+        (allow_hyp_plan && out.reasoning_invoked) ? out.reasoning_epistemic_uncertainty
+                                                  : out.epistemic_uncertainty;
+    sctx.has_transfer_candidate = allow_tr_plan && has_active_transfer_cand_;
+    if (sctx.has_transfer_candidate) {
       sctx.transfer_candidate = active_transfer_cand_;
+    }
+    if (out.multi_hop_invoked) {
+      record_flow("multi_hop_reasoner", "planner_skill_gate",
+                  str_fp(out.multi_hop_conclusion),
+                  allow_mh_plan ? str_fp(out.multi_hop_conclusion) : "blocked",
+                  "e_mh_plan_" + std::to_string(step_count_),
+                  allow_mh_plan ? static_cast<double>(out.multi_hop_intermediate_states.size()) : 0.0,
+                  "intermediate_states", allow_mh_plan,
+                  allow_mh_plan ? (input.override_multihop_states ? "substituted" : "normal") : "edge_cut");
+    }
+    if (has_active_transfer_cand_) {
+      record_flow("structural_transfer", "planner_skill_gate",
+                  vec_fp(active_transfer_cand_.adapted_subgoal_rel),
+                  allow_tr_plan ? vec_fp(active_transfer_cand_.adapted_subgoal_rel) : "blocked",
+                  "e_tr_plan_" + std::to_string(step_count_),
+                  allow_tr_plan ? active_transfer_cand_.confidence : 0.0,
+                  "transfer_candidate", allow_tr_plan,
+                  allow_tr_plan ? (input.override_transfer_subgoal ? "substituted" : "normal") : "edge_cut");
+    }
+    if (out.reasoning_invoked) {
+      record_flow("hypothesis_engine", "planner_skill_gate",
+                  str_fp(std::to_string(out.reasoning_epistemic_uncertainty)),
+                  allow_hyp_plan ? str_fp(std::to_string(sctx.epistemic_uncertainty)) : "blocked",
+                  "e_hyp_plan_" + std::to_string(step_count_),
+                  allow_hyp_plan ? sctx.epistemic_uncertainty : 0.0,
+                  "epistemic_uncertainty", allow_hyp_plan,
+                  allow_hyp_plan ? "normal" : "edge_cut");
     }
 
     double best_exec_score = -1.0;
@@ -2966,7 +3160,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   // Stage 7b (Stage 6.4): Post-outcome transfer & skill validation updates (zero future-target leakage)
-  if (has_ext_target && input.enable_plasticity) {
+  if (has_ext_target && input.enable_plasticity && ec.allow(ec.feedback_to_models)) {
     if (has_active_transfer_cand_ && !active_transfer_cand_.source_schema_id.empty() &&
         (active_transfer_cand_.decision == reasoning::TransferDecision::Apply ||
          active_transfer_cand_.decision == reasoning::TransferDecision::Adapt)) {
@@ -2974,6 +3168,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       structural_adapter_.record_transfer_outcome(active_transfer_cand_.source_schema_id,
                                                   input.domain_id, pre_mse, transfer_ok);
       out.post_outcome_transfer_updated = true;
+      record_flow("outcome_feedback", "structural_transfer",
+                  str_fp(std::to_string(pre_mse)), str_fp(transfer_ok ? "ok" : "fail"),
+                  "e_fb_tr_" + std::to_string(step_count_), pre_mse,
+                  "post_outcome_transfer_revision", true, "normal");
     }
     if (last_executed_skill_idx_ < procedural_skills_.size()) {
       const bool skill_ok = (pre_mse < 0.25);
@@ -2982,7 +3180,16 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                                       skill_ok ? "post_outcome_verified"
                                                : "post_outcome_high_error");
       out.post_outcome_skill_updated = true;
+      record_flow("outcome_feedback", "procedural_skill_gate",
+                  str_fp(std::to_string(pre_mse)), str_fp(skill_ok ? "ok" : "fail"),
+                  "e_fb_sk_" + std::to_string(step_count_), pre_mse,
+                  "post_outcome_skill_revision", true, "normal");
     }
+  } else if (has_ext_target && input.enable_plasticity && !ec.allow(ec.feedback_to_models)) {
+    record_flow("outcome_feedback", "structural_transfer",
+                str_fp(std::to_string(pre_mse)), "blocked",
+                "e_fb_tr_" + std::to_string(step_count_), 0.0,
+                "edge_ablated", false, "edge_cut");
   }
 
   // Post-outcome scalar hypothesis scope stats & falsification tracking
