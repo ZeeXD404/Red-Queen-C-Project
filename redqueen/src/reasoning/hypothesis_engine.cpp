@@ -1732,6 +1732,213 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
            res.winning_confidence, res.epistemic_uncertainty,
            "margin=" + std::to_string(res.margin), "OK", false,
            evaluated_ev_ids, evaluated_hyp_ids);
+
+  // Explicit Conflict Detection & Evaluation step (emitted ONLY when conflict signals/artifacts exist)
+  if (cfg_.enable_conflict_handling) {
+    bool has_direct_contradiction = false;
+    bool has_conflicting_evidence = false;
+    bool has_same_evidence_diff_interp = false;
+    bool has_relational_conflict = false;
+    bool has_rejected_conflict = false;
+    bool has_active_winner_conflict = false;
+
+    std::vector<std::uint64_t> conflict_hyp_ids;
+    std::vector<std::uint64_t> conflict_ev_ids;
+    std::vector<std::string> conflict_mem_refs;
+    std::vector<std::string> conflict_vsa_refs;
+
+    for (const auto& h : hypotheses_) {
+      if (h.is_null_model) continue;
+      if (h.status == HypothesisStatus::Rejected && h.effective_contradict_n > 0.0) {
+        has_rejected_conflict = true;
+        has_direct_contradiction = true;
+        add_unique_u64(conflict_hyp_ids, h.id);
+        for (const auto& ev : h.evidence_log) {
+          if (ev.kind == EvidenceKind::Contradicting || ev.kind == EvidenceKind::Supporting) {
+            add_unique_u64(conflict_ev_ids, ev.evidence_id);
+          }
+        }
+        continue;
+      }
+      const bool h_has_con = (h.effective_contradict_n > 0.0) ||
+                             (h.status == HypothesisStatus::Contradicted) ||
+                             h.conflict_detected;
+      if (h_has_con) {
+        add_unique_u64(conflict_hyp_ids, h.id);
+        if (h.effective_support_n > 0.0 && h.effective_contradict_n > 0.0) {
+          has_conflicting_evidence = true;
+        } else {
+          has_direct_contradiction = true;
+        }
+        for (const auto& ev : h.evidence_log) {
+          if (ev.kind == EvidenceKind::Contradicting ||
+              (h.effective_support_n > 0.0 && ev.kind == EvidenceKind::Supporting)) {
+            add_unique_u64(conflict_ev_ids, ev.evidence_id);
+          }
+        }
+      }
+    }
+
+    // Check same-experience / same-signature evidence interpreted differently across hypotheses
+    for (std::size_t ia = 0; ia < hypotheses_.size(); ++ia) {
+      const auto& ha = hypotheses_[ia];
+      if (ha.is_null_model) continue;
+      for (std::size_t ib = ia + 1; ib < hypotheses_.size(); ++ib) {
+        const auto& hb = hypotheses_[ib];
+        if (hb.is_null_model) continue;
+        for (const auto& ea : ha.evidence_log) {
+          for (const auto& eb : hb.evidence_log) {
+            const bool same_exp =
+                (ea.source_experience_id != 0 && ea.source_experience_id == eb.source_experience_id);
+            const bool same_sig =
+                (ea.content_signature_hash != 0 &&
+                 ea.content_signature_hash == eb.content_signature_hash &&
+                 ea.observation.size() == eb.observation.size() &&
+                 vec_mse(ea.observation, eb.observation) < 1e-6);
+            if (!same_exp && !same_sig) continue;
+            const bool opposite_kind =
+                ((ea.kind == EvidenceKind::Supporting && eb.kind == EvidenceKind::Contradicting) ||
+                 (eb.kind == EvidenceKind::Supporting && ea.kind == EvidenceKind::Contradicting) ||
+                 (ea.kind == EvidenceKind::Supporting && eb.kind == EvidenceKind::Neutral &&
+                  eb.residual > 0.45 * cfg_.falsification_residual_thresh) ||
+                 (eb.kind == EvidenceKind::Supporting && ea.kind == EvidenceKind::Neutral &&
+                  ea.residual > 0.45 * cfg_.falsification_residual_thresh));
+            if (opposite_kind) {
+              has_same_evidence_diff_interp = true;
+              add_unique_u64(conflict_hyp_ids, ha.id);
+              add_unique_u64(conflict_hyp_ids, hb.id);
+              add_unique_u64(conflict_ev_ids, ea.evidence_id);
+              add_unique_u64(conflict_ev_ids, eb.evidence_id);
+            }
+          }
+        }
+      }
+    }
+
+    // Check conflicting memory hints
+    for (std::size_t i = 0; i < query.memory_hints.size(); ++i) {
+      const auto& ma = query.memory_hints[i];
+      if (ma.has_conflict) {
+        has_conflicting_evidence = true;
+        add_unique_str(conflict_mem_refs, ma.store_origin + ":" + ma.source_id);
+      }
+      for (std::size_t j = i + 1; j < query.memory_hints.size(); ++j) {
+        const auto& mb = query.memory_hints[j];
+        if (vec_finite(ma.observation, cfg_.obs_dim) &&
+            vec_finite(mb.observation, cfg_.obs_dim) &&
+            vec_finite(ma.outcome, cfg_.target_dim) &&
+            vec_finite(mb.outcome, cfg_.target_dim)) {
+          const double obs_d = std::sqrt(vec_mse(ma.observation, mb.observation) *
+                                         static_cast<double>(std::max<std::size_t>(1, cfg_.obs_dim)));
+          const double out_d = std::sqrt(vec_mse(ma.outcome, mb.outcome));
+          if (obs_d <= cfg_.context_match_radius * 0.5 && out_d > cfg_.falsification_residual_thresh) {
+            has_conflicting_evidence = true;
+            add_unique_str(conflict_mem_refs, ma.store_origin + ":" + ma.source_id);
+            add_unique_str(conflict_mem_refs, mb.store_origin + ":" + mb.source_id);
+          }
+        }
+      }
+    }
+
+    // Check relational link conflicts
+    for (const auto& lnk : query.relational_links) {
+      if (lnk.has_conflict) {
+        has_relational_conflict = true;
+        add_unique_str(conflict_vsa_refs, lnk.source_id + ":" + lnk.subject + "->" + lnk.object);
+      }
+    }
+    if (res.ambiguity_detected && non_null_exists && !winner.is_null_model) {
+      for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
+        if (i == best_idx) continue;
+        const auto& h = hypotheses_[i];
+        if (h.status == HypothesisStatus::Rejected || h.is_null_model) continue;
+        if (h.confidence > 0.12 &&
+            std::sqrt(vec_mse(predict_with_hypothesis(h, query.observation), res.predicted_outcome)) >
+                cfg_.falsification_residual_thresh) {
+          add_unique_u64(conflict_hyp_ids, winner.id);
+          add_unique_u64(conflict_hyp_ids, h.id);
+          has_conflicting_evidence = true;
+        }
+      }
+    }
+
+    const bool any_conflict_eval = has_direct_contradiction || has_conflicting_evidence ||
+                                   has_same_evidence_diff_interp || has_relational_conflict ||
+                                   res.conflict_detected;
+    if (any_conflict_eval) {
+      has_active_winner_conflict =
+          winner.conflict_detected ||
+          (winner.contradiction_ratio >= 0.25) ||
+          (winner.status == HypothesisStatus::Contradicted) ||
+          (res.decision == AbstentionDecision::ContradictoryEvidence) ||
+          (res.decision == AbstentionDecision::Ambiguous);
+
+      bool clean_rel_bypass = false;
+      if (has_relational_conflict && !res.explored_branches.empty()) {
+        for (const auto& br : res.explored_branches) {
+          if (br.reached_goal && !br.has_conflict && !br.hit_cycle) {
+            clean_rel_bypass = true;
+            break;
+          }
+        }
+      }
+
+      const bool conflict_resolved =
+          !has_active_winner_conflict &&
+          (res.decision == AbstentionDecision::Prediction ||
+           res.decision == AbstentionDecision::TentativePrediction) &&
+          (has_rejected_conflict || clean_rel_bypass ||
+           (winner.effective_support_n >= 2.0 && winner.contradiction_ratio < 0.15));
+
+      std::string classification;
+      if (has_same_evidence_diff_interp) {
+        classification = "same_evidence_different_interpretation";
+      } else if (has_conflicting_evidence && !has_direct_contradiction) {
+        classification = "conflicting_evidence";
+      } else if (has_conflicting_evidence && has_direct_contradiction) {
+        classification = (winner.effective_support_n > 0.0 && winner.effective_contradict_n > 0.0)
+                             ? "conflicting_evidence"
+                             : "direct_contradiction";
+      } else if (has_direct_contradiction) {
+        classification = "direct_contradiction";
+      } else {
+        classification = "relational_conflict";
+      }
+
+      std::string resolution_outcome;
+      if (conflict_resolved) {
+        resolution_outcome = has_rejected_conflict
+                                 ? "resolved_rejected_conflicted_hypothesis"
+                                 : (clean_rel_bypass ? "resolved_clean_branch_selected"
+                                                     : "resolved");
+      } else if (res.decision == AbstentionDecision::ContradictoryEvidence) {
+        resolution_outcome = "unresolved_abstained_contradictory";
+      } else if (res.decision == AbstentionDecision::Ambiguous) {
+        resolution_outcome = "unresolved_deferred_ambiguous";
+      } else {
+        resolution_outcome = "unresolved_conflict";
+      }
+
+      add_step(ReasoningOp::DetectConflict,
+               "hyps=" + std::to_string(conflict_hyp_ids.size()) +
+                   ",evs=" + std::to_string(conflict_ev_ids.size()),
+               classification + ":" + resolution_outcome,
+               res.calibrated_confidence, res.epistemic_uncertainty,
+               "class=" + classification + ";outcome=" + resolution_outcome,
+               conflict_resolved ? "OK" : "WARN",
+               false, conflict_ev_ids, conflict_hyp_ids, conflict_mem_refs, conflict_vsa_refs);
+      if (!res.trace.empty() && res.trace.back().op == ReasoningOp::DetectConflict) {
+        res.trace.back().conflict_classification = classification;
+        res.trace.back().conflict_resolution_outcome = resolution_outcome;
+      }
+      res.events.push_back({"conflict.evaluated", conflict_resolved ? "OK" : "WARN",
+                            classification, resolution_outcome,
+                            "{\"hyps\":" + std::to_string(conflict_hyp_ids.size()) +
+                                ",\"evs\":" + std::to_string(conflict_ev_ids.size()) +
+                                ",\"resolved\":" + (conflict_resolved ? "true" : "false") + "}"});
+    }
+  }
+
   add_step(ReasoningOp::EstimateUncertainty, "winner=hyp_" + std::to_string(winner.id),
            res.uncertainty.knowledge_state,
            res.calibrated_confidence, res.epistemic_uncertainty,

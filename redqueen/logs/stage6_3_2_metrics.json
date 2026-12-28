@@ -1,6 +1,6 @@
 {
   "suite": "test_stage6_3_2_closed_loop",
-  "passed": 22,
+  "passed": 28,
   "failed": 0,
   "cl01_reason_mse_sum": 0.331072,
   "cl01_baseline_mse_sum": 0.390627,

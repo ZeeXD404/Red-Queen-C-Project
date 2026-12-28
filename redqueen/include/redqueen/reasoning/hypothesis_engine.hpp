@@ -265,6 +265,8 @@ struct ReasoningStep {
   std::string execution_status = "OK";  // "OK" | "WARN" | "SKIPPED" | "ABSTAINED" | "BLOCKED"
   std::string rejection_reason;
   std::string notes;
+  std::string conflict_classification;
+  std::string conflict_resolution_outcome;
 };
 
 struct ReasoningQuery {

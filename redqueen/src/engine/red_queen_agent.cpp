@@ -661,12 +661,52 @@ void RedQueenAgent::record_procedural_skill(const math::Vector& start_obs,
   }
   ProceduralSkill sk;
   sk.id = next_skill_id_++;
+  sk.name = "auto_skill_" + std::to_string(sk.id);
   sk.rel_goal_dir = std::move(rel_goal);
   sk.rel_subgoal = std::move(rel_sub);
   sk.first_action = first_act;
   sk.expected_gain = score_gain;
   sk.usage_count = 1;
+  sk.provenance = "autonomous_subgoal";
+  sk.source_domain_id = "default";
+  sk.confidence = 0.65;
+  sk.validation_ema = 0.65;
   procedural_skills_.push_back(std::move(sk));
+}
+
+std::uint64_t RedQueenAgent::register_typed_relation(reasoning::TypedKnowledgeEdge edge) {
+  return multi_hop_kb_.add_edge(std::move(edge), &vsa_);
+}
+
+void RedQueenAgent::register_relation_schema(const reasoning::RelationTypeSchema& schema) {
+  multi_hop_kb_.register_relation_schema(schema);
+}
+
+void RedQueenAgent::register_structure_schema(reasoning::StructureGraph schema) {
+  structural_adapter_.register_schema(std::move(schema));
+}
+
+std::size_t RedQueenAgent::register_procedural_skill(ProceduralSkill skill) {
+  if (skill.id == 0 && !procedural_skills_.empty()) {
+    skill.id = next_skill_id_++;
+  } else {
+    next_skill_id_ = std::max(next_skill_id_, skill.id + 1);
+  }
+  if (skill.name.empty()) {
+    skill.name = "skill_" + std::to_string(skill.id);
+  }
+  if (procedural_skills_.size() >= 32) {
+    auto worst = std::min_element(
+        procedural_skills_.begin(), procedural_skills_.end(),
+        [](const ProceduralSkill& a, const ProceduralSkill& b) {
+          return a.validation_ema < b.validation_ema;
+        });
+    if (worst != procedural_skills_.end()) {
+      procedural_skills_.erase(worst);
+    }
+  }
+  procedural_skills_.push_back(std::move(skill));
+  return procedural_skills_.back().id;
 }
 
 void RedQueenAgent::save_active_hyp_scope() {
@@ -1820,6 +1860,83 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
   }
 
+  // Stage 4b (Stage 6.4): Typed Multi-Hop Beam Search & Structural Transfer Evaluation
+  last_skill_gate_decisions_.clear();
+  has_active_transfer_cand_ = false;
+  last_executed_skill_idx_ = std::numeric_limits<std::size_t>::max();
+
+  if (input.allow_multi_hop_reasoning &&
+      (!input.typed_relations.empty() ||
+       (!multi_hop_kb_.edges().empty() && !input.reasoning_query_subject.empty()))) {
+    reasoning::MultiHopQuery mq;
+    mq.start_node = input.reasoning_query_subject;
+    mq.target_goal = input.reasoning_query_goal;
+    mq.target_relation = input.query_relation;
+    mq.initial_state_tags = input.context_tags;
+    mq.active_constraints = input.active_constraints;
+    mq.mode = input.multi_hop_mode;
+    mq.beam_width = input.multi_hop_beam_width;
+    mq.max_depth = input.multi_hop_max_depth;
+    mq.max_expansions = input.multi_hop_max_expansions;
+    mq.ablation.enable_type_checks = input.allow_type_checks;
+    mq.ablation.enable_transitivity_checks = input.allow_transitivity_checks;
+    mq.ablation.enable_intermediate_state_tracking = input.allow_intermediate_state_tracking;
+    mq.ablation.enable_cycle_dedup = input.allow_multi_hop_cycle_dedup;
+    mq.ablation.enable_contradiction_checks = input.allow_multi_hop_contradiction_checks;
+    mq.ablation.enable_confidence_propagation = input.allow_multi_hop_confidence_propagation;
+
+    const auto mh_res = multi_hop_kb_.query(mq, input.typed_relations, &vsa_);
+    out.multi_hop_invoked = true;
+    out.multi_hop_found = mh_res.found;
+    out.multi_hop_abstained = mh_res.abstained;
+    out.multi_hop_decision = mh_res.decision;
+    out.multi_hop_conclusion = mh_res.conclusion_node;
+    out.multi_hop_composed_relation = mh_res.composed_relation;
+    out.multi_hop_confidence = mh_res.calibrated_confidence;
+    out.multi_hop_hops_used = mh_res.hops_used;
+    out.multi_hop_nodes_expanded = mh_res.nodes_expanded;
+    out.multi_hop_branches_pruned = mh_res.branches_pruned;
+    out.multi_hop_cycles_rejected = mh_res.cycles_rejected;
+    out.multi_hop_invalid_transitivity_rejected = mh_res.invalid_transitivity_rejected;
+    out.multi_hop_type_mismatch_rejected = mh_res.type_mismatch_rejected;
+    out.multi_hop_intermediate_states = mh_res.final_intermediate_state_tags;
+    out.multi_hop_provenance = mh_res.provenance_chain;
+
+    if (mh_res.contradiction_detected && rres_valid) {
+      rres.conflict_detected = true;
+      if (rres.decision == reasoning::AbstentionDecision::Prediction) {
+        rres.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
+        out.reasoning_abstained = true;
+        out.reasoning_decision = rres.decision;
+      }
+    }
+  }
+
+  if (input.allow_structural_transfer && !structural_adapter_.schemas().empty() &&
+      (input.has_target_structure || !input.typed_relations.empty())) {
+    reasoning::StructureGraph tgt_graph =
+        input.has_target_structure
+            ? input.target_structure
+            : reasoning::StructuralAdapter::extract_from_typed_edges(
+                  "transient_target", input.domain_id, input.typed_relations);
+    if (tgt_graph.domain_id.empty()) tgt_graph.domain_id = input.domain_id;
+    active_transfer_cand_ = structural_adapter_.find_best_transfer(
+        tgt_graph, input.active_constraints, input.allow_negative_transfer_guard);
+    has_active_transfer_cand_ = true;
+
+    out.structural_transfer_invoked = true;
+    out.transfer_source_schema_id = active_transfer_cand_.source_schema_id;
+    out.transfer_decision = active_transfer_cand_.decision;
+    out.transfer_validation_passed = active_transfer_cand_.validation_passed;
+    out.transfer_surface_similarity = active_transfer_cand_.metrics.surface_similarity;
+    out.transfer_structural_similarity = active_transfer_cand_.metrics.structural_similarity;
+    out.transfer_functional_equivalence = active_transfer_cand_.metrics.functional_equivalence;
+    out.transfer_causal_equivalence = active_transfer_cand_.metrics.causal_equivalence;
+    out.negative_transfer_rejected =
+        (active_transfer_cand_.decision == reasoning::TransferDecision::RejectNegativeTransfer);
+    out.transfer_rejection_reasons = active_transfer_cand_.negative_transfer_reasons;
+  }
+
   // Stage 5: ComputeBaseline (strictly target-free telemetry, adaptive rep, TD(t-1), baseline strategy & prediction)
   if (input.record_decision_trace) {
     trace.stage_sequence.push_back(static_cast<std::uint8_t>(DecisionStage::ComputeBaseline));
@@ -2618,6 +2735,100 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
   }
 
+  // Stage 6b.2 (Stage 6.4): Procedural Skill Gating before planning execution
+  if (input.allow_procedural_skill_gating && !procedural_skills_.empty() &&
+      (!input.goal_obs.empty() || !input.context_tags.empty() ||
+       !input.active_constraints.empty() || has_active_transfer_cand_)) {
+    SkillGateContext sctx;
+    sctx.current_obs = input.observation;
+    sctx.goal_obs = input.goal_obs;
+    sctx.domain_id = input.domain_id;
+    sctx.context_tags = input.context_tags;
+    sctx.active_constraints = input.active_constraints;
+    sctx.observed_intermediate_states = out.multi_hop_intermediate_states;
+    sctx.available_budget = input.available_skill_budget;
+    sctx.epistemic_uncertainty =
+        out.reasoning_invoked ? out.reasoning_epistemic_uncertainty : out.epistemic_uncertainty;
+    sctx.has_transfer_candidate = has_active_transfer_cand_;
+    if (has_active_transfer_cand_) {
+      sctx.transfer_candidate = active_transfer_cand_;
+    }
+
+    double best_exec_score = -1.0;
+    std::size_t best_exec_idx = std::numeric_limits<std::size_t>::max();
+    SkillGateDecision best_overall;
+    bool has_best_overall = false;
+
+    for (std::size_t si = 0; si < procedural_skills_.size(); ++si) {
+      SkillGateDecision gd = evaluate_skill_gate(procedural_skills_[si], sctx);
+      ++out.skills_evaluated;
+      switch (gd.outcome) {
+        case SkillGateOutcome::Approve:
+          ++out.skills_approved;
+          break;
+        case SkillGateOutcome::Adapt:
+          ++out.skills_adapted;
+          break;
+        case SkillGateOutcome::Defer:
+          ++out.skills_deferred;
+          break;
+        case SkillGateOutcome::Reject:
+          ++out.skills_rejected;
+          break;
+        case SkillGateOutcome::RequestMoreInformation:
+          ++out.skills_requested_info;
+          break;
+      }
+      if (gd.executable && gd.score > best_exec_score) {
+        best_exec_score = gd.score;
+        best_exec_idx = si;
+      }
+      if (!has_best_overall ||
+          (gd.executable && !best_overall.executable) ||
+          (gd.executable == best_overall.executable && gd.score > best_overall.score)) {
+        best_overall = gd;
+        has_best_overall = true;
+      }
+      last_skill_gate_decisions_.push_back(std::move(gd));
+    }
+
+    if (has_best_overall) {
+      out.skill_gate_invoked = true;
+      if (best_exec_idx < procedural_skills_.size()) {
+        const auto& chosen_dec = last_skill_gate_decisions_[best_exec_idx];
+        out.skill_gate_outcome = chosen_dec.outcome;
+        out.selected_skill_id = chosen_dec.skill_id;
+        out.selected_skill_name = chosen_dec.skill_name;
+        out.skill_gate_reason = chosen_dec.reason;
+        last_executed_skill_idx_ = best_exec_idx;
+
+        // Only executable (Approve / Adapt) skills can seed planning subgoals or actions!
+        if (!input.goal_obs.empty() && out.planned_action.empty() &&
+            !chosen_dec.adapted_first_action.empty() &&
+            chosen_dec.adapted_first_action.size() == cfg_.action_dim) {
+          out.planned_action = chosen_dec.adapted_first_action;
+        }
+        if (!input.goal_obs.empty() && !has_active_subgoal_ &&
+            chosen_dec.adapted_rel_subgoal.size() == cfg_.obs_dim) {
+          math::Vector sg(cfg_.obs_dim, 0.0);
+          for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
+            sg[d] = input.observation[d] + chosen_dec.adapted_rel_subgoal[d];
+          }
+          out.autonomous_subgoal_active = true;
+          out.active_subgoal = std::move(sg);
+        }
+      } else {
+        out.skill_gate_outcome = best_overall.outcome;
+        out.selected_skill_id = best_overall.skill_id;
+        out.selected_skill_name = best_overall.skill_name;
+        out.skill_gate_reason = best_overall.reason;
+        if (best_overall.outcome == SkillGateOutcome::RequestMoreInformation) {
+          out.info_requested = true;
+        }
+      }
+    }
+  }
+
   // Stage 6c: Lock Pre-Outcome Prediction, Strategy & Action (Safe Deferral Scaling Applied Before Outcome!)
   out.baseline_action = out.planned_action;
   if (out.action_deferred && !out.planned_action.empty()) {
@@ -2737,6 +2948,26 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                           ev.status, ev.subject, ev.reason, ev.payload_json, "",
                           diag::EvidenceOrigin::Observed);
       }
+    }
+  }
+
+  // Stage 7b (Stage 6.4): Post-outcome transfer & skill validation updates (zero future-target leakage)
+  if (has_ext_target && input.enable_plasticity) {
+    if (has_active_transfer_cand_ && !active_transfer_cand_.source_schema_id.empty() &&
+        (active_transfer_cand_.decision == reasoning::TransferDecision::Apply ||
+         active_transfer_cand_.decision == reasoning::TransferDecision::Adapt)) {
+      const bool transfer_ok = (pre_mse < 0.25);
+      structural_adapter_.record_transfer_outcome(active_transfer_cand_.source_schema_id,
+                                                  input.domain_id, pre_mse, transfer_ok);
+      out.post_outcome_transfer_updated = true;
+    }
+    if (last_executed_skill_idx_ < procedural_skills_.size()) {
+      const bool skill_ok = (pre_mse < 0.25);
+      record_skill_validation_outcome(procedural_skills_[last_executed_skill_idx_], step_count_,
+                                      input.domain_id, skill_ok, pre_mse,
+                                      skill_ok ? "post_outcome_verified"
+                                               : "post_outcome_high_error");
+      out.post_outcome_skill_updated = true;
     }
   }
 
@@ -3468,6 +3699,31 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                          [&](std::uint64_t id) { return !hyp_engine_.has_evidence(id); }),
           st.evidence_ids.end());
     }
+    trace.multi_hop_invoked = out.multi_hop_invoked;
+    trace.multi_hop_found = out.multi_hop_found;
+    trace.multi_hop_abstained = out.multi_hop_abstained;
+    trace.multi_hop_conclusion = out.multi_hop_conclusion;
+    trace.multi_hop_composed_relation = out.multi_hop_composed_relation;
+    trace.multi_hop_confidence = out.multi_hop_confidence;
+    trace.multi_hop_hops_used = out.multi_hop_hops_used;
+    trace.multi_hop_intermediate_states = out.multi_hop_intermediate_states;
+    trace.multi_hop_provenance = out.multi_hop_provenance;
+    trace.structural_transfer_invoked = out.structural_transfer_invoked;
+    trace.transfer_source_schema_id = out.transfer_source_schema_id;
+    trace.transfer_decision = out.transfer_decision;
+    trace.transfer_validation_passed = out.transfer_validation_passed;
+    trace.transfer_surface_similarity = out.transfer_surface_similarity;
+    trace.transfer_structural_similarity = out.transfer_structural_similarity;
+    trace.transfer_functional_equivalence = out.transfer_functional_equivalence;
+    trace.transfer_causal_equivalence = out.transfer_causal_equivalence;
+    trace.negative_transfer_rejected = out.negative_transfer_rejected;
+    trace.skill_gate_invoked = out.skill_gate_invoked;
+    trace.skill_gate_outcome = out.skill_gate_outcome;
+    trace.selected_skill_id = out.selected_skill_id;
+    trace.selected_skill_name = out.selected_skill_name;
+    trace.skill_gate_reason = out.skill_gate_reason;
+    trace.post_outcome_transfer_updated = out.post_outcome_transfer_updated;
+    trace.post_outcome_skill_updated = out.post_outcome_skill_updated;
     last_decision_trace_ = trace;
     out.decision_trace = std::move(trace);
   }
@@ -4777,8 +5033,23 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     return true;
   };
 
+  // Gate procedural skills before allowing them to seed subgoal planning
+  std::vector<const ProceduralSkill*> gated_skills;
+  if (!procedural_skills_.empty()) {
+    SkillGateContext sctx;
+    sctx.current_obs = current_obs;
+    sctx.goal_obs = final_goal;
+    sctx.domain_id = "default";
+    sctx.epistemic_uncertainty = world_model_.epistemic_novelty(current_obs);
+    for (const auto& sk : procedural_skills_) {
+      const auto gd = evaluate_skill_gate(sk, sctx);
+      if (gd.executable) {
+        gated_skills.push_back(&sk);
+      }
+    }
+  }
   const std::size_t graph_slots = std::min<std::size_t>(6, graph_seeds.size());
-  const std::size_t skill_slots = std::min<std::size_t>(4, procedural_skills_.size());
+  const std::size_t skill_slots = std::min<std::size_t>(4, gated_skills.size());
   const std::size_t concept_slots = std::min<std::size_t>(10, ranked_concepts.size());
   for (int iter = 0; iter < kIters; ++iter) {
     for (std::size_t c = 0; c < kSubPop; ++c) {
@@ -4787,8 +5058,8 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
         // Seed directly from domain-agnostic Episodic Transition Topology Graph shortest path!
         wp = graph_seeds[c];
       } else if (iter == 0 && c < graph_slots + skill_slots) {
-        // Seed from learned procedural macro skills shifted relative to current_obs
-        const auto& sk = procedural_skills_[c - graph_slots];
+        // Seed ONLY from gate-approved/adapted procedural macro skills shifted relative to current_obs
+        const auto& sk = *gated_skills[c - graph_slots];
         for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
           wp[d] = std::clamp(current_obs[d] + sk.rel_subgoal[d], eff_min[d], eff_max[d]);
         }

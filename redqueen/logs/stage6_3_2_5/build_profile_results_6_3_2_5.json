@@ -1,0 +1,386 @@
+{
+  "timestamp_utc": "2026-12-28T15:42:43.553540+00:00",
+  "source_fingerprint": "b928841dd81f58e0517ac61bb907fbb45a9802db3600c33f3191fb69ed3d5c3a",
+  "source_files": 79,
+  "build_fingerprint": "72b187514315e8733bfb3b9d3c0d38488f201e098babcf961f4bf2b93f7ce6ae",
+  "core_tu_count": 17,
+  "target": "build/bin/test_stage6_3_2_closed_loop",
+  "01_clean_build": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 44.692,
+    "cpu_user_sec": 125.14,
+    "cpu_sys_sec": 2.05,
+    "peak_rss_kb": 511096,
+    "compiled_count": 18,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "g++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c tests/test_stage6_3_2_closed_loop.cpp -o build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/engine/red_queen_agent.cpp -o build/rel_avx2/obj/engine/red_queen_agent.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/reasoning/math_processor.cpp -o build/rel_avx2/obj/reasoning/math_processor.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/simulation/world_model.cpp -o build/rel_avx2/obj/simulation/world_model.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/diag/diagnostics.cpp -o build/rel_avx2/obj/diag/diagnostics.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/reasoning/mechanism_synthesizer.cpp -o build/rel_avx2/obj/reasoning/mechanism_synthesizer.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/control/cognitive_controller.cpp -o build/re"
+  },
+  "02_noop_rebuild": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 0.104,
+    "cpu_user_sec": 0.08,
+    "cpu_sys_sec": 0.04,
+    "peak_rss_kb": 27796,
+    "compiled_count": 0,
+    "compiled_files": [],
+    "linked_targets": [],
+    "stdout_excerpt": ""
+  },
+  "03_one_cpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 4.345,
+    "cpu_user_sec": 4.12,
+    "cpu_sys_sec": 0.18,
+    "peak_rss_kb": 199600,
+    "compiled_count": 1,
+    "compiled_files": [
+      "src/learning/continual_learning.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "make: Warning: File 'src/learning/continual_learning.cpp' has modification time 1.9 s in the future\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/learning/continual_learning.cpp -o build/rel_avx2/obj/learning/continual_learning.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o build/rel_avx2/obj/engine/red_queen_agent.o build/rel_avx2/obj/reasoning/math_processor.o build/rel_avx2/obj/simulation/world_model.o build/rel_avx2/obj/diag/diagnostics.o build/rel_avx2/obj/reasoning/mechanism_synthesizer.o build/rel_avx2/obj/control/cognitive_controller.o build/rel_avx2/obj/diag/replay.o build/rel_avx2/obj/memory/associative_memory.o build/rel_avx2/obj/reasoning/vsa_reasoning.o build/rel_avx2/obj/reasoning/hypothesis_engine.o build/rel_avx2/obj/diag/state_inspector.o build/rel_avx2/obj/neural/cfc_cell.o build/rel_avx2/obj/neural/predictive_coding.o build/rel_avx2/obj/neural/eprop_rnn.o build/rel_avx2/obj/memory/working_memory.o build/rel_avx2/obj/learning/continual_learning.o build/rel_avx2/obj/math/linalg.o -o build/bin/test_stage6_3_2_closed_loop  \nmake: warning:  Clock skew detected.  Your build may be incomplete.\n"
+  },
+  "04_one_hpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 25.72,
+    "cpu_user_sec": 53.15,
+    "cpu_sys_sec": 0.88,
+    "peak_rss_kb": 510296,
+    "compiled_count": 5,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/diag/replay.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "make: Warning: File 'include/redqueen/reasoning/hypothesis_engine.hpp' has modification time 1.9 s in the future\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c tests/test_stage6_3_2_closed_loop.cpp -o build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/engine/red_queen_agent.cpp -o build/rel_avx2/obj/engine/red_queen_agent.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/diag/replay.cpp -o build/rel_avx2/obj/diag/replay.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/reasoning/hypothesis_engine.cpp -o build/rel_avx2/obj/reasoning/hypothesis_engine.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/diag/state_inspector.cpp -o build/rel_avx2/obj/diag/state_inspector.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o build/rel_avx2/obj/engine/red_queen_agent.o build/rel_avx2/obj/reasoning/math_processor.o build/rel_avx2/obj/simulation/world_model.o build/rel_avx2/obj/diag/diagnostics.o build/rel_avx2/obj/reas"
+  },
+  "05_flags_changed": {
+    "cmd": "make -j3 EXTRA_CXXFLAGS=-DRQ_FLAG_REBUILD_TEST=1 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 44.966,
+    "cpu_user_sec": 126.16,
+    "cpu_sys_sec": 1.85,
+    "peak_rss_kb": 510716,
+    "compiled_count": 18,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "g++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c tests/test_stage6_3_2_closed_loop.cpp -o build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c src/engine/red_queen_agent.cpp -o build/rel_avx2/obj/engine/red_queen_agent.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c src/reasoning/math_processor.cpp -o build/rel_avx2/obj/reasoning/math_processor.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c src/simulation/world_model.cpp -o build/rel_avx2/obj/simulation/world_model.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c src/diag/diagnostics.cpp -o build/rel_avx2/obj/diag/diagnostics.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1 -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude -DRQ_FLAG_REBUILD_TEST=1\"' -c src/reasoning/mechanism_synthesizer.cpp -o build/rel_avx2/obj/re"
+  },
+  "05b_flags_restored": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 43.758,
+    "cpu_user_sec": 122.27,
+    "cpu_sys_sec": 1.85,
+    "peak_rss_kb": 510812,
+    "compiled_count": 18,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "g++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c tests/test_stage6_3_2_closed_loop.cpp -o build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/engine/red_queen_agent.cpp -o build/rel_avx2/obj/engine/red_queen_agent.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/reasoning/math_processor.cpp -o build/rel_avx2/obj/reasoning/math_processor.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/simulation/world_model.cpp -o build/rel_avx2/obj/simulation/world_model.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/diag/diagnostics.cpp -o build/rel_avx2/obj/diag/diagnostics.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/reasoning/mechanism_synthesizer.cpp -o build/rel_avx2/obj/reasoning/mechanism_synthesizer.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c src/control/cognitive_controller.cpp -o build/re"
+  },
+  "06_test_cpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 7.267,
+    "cpu_user_sec": 6.93,
+    "cpu_sys_sec": 0.22,
+    "peak_rss_kb": 339940,
+    "compiled_count": 1,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ],
+    "stdout_excerpt": "make: Warning: File 'tests/test_stage6_3_2_closed_loop.cpp' has modification time 1.9 s in the future\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' -c tests/test_stage6_3_2_closed_loop.cpp -o build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o\ng++ -std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude  -MMD -MP -DRQ_COMPILER_FLAGS='\"-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude \"' build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o build/rel_avx2/obj/engine/red_queen_agent.o build/rel_avx2/obj/reasoning/math_processor.o build/rel_avx2/obj/simulation/world_model.o build/rel_avx2/obj/diag/diagnostics.o build/rel_avx2/obj/reasoning/mechanism_synthesizer.o build/rel_avx2/obj/control/cognitive_controller.o build/rel_avx2/obj/diag/replay.o build/rel_avx2/obj/memory/associative_memory.o build/rel_avx2/obj/reasoning/vsa_reasoning.o build/rel_avx2/obj/reasoning/hypothesis_engine.o build/rel_avx2/obj/diag/state_inspector.o build/rel_avx2/obj/neural/cfc_cell.o build/rel_avx2/obj/neural/predictive_coding.o build/rel_avx2/obj/neural/eprop_rnn.o build/rel_avx2/obj/memory/working_memory.o build/rel_avx2/obj/learning/continual_learning.o build/rel_avx2/obj/math/linalg.o -o build/bin/test_stage6_3_2_closed_loop  \nmake: warning:  Clock skew detected.  Your build may be incomplete.\n"
+  },
+  "07_per_tu_timings": [
+    {
+      "src": "src/engine/red_queen_agent.cpp",
+      "wall_sec": 20.316,
+      "cpu_user_sec": 19.77,
+      "cpu_sys_sec": 0.24,
+      "peak_rss_kb": 510308,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/math_processor.cpp",
+      "wall_sec": 8.616,
+      "cpu_user_sec": 8.27,
+      "cpu_sys_sec": 0.2,
+      "peak_rss_kb": 308628,
+      "exit_code": 0
+    },
+    {
+      "src": "src/simulation/world_model.cpp",
+      "wall_sec": 7.691,
+      "cpu_user_sec": 7.47,
+      "cpu_sys_sec": 0.11,
+      "peak_rss_kb": 273492,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/hypothesis_engine.cpp",
+      "wall_sec": 7.545,
+      "cpu_user_sec": 7.33,
+      "cpu_sys_sec": 0.08,
+      "peak_rss_kb": 299428,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/diagnostics.cpp",
+      "wall_sec": 6.059,
+      "cpu_user_sec": 5.79,
+      "cpu_sys_sec": 0.21,
+      "peak_rss_kb": 283784,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/mechanism_synthesizer.cpp",
+      "wall_sec": 6.014,
+      "cpu_user_sec": 5.83,
+      "cpu_sys_sec": 0.1,
+      "peak_rss_kb": 256860,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/replay.cpp",
+      "wall_sec": 5.546,
+      "cpu_user_sec": 5.38,
+      "cpu_sys_sec": 0.08,
+      "peak_rss_kb": 316064,
+      "exit_code": 0
+    },
+    {
+      "src": "src/control/cognitive_controller.cpp",
+      "wall_sec": 4.522,
+      "cpu_user_sec": 4.38,
+      "cpu_sys_sec": 0.07,
+      "peak_rss_kb": 213104,
+      "exit_code": 0
+    },
+    {
+      "src": "src/memory/associative_memory.cpp",
+      "wall_sec": 4.127,
+      "cpu_user_sec": 3.99,
+      "cpu_sys_sec": 0.08,
+      "peak_rss_kb": 219780,
+      "exit_code": 0
+    },
+    {
+      "src": "src/learning/continual_learning.cpp",
+      "wall_sec": 4.064,
+      "cpu_user_sec": 3.91,
+      "cpu_sys_sec": 0.1,
+      "peak_rss_kb": 199612,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/cfc_cell.cpp",
+      "wall_sec": 3.836,
+      "cpu_user_sec": 3.65,
+      "cpu_sys_sec": 0.14,
+      "peak_rss_kb": 196804,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/state_inspector.cpp",
+      "wall_sec": 3.727,
+      "cpu_user_sec": 3.58,
+      "cpu_sys_sec": 0.09,
+      "peak_rss_kb": 264204,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/vsa_reasoning.cpp",
+      "wall_sec": 3.228,
+      "cpu_user_sec": 3.11,
+      "cpu_sys_sec": 0.08,
+      "peak_rss_kb": 203316,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/predictive_coding.cpp",
+      "wall_sec": 3.098,
+      "cpu_user_sec": 2.93,
+      "cpu_sys_sec": 0.12,
+      "peak_rss_kb": 182704,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/eprop_rnn.cpp",
+      "wall_sec": 2.716,
+      "cpu_user_sec": 2.57,
+      "cpu_sys_sec": 0.1,
+      "peak_rss_kb": 174872,
+      "exit_code": 0
+    },
+    {
+      "src": "src/math/linalg.cpp",
+      "wall_sec": 2.673,
+      "cpu_user_sec": 2.5,
+      "cpu_sys_sec": 0.12,
+      "peak_rss_kb": 283604,
+      "exit_code": 0
+    },
+    {
+      "src": "src/memory/working_memory.cpp",
+      "wall_sec": 2.15,
+      "cpu_user_sec": 1.97,
+      "cpu_sys_sec": 0.16,
+      "peak_rss_kb": 161372,
+      "exit_code": 0
+    }
+  ],
+  "checks": {
+    "clean_compiled_all": true,
+    "noop_compiled_0": true,
+    "one_cpp_compiled_1": true,
+    "one_hpp_rebuilt_subset": true,
+    "flags_rebuilt_all": true,
+    "test_cpp_compiled_only_test": true
+  },
+  "all_checks_passed": true
+}

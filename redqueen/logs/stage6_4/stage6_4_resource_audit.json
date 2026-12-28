@@ -1,0 +1,11 @@
+{
+  "suite": "stage6_4_resource_audit",
+  "total_arms": 9,
+  "total_scenarios_per_arm": 15,
+  "seeds_per_arm": 5,
+  "total_wall_ms": 49339.019529,
+  "max_nodes_expanded_single_query": 14,
+  "full_arm_pass_rate": 1.000000,
+  "full_arm_2hop_accuracy": 1.000000,
+  "full_arm_3_4hop_accuracy": 1.000000
+}

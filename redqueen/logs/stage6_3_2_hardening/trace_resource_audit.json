@@ -24,33 +24,33 @@
       "all_15_valid": false
     },
     "snapshot": {
-        "cycle_id": 23,
-        "observation_id": 23,
+        "cycle_id": 24,
+        "observation_id": 24,
         "winning_hypothesis_id": 2,
-        "pending_prediction_id": 23,
+        "pending_prediction_id": 24,
         "memory_refs_count": 1,
         "vsa_refs_count": 1,
-        "evidence_refs_count": 0,
+        "evidence_refs_count": 2,
         "outcome_evidence_refs_count": 3,
         "reasoning_steps_count": 7,
         "knowledge_state": "InsufficientEvidence",
-        "baseline_decision": "strat=1",
-        "final_decision": "strat=1",
-        "decision_changed": true,
+        "baseline_decision": "strat=0",
+        "final_decision": "strat=0",
+        "decision_changed": false,
         "decision_change_reason": "cold_start_info_request",
-        "outcome_ref": "env_step_23",
-        "pre_outcome_prediction_error": 0.849417,
-        "prediction_error": 0.835129,
-        "hypothesis_revisions_after": 1,
+        "outcome_ref": "env_step_24",
+        "pre_outcome_prediction_error": 0.749581,
+        "prediction_error": 0.743982,
+        "hypothesis_revisions_after": 0,
         "target_leakage_detected": false
       }
   },
   "resource_horizon_400_steps": [
-    {"step":50,"tracked_bytes":394176,"os_rss_kb":9892,"hyp_count":2,"ev_total":96,"pending_count":50,"dyn_obj_count":9,"cl_records":50,"step_ms":12.9629},
-    {"step":100,"tracked_bytes":464768,"os_rss_kb":10024,"hyp_count":2,"ev_total":96,"pending_count":64,"dyn_obj_count":17,"cl_records":100,"step_ms":13.7567},
-    {"step":200,"tracked_bytes":592640,"os_rss_kb":10160,"hyp_count":3,"ev_total":97,"pending_count":64,"dyn_obj_count":34,"cl_records":200,"step_ms":12.9097},
-    {"step":300,"tracked_bytes":722752,"os_rss_kb":10740,"hyp_count":6,"ev_total":199,"pending_count":64,"dyn_obj_count":50,"cl_records":300,"step_ms":13.8703},
-    {"step":400,"tracked_bytes":805120,"os_rss_kb":10876,"hyp_count":7,"ev_total":204,"pending_count":64,"dyn_obj_count":64,"cl_records":384,"step_ms":14.0892}
+    {"step":50,"tracked_bytes":394176,"os_rss_kb":8184,"hyp_count":2,"ev_total":96,"pending_count":50,"dyn_obj_count":9,"cl_records":50,"step_ms":10.6742},
+    {"step":100,"tracked_bytes":464768,"os_rss_kb":8184,"hyp_count":2,"ev_total":96,"pending_count":64,"dyn_obj_count":17,"cl_records":100,"step_ms":13.3748},
+    {"step":200,"tracked_bytes":592640,"os_rss_kb":8456,"hyp_count":3,"ev_total":97,"pending_count":64,"dyn_obj_count":34,"cl_records":200,"step_ms":17.1692},
+    {"step":300,"tracked_bytes":722752,"os_rss_kb":9040,"hyp_count":6,"ev_total":199,"pending_count":64,"dyn_obj_count":50,"cl_records":300,"step_ms":17.6518},
+    {"step":400,"tracked_bytes":805120,"os_rss_kb":9156,"hyp_count":7,"ev_total":204,"pending_count":64,"dyn_obj_count":64,"cl_records":384,"step_ms":13.6931}
   ],
   "container_bounds": {
     "hyp_bounded_le_16": true,
@@ -59,15 +59,15 @@
   },
   "diagnostic_side_effects": {
     "off_vs_trace_bitwise_equal": true,
-    "time_off_60steps_ms": 8863.2555,
-    "time_trace_60steps_ms": 8650.5571,
-    "overhead_pct": -2.3998,
-    "events_emitted": 1402
+    "time_off_60steps_ms": 8439.8726,
+    "time_trace_60steps_ms": 8180.6513,
+    "overhead_pct": -3.0714,
+    "events_emitted": 1512
   },
   "decision_trace_flag_overhead": {
     "off_vs_on_bitwise_equal": true,
-    "time_flag_off_60steps_ms": 29.5752,
-    "time_flag_on_60steps_ms": 30.6348,
-    "overhead_pct": 3.5830
+    "time_flag_off_60steps_ms": 26.9007,
+    "time_flag_on_60steps_ms": 28.6935,
+    "overhead_pct": 6.6643
   }
 }

@@ -10,8 +10,11 @@
 #include "redqueen/neural/cfc_cell.hpp"
 #include "redqueen/neural/eprop_rnn.hpp"
 #include "redqueen/neural/predictive_coding.hpp"
+#include "redqueen/engine/procedural_gating.hpp"
 #include "redqueen/reasoning/hypothesis_engine.hpp"
 #include "redqueen/reasoning/math_processor.hpp"
+#include "redqueen/reasoning/multi_hop_reasoner.hpp"
+#include "redqueen/reasoning/structural_transfer.hpp"
 #include "redqueen/reasoning/vsa_reasoning.hpp"
 #include "redqueen/simulation/world_model.hpp"
 
@@ -146,14 +149,7 @@ struct AgentMechanismRecord {
   std::size_t prune_count = 0;
 };
 
-struct ProceduralSkill {
-  std::size_t id = 0;
-  math::Vector rel_goal_dir;     // goal - start observation delta
-  math::Vector rel_subgoal;      // chosen_subgoal - start observation delta
-  math::Vector first_action;     // initial action seed
-  double expected_gain = 0.0;
-  std::size_t usage_count = 0;
-};
+// ProceduralSkill definition is provided by redqueen/engine/procedural_gating.hpp
 
 struct ActiveHypothesis {
   HypothesisKind kind = HypothesisKind::NeuralPredictive;
@@ -233,6 +229,28 @@ struct DeliberationInput {
   double safe_abstention_action_scale = 0.25;
   double reasoning_prediction_max_weight = 0.85;
   bool record_decision_trace = true;
+  // Stage 6.4: Typed Multi-Hop Reasoning, Structural Transfer & Procedural Skill Gating
+  std::string domain_id = "default";
+  std::vector<std::string> context_tags;
+  std::vector<std::string> active_constraints;
+  std::vector<reasoning::TypedKnowledgeEdge> typed_relations;
+  bool has_target_structure = false;
+  reasoning::StructureGraph target_structure;
+  reasoning::MultiHopSearchMode multi_hop_mode = reasoning::MultiHopSearchMode::BeamSearch;
+  std::size_t multi_hop_beam_width = 5;
+  std::size_t multi_hop_max_depth = 5;
+  std::size_t multi_hop_max_expansions = 48;
+  bool allow_multi_hop_reasoning = true;
+  bool allow_structural_transfer = true;
+  bool allow_procedural_skill_gating = true;
+  bool allow_negative_transfer_guard = true;
+  bool allow_transitivity_checks = true;
+  bool allow_type_checks = true;
+  bool allow_intermediate_state_tracking = true;
+  bool allow_multi_hop_cycle_dedup = true;
+  bool allow_multi_hop_contradiction_checks = true;
+  bool allow_multi_hop_confidence_propagation = true;
+  double available_skill_budget = 1.0;
 };
 
 enum class DecisionStage : std::uint8_t {
@@ -300,6 +318,37 @@ struct DecisionTrace {
   bool hypothesis_revised_from_outcome = false;
   bool target_leakage_detected = false;
   std::vector<reasoning::ReasoningStep> reasoning_steps;
+
+  // Stage 6.4 Closed-Loop Trace Fields
+  bool multi_hop_invoked = false;
+  bool multi_hop_found = false;
+  bool multi_hop_abstained = false;
+  std::string multi_hop_conclusion;
+  std::string multi_hop_composed_relation;
+  double multi_hop_confidence = 0.0;
+  std::size_t multi_hop_hops_used = 0;
+  std::vector<std::string> multi_hop_intermediate_states;
+  std::vector<std::string> multi_hop_provenance;
+
+  bool structural_transfer_invoked = false;
+  std::string transfer_source_schema_id;
+  reasoning::TransferDecision transfer_decision =
+      reasoning::TransferDecision::DeferInsufficientStructuralMatch;
+  bool transfer_validation_passed = false;
+  double transfer_surface_similarity = 0.0;
+  double transfer_structural_similarity = 0.0;
+  double transfer_functional_equivalence = 0.0;
+  double transfer_causal_equivalence = 0.0;
+  bool negative_transfer_rejected = false;
+
+  bool skill_gate_invoked = false;
+  SkillGateOutcome skill_gate_outcome = SkillGateOutcome::Defer;
+  std::size_t selected_skill_id = 0;
+  std::string selected_skill_name;
+  std::string skill_gate_reason;
+
+  bool post_outcome_transfer_updated = false;
+  bool post_outcome_skill_updated = false;
 };
 
 struct CognitiveCycleResult {
@@ -426,6 +475,51 @@ struct DeliberationResult {
   double resolved_prediction_mse = -1.0;
   std::size_t reasoning_outcome_revisions = 0;
   DecisionTrace decision_trace;
+
+  // Stage 6.4 Multi-Hop, Structural Transfer & Procedural Skill Gating Telemetry
+  bool multi_hop_invoked = false;
+  bool multi_hop_found = false;
+  bool multi_hop_abstained = false;
+  reasoning::AbstentionDecision multi_hop_decision =
+      reasoning::AbstentionDecision::InsufficientEvidence;
+  std::string multi_hop_conclusion;
+  std::string multi_hop_composed_relation;
+  double multi_hop_confidence = 0.0;
+  std::size_t multi_hop_hops_used = 0;
+  std::size_t multi_hop_nodes_expanded = 0;
+  std::size_t multi_hop_branches_pruned = 0;
+  std::size_t multi_hop_cycles_rejected = 0;
+  std::size_t multi_hop_invalid_transitivity_rejected = 0;
+  std::size_t multi_hop_type_mismatch_rejected = 0;
+  std::vector<std::string> multi_hop_intermediate_states;
+  std::vector<std::string> multi_hop_provenance;
+
+  bool structural_transfer_invoked = false;
+  std::string transfer_source_schema_id;
+  reasoning::TransferDecision transfer_decision =
+      reasoning::TransferDecision::DeferInsufficientStructuralMatch;
+  bool transfer_validation_passed = false;
+  double transfer_surface_similarity = 0.0;
+  double transfer_structural_similarity = 0.0;
+  double transfer_functional_equivalence = 0.0;
+  double transfer_causal_equivalence = 0.0;
+  bool negative_transfer_rejected = false;
+  std::vector<std::string> transfer_rejection_reasons;
+
+  bool skill_gate_invoked = false;
+  SkillGateOutcome skill_gate_outcome = SkillGateOutcome::Defer;
+  std::size_t selected_skill_id = 0;
+  std::string selected_skill_name;
+  std::string skill_gate_reason;
+  std::size_t skills_evaluated = 0;
+  std::size_t skills_approved = 0;
+  std::size_t skills_adapted = 0;
+  std::size_t skills_deferred = 0;
+  std::size_t skills_rejected = 0;
+  std::size_t skills_requested_info = 0;
+
+  bool post_outcome_transfer_updated = false;
+  bool post_outcome_skill_updated = false;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -533,6 +627,17 @@ class RedQueenAgent {
   const control::DynamicCognitiveGraph& cognitive_graph() const noexcept { return cognitive_graph_; }
   control::DynamicCognitiveGraph& cognitive_graph() noexcept { return cognitive_graph_; }
   const std::vector<ProceduralSkill>& procedural_skills() const noexcept { return procedural_skills_; }
+  std::uint64_t register_typed_relation(reasoning::TypedKnowledgeEdge edge);
+  void register_relation_schema(const reasoning::RelationTypeSchema& schema);
+  void register_structure_schema(reasoning::StructureGraph schema);
+  std::size_t register_procedural_skill(ProceduralSkill skill);
+  reasoning::MultiHopReasoner& multi_hop_reasoner() noexcept { return multi_hop_kb_; }
+  const reasoning::MultiHopReasoner& multi_hop_reasoner() const noexcept { return multi_hop_kb_; }
+  reasoning::StructuralAdapter& structural_adapter() noexcept { return structural_adapter_; }
+  const reasoning::StructuralAdapter& structural_adapter() const noexcept { return structural_adapter_; }
+  const std::vector<SkillGateDecision>& last_skill_gate_decisions() const noexcept {
+    return last_skill_gate_decisions_;
+  }
   const LearningObjective& last_objective() const noexcept { return last_objective_; }
   const std::vector<DynamicObjective>& dynamic_objectives() const noexcept { return dynamic_objectives_; }
   const std::vector<AgentMechanismRecord>& agent_mechanism_records() const noexcept {
@@ -782,6 +887,12 @@ class RedQueenAgent {
   math::Vector last_reasoned_obs_;
   bool has_last_reasoned_obs_ = false;
   std::uint64_t next_auto_exp_id_ = 1;
+  reasoning::MultiHopReasoner multi_hop_kb_;
+  reasoning::StructuralAdapter structural_adapter_;
+  std::vector<SkillGateDecision> last_skill_gate_decisions_;
+  bool has_active_transfer_cand_ = false;
+  reasoning::TransferCandidate active_transfer_cand_;
+  std::size_t last_executed_skill_idx_ = std::numeric_limits<std::size_t>::max();
   diag::DiagnosticSession* diag_ = nullptr;
 };
 

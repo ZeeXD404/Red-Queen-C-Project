@@ -94,7 +94,7 @@ std::string resolve_logs_dir() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
   // Part A: Verify all 15 required DecisionTrace links on a populated closed-loop cycle
   bool all_15_valid = false;
   int links_present = 0;
@@ -108,33 +108,46 @@ int main() {
     ag.register_relation_with_meta("alpha", "implies", "beta", 0.95, "exp");
     ag.bind_symbol_effect("beta", make_vec({0.5, -0.3, 0.2, 0.4}));
 
+    auto scale_vec = [](const Vector& v, double s) {
+      Vector out = v;
+      for (double& x : out.span()) x *= s;
+      return out;
+    };
+
     for (int i = 0; i < 22; ++i) {
       const double t = 0.25 * static_cast<double>(i);
       Vector obs = make_vec({std::sin(t), std::cos(0.7 * t), 0.6 * std::sin(1.3 * t + 0.4),
                              0.5 * std::cos(0.5 * t - 0.3)});
+      Vector tgt = scale_vec(rule_A(obs), 3.0);
       DeliberationInput in;
       in.observation = obs;
-      in.target = rule_A(obs);
+      in.target = tgt;
       in.goal_obs = make_vec({0.8, 0.2, -0.2, 0.4});
       in.query_subject = "alpha";
       in.query_relation = "implies";
       in.reasoning_query_subject = "alpha";
       in.reasoning_query_goal = "beta";
-      ag.store_working_memory_context(obs, rule_A(obs), 1.0, 1.2, 0.9);
+      ag.store_working_memory_context(obs, tgt, 1.0, 1.2, 0.9);
       ag.deliberate_step(in);
     }
 
-    // Trigger shift step so revision/error fields are populated cleanly too
-    Vector probe = make_vec({0.45, -0.35, 0.55, -0.25});
-    DeliberationInput q;
-    q.observation = probe;
-    q.target = rule_B(probe);
-    q.goal_obs = make_vec({0.9, 0.1, -0.3, 0.5});
-    q.query_subject = "alpha";
-    q.query_relation = "implies";
-    q.reasoning_query_subject = "alpha";
-    q.reasoning_query_goal = "beta";
-    DeliberationResult r = ag.deliberate_step(q);
+    // Trigger shift step (records genuine contradiction against established Rule A hypothesis)
+    Vector probe1 = make_vec({0.45, -0.35, 0.55, -0.25});
+    DeliberationInput q1;
+    q1.observation = probe1;
+    q1.target = scale_vec(rule_B(probe1), 3.0);
+    q1.goal_obs = make_vec({0.9, 0.1, -0.3, 0.5});
+    q1.query_subject = "alpha";
+    q1.query_relation = "implies";
+    q1.reasoning_query_subject = "alpha";
+    q1.reasoning_query_goal = "beta";
+    ag.deliberate_step(q1);
+
+    Vector probe2 = make_vec({0.42, -0.32, 0.52, -0.22});
+    DeliberationInput q2 = q1;
+    q2.observation = probe2;
+    q2.target = scale_vec(rule_B(probe2), 3.0);
+    DeliberationResult r = ag.deliberate_step(q2);
     const DecisionTrace& tr = r.decision_trace;
 
     trace_passes_validator = RedQueenAgent::validate_decision_trace(
@@ -143,7 +156,11 @@ int main() {
     const bool has_contradiction_step = std::any_of(
         tr.reasoning_steps.begin(), tr.reasoning_steps.end(),
         [](const reasoning::ReasoningStep& s) {
-          return s.op == reasoning::ReasoningOp::DetectConflict;
+          return s.op == reasoning::ReasoningOp::DetectConflict &&
+                 !s.conflict_classification.empty() &&
+                 !s.conflict_resolution_outcome.empty() &&
+                 (!s.hypothesis_ids.empty() || !s.evidence_ids.empty() ||
+                  !s.memory_refs.empty() || !s.vsa_refs.empty());
         });
 
     struct LinkCheck { const char* name; bool ok; };
@@ -341,7 +358,10 @@ int main() {
     }
   }
 
-  const std::string out_path = resolve_logs_dir() + "trace_resource_audit.json";
+  const std::string out_path =
+      (argc >= 2 && argv[1] != nullptr && argv[1][0] != '\0')
+          ? std::string(argv[1])
+          : (resolve_logs_dir() + "trace_resource_audit.json");
   std::ofstream out(out_path);
   out << std::fixed << std::setprecision(4)
       << "{\n"

@@ -767,6 +767,177 @@ int main() {
   }
   check(cl07_parity, "CL-07", "Diagnostics OFF == TRACE maintains bit-exact closed-loop parity");
 
+  // --------------------------------------------------------------------------
+  // CL-08: Stage 6.3.2.5 ReasoningOp::DetectConflict trace closure (all 6 cases)
+  // --------------------------------------------------------------------------
+  auto find_detect_conflict = [](const std::vector<reasoning::ReasoningStep>& trace)
+      -> const reasoning::ReasoningStep* {
+    for (const auto& s : trace) {
+      if (s.op == reasoning::ReasoningOp::DetectConflict) return &s;
+    }
+    return nullptr;
+  };
+
+  // Case 1: No conflict -> DetectConflict MUST NOT be emitted (no dummy events)
+  {
+    reasoning::HypothesisEngine he;
+    Vector x0 = make_vec({0.5, -0.3, 0.2, 0.1});
+    he.create_hypothesis_from_observation(x0, linear_rule_A(x0), 1, "obs", "clean_src", 0, 0.6, 1ULL);
+    for (int i = 0; i < 4; ++i) {
+      Vector xi = make_vec({0.4 + 0.08 * i, -0.25, 0.18, 0.12});
+      he.observe_outcome(static_cast<std::uint64_t>(i + 2), xi, linear_rule_A(xi),
+                         "ind_clean_" + std::to_string(i), "grp_clean_" + std::to_string(i),
+                         0.95, false, 10ULL + static_cast<std::uint64_t>(i));
+    }
+    reasoning::ReasoningQuery q;
+    q.step = 10;
+    q.observation = make_vec({0.52, -0.28, 0.21, 0.11});
+    const auto r = he.reason(q);
+    std::string verr;
+    check(find_detect_conflict(r.trace) == nullptr && he.validate_reasoning_trace(r, &verr),
+          "CL-08.1", "No-conflict cycle omits DetectConflict (zero dummy steps)", verr);
+  }
+
+  // Case 2: Direct contradiction -> DetectConflict with direct_contradiction & WARN
+  {
+    reasoning::HypothesisEngine he;
+    Vector x0 = make_vec({0.6, -0.4, 0.3, 0.2});
+    const auto hid = he.create_hypothesis_from_observation(
+        x0, linear_rule_A(x0), 1, "obs", "clean_src", 0, 0.6, 1ULL);
+    Vector x1 = make_vec({0.58, -0.38, 0.28, 0.18});
+    he.observe_outcome(2, x1, linear_rule_B(x1), "direct_con", "grp_con", 0.95, true, 20ULL);
+    reasoning::ReasoningQuery q;
+    q.step = 3;
+    q.observation = x1;
+    const auto r = he.reason(q);
+    const auto* dc = find_detect_conflict(r.trace);
+    std::string verr;
+    const bool has_h = dc && std::find(dc->hypothesis_ids.begin(), dc->hypothesis_ids.end(), hid) !=
+                                 dc->hypothesis_ids.end();
+    const bool ok = dc && dc->conflict_classification == "direct_contradiction" &&
+                    dc->execution_status == "WARN" && has_h && !dc->evidence_ids.empty() &&
+                    he.validate_reasoning_trace(r, &verr);
+    check(ok, "CL-08.2", "Direct contradiction emits DetectConflict with valid hyp/ev IDs",
+          dc ? (dc->conflict_classification + " / " + dc->conflict_resolution_outcome) : "missing");
+  }
+
+  // Case 3: Conflicting evidence -> DetectConflict with conflicting_evidence
+  {
+    reasoning::HypothesisEngine he;
+    Vector x0 = make_vec({0.5, 0.2, -0.3, 0.4});
+    he.create_hypothesis_from_observation(x0, linear_rule_A(x0), 1, "obs", "clean_src", 0, 0.6, 1ULL);
+    for (int i = 0; i < 3; ++i) {
+      Vector xs = make_vec({0.5 + 0.02 * i, 0.2, -0.3, 0.4});
+      he.observe_outcome(static_cast<std::uint64_t>(2 + i), xs, linear_rule_A(xs),
+                         "sup_" + std::to_string(i), "grp_sup_" + std::to_string(i),
+                         0.92, false, 30ULL + static_cast<std::uint64_t>(i));
+    }
+    for (int i = 0; i < 2; ++i) {
+      Vector xc = make_vec({0.51 + 0.01 * i, 0.21, -0.29, 0.39});
+      he.observe_outcome(static_cast<std::uint64_t>(6 + i), xc, linear_rule_B(xc),
+                         "con_" + std::to_string(i), "grp_con_" + std::to_string(i),
+                         0.92, true, 40ULL + static_cast<std::uint64_t>(i));
+    }
+    reasoning::ReasoningQuery q;
+    q.step = 9;
+    q.observation = make_vec({0.51, 0.20, -0.30, 0.40});
+    const auto r = he.reason(q);
+    const auto* dc = find_detect_conflict(r.trace);
+    std::string verr;
+    const bool ok = dc && dc->conflict_classification == "conflicting_evidence" &&
+                    dc->evidence_ids.size() >= 2 && he.validate_reasoning_trace(r, &verr);
+    check(ok, "CL-08.3", "Conflicting evidence emits DetectConflict with supporting+contradicting IDs",
+          dc ? (dc->conflict_classification + " / " + dc->conflict_resolution_outcome) : "missing");
+  }
+
+  // Case 4: Same evidence with different interpretations across competing hypotheses
+  {
+    reasoning::HypothesisEngine he;
+    Vector xA = make_vec({0.7, 0.1, -0.2, 0.3});
+    Vector xB = make_vec({0.7, 0.1, -0.2, 0.3});
+    he.create_hypothesis_from_observation(xA, linear_rule_A(xA), 1, "obs", "hA", 0, 0.5, 1ULL);
+    he.create_hypothesis_from_observation(xB, linear_rule_B(xB), 2, "obs", "hB", 0, 0.5, 2ULL);
+    Vector x_shared = make_vec({0.72, 0.11, -0.19, 0.29});
+    he.observe_outcome(3, x_shared, linear_rule_A(x_shared), "shared_exp_src", "grp_shared",
+                       0.95, false, 777ULL);
+    reasoning::ReasoningQuery q;
+    q.step = 4;
+    q.observation = x_shared;
+    const auto r = he.reason(q);
+    const auto* dc = find_detect_conflict(r.trace);
+    std::string verr;
+    const bool ok = dc && dc->conflict_classification == "same_evidence_different_interpretation" &&
+                    dc->hypothesis_ids.size() >= 2 && dc->evidence_ids.size() >= 2 &&
+                    he.validate_reasoning_trace(r, &verr);
+    check(ok, "CL-08.4", "Same evidence with different interpretations emits DetectConflict",
+          dc ? (dc->conflict_classification + " / " + dc->conflict_resolution_outcome) : "missing");
+  }
+
+  // Case 5: Resolved conflict -> conflicted hypothesis rejected/superseded by strongly supported clean hypothesis
+  {
+    reasoning::HypothesisEngine he;
+    Vector x0 = make_vec({0.5, -0.2, 0.4, -0.1});
+    he.create_hypothesis_from_observation(x0, linear_rule_A(x0), 1, "obs", "old_rule", 0, 0.55, 1ULL);
+    // Two strong contradicting outcomes reject old hypothesis and spawn rule_B hypothesis
+    for (int i = 0; i < 2; ++i) {
+      Vector xb = make_vec({0.52 + 0.02 * i, -0.18, 0.38, -0.12});
+      he.observe_outcome(static_cast<std::uint64_t>(2 + i), xb, linear_rule_B(xb),
+                         "con_b_" + std::to_string(i), "grp_b_" + std::to_string(i),
+                         0.95, false, 100ULL + static_cast<std::uint64_t>(i));
+    }
+    // Now strongly validate rule_B independently (6 independent observations)
+    for (int i = 0; i < 6; ++i) {
+      Vector xv = make_vec({0.48 + 0.03 * i, -0.21, 0.41, -0.09});
+      he.observe_outcome(static_cast<std::uint64_t>(4 + i), xv, linear_rule_B(xv),
+                         "val_b_" + std::to_string(i), "grp_vb_" + std::to_string(i),
+                         0.95, false, 200ULL + static_cast<std::uint64_t>(i));
+    }
+    reasoning::ReasoningQuery q;
+    q.step = 11;
+    q.observation = make_vec({0.54, -0.19, 0.39, -0.10});
+    const auto r = he.reason(q);
+    const auto* dc = find_detect_conflict(r.trace);
+    std::string verr;
+    const bool ok = dc &&
+                    dc->conflict_resolution_outcome.rfind("resolved", 0) == 0 &&
+                    dc->execution_status == "OK" &&
+                    (r.decision == AbstentionDecision::Prediction ||
+                     r.decision == AbstentionDecision::TentativePrediction) &&
+                    he.validate_reasoning_trace(r, &verr);
+    check(ok, "CL-08.5", "Resolved conflict emits DetectConflict with resolved outcome & OK status",
+          dc ? (dc->conflict_classification + " / " + dc->conflict_resolution_outcome) : "missing");
+  }
+
+  // Case 6: Unresolved conflict -> unresolved outcome & WARN status
+  {
+    reasoning::HypothesisEngine he;
+    Vector x0 = make_vec({0.3, -0.3, 0.3, -0.3});
+    he.create_hypothesis_from_observation(x0, make_vec({2.0, 2.0, 2.0, 2.0}),
+                                          1, "obs", "src0", 0, 0.5, 1ULL);
+    for (int i = 0; i < 3; ++i) {
+      he.observe_outcome(static_cast<std::uint64_t>(2 + i), x0, make_vec({2.0, 2.0, 2.0, 2.0}),
+                         "sup_u_" + std::to_string(i), "gu_s_" + std::to_string(i),
+                         0.95, false, 300ULL + static_cast<std::uint64_t>(i));
+    }
+    for (int i = 0; i < 3; ++i) {
+      he.observe_outcome(static_cast<std::uint64_t>(5 + i), x0, make_vec({-2.0, -2.0, -2.0, -2.0}),
+                         "con_u_" + std::to_string(i), "gu_c_" + std::to_string(i),
+                         0.95, true, 400ULL + static_cast<std::uint64_t>(i));
+    }
+    reasoning::ReasoningQuery q;
+    q.step = 10;
+    q.observation = x0;
+    const auto r = he.reason(q);
+    const auto* dc = find_detect_conflict(r.trace);
+    std::string verr;
+    const bool ok = dc &&
+                    dc->conflict_resolution_outcome.rfind("unresolved", 0) == 0 &&
+                    dc->execution_status == "WARN" &&
+                    he.validate_reasoning_trace(r, &verr);
+    check(ok, "CL-08.6", "Unresolved conflict emits DetectConflict with unresolved outcome & WARN status",
+          dc ? (dc->conflict_classification + " / " + dc->conflict_resolution_outcome) : "missing");
+  }
+
   // Emit measured JSON summary for independent verification artifact
   {
     const std::string out_path = resolve_logs_path("stage6_3_2_metrics.json");

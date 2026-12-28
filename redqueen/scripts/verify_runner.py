@@ -36,7 +36,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 
-RUNNER_VERSION = "2.0.0"
+RUNNER_VERSION = "2.1.0"
 MANIFEST_SCHEMA_VERSION = 2
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -107,6 +107,17 @@ REQUIRED_SHARD_FIELDS = {
 
 _ACTIVE_PGID: Optional[int] = None
 _INTERRUPTED_SIGNAL: Optional[int] = None
+_READY_FILE: Optional[Path] = None
+
+
+def _emit_ready_state(state: str) -> None:
+    if _READY_FILE is None:
+        return
+    _READY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with _READY_FILE.open("a", encoding="utf-8") as rf:
+        rf.write(state + "\n")
+        rf.flush()
+        os.fsync(rf.fileno())
 
 
 def _handle_signal(signum: int, _frame: Any) -> None:
@@ -238,14 +249,16 @@ def build_shard_catalog() -> List[ShardSpec]:
     ]:
         add_rel(n, "stage6", b, timeout=120)
 
-    # Stage 6.3 / 6.3.1 / 6.3.2 shards
+    # Stage 6.3 / 6.3.1 / 6.3.2 / 6.4 shards
     add_rel("stage6_3_reasoning", "stage6_3", "build/bin/test_stage6_3_reasoning", timeout=90)
     add_rel("stage6_3_1_hardening", "stage6_3", "build/bin/test_stage6_3_1_hardening", timeout=120)
     add_rel("stage6_3_2_closed_loop", "stage6_3_2", "build/bin/test_stage6_3_2_closed_loop", timeout=90)
+    add_rel("stage6_4_multihop_transfer", "stage6_4", "build/bin/test_stage6_4_multihop_transfer", timeout=120)
 
     # Debug (-O0 -g3) shards (isolated build/debug_avx2/bin)
     add_debug("debug_stage1_math", "build/debug_avx2/bin/test_stage1_math", timeout=90)
     add_debug("debug_stage6_3_2_closed_loop", "build/debug_avx2/bin/test_stage6_3_2_closed_loop", timeout=180)
+    add_debug("debug_stage6_4_multihop_transfer", "build/debug_avx2/bin/test_stage6_4_multihop_transfer", timeout=180)
 
     # Scalar (-mno-avx2) shards (isolated build/scalar/bin)
     for n, tname in [
@@ -259,6 +272,7 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("scalar_stage6_3_reasoning", "test_stage6_3_reasoning"),
         ("scalar_stage6_3_1_hardening", "test_stage6_3_1_hardening"),
         ("scalar_stage6_3_2_closed_loop", "test_stage6_3_2_closed_loop"),
+        ("scalar_stage6_4_multihop_transfer", "test_stage6_4_multihop_transfer"),
     ]:
         add_scalar(n, f"build/scalar/bin/{tname}", timeout=120)
 
@@ -272,6 +286,7 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("stage6_3_reasoning", "test_stage6_3_reasoning", 180),
         ("stage6_3_1_hardening", "test_stage6_3_1_hardening", 180),
         ("stage6_3_2_closed_loop", "test_stage6_3_2_closed_loop", 180),
+        ("stage6_4_multihop_transfer", "test_stage6_4_multihop_transfer", 180),
     ]
 
     # Combined ASan+UBSan+LSan
@@ -651,6 +666,7 @@ def run_step(
             start_new_session=True,
         )
         _ACTIVE_PGID = proc.pid
+        _emit_ready_state(f"child_started:{proc.pid}:{proc.pid}")
         deadline = t0 + timeout
         try:
             while True:
@@ -733,8 +749,10 @@ def select_shards(catalog: List[ShardSpec], suite: str, explicit: Optional[str])
         return [s for s in catalog if s.suite in ("stage6_3", "stage6_3_2")]
     if suite == "stage6_3_2":
         return [s for s in catalog if s.suite == "stage6_3_2"]
+    if suite == "stage6_4":
+        return [s for s in catalog if s.suite == "stage6_4"]
     if suite == "regression":
-        return [s for s in catalog if s.suite in ("unit", "stage6", "stage6_3", "stage6_3_2")]
+        return [s for s in catalog if s.suite in ("unit", "stage6", "stage6_3", "stage6_3_2", "stage6_4")]
     if suite == "debug":
         return [s for s in catalog if s.suite == "debug"]
     if suite == "scalar":
@@ -750,7 +768,7 @@ def select_shards(catalog: List[ShardSpec], suite: str, explicit: Optional[str])
     if suite == "experiments":
         return [s for s in catalog if s.suite == "experiments"]
     if suite == "all":
-        return [s for s in catalog if s.suite in ("unit", "stage6", "stage6_3", "stage6_3_2", "scalar", "sanitize")]
+        return [s for s in catalog if s.suite in ("unit", "stage6", "stage6_3", "stage6_3_2", "stage6_4", "scalar", "sanitize")]
     if suite == "full_with_experiments":
         return [s for s in catalog if s.suite != "asan" and s.suite != "ubsan" and s.suite != "lsan" and s.suite != "debug"]
     raise ValueError(f"Unknown suite: {suite}")
@@ -784,7 +802,15 @@ def main() -> int:
     parser.add_argument("--log-dir", default=str(DEFAULT_SHARD_LOG_DIR))
     parser.add_argument("--source-root", default=str(ROOT))
     parser.add_argument("--custom-shards-json", default=None)
+    parser.add_argument("--ready-file", default=None, help="Optional readiness handshake state file")
     args = parser.parse_args()
+
+    global _READY_FILE
+    _READY_FILE = Path(args.ready_file).resolve() if args.ready_file else None
+    if _READY_FILE is not None:
+        _READY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _READY_FILE.write_text("", encoding="utf-8")
+    _emit_ready_state("handlers_installed")
 
     work_root = Path(args.source_root).resolve()
     manifest_path = Path(args.manifest).resolve()
@@ -824,6 +850,9 @@ def main() -> int:
     history: List[Dict[str, Any]] = manifest.setdefault("history", [])
 
     log_dir.mkdir(parents=True, exist_ok=True)
+    save_manifest_atomic(manifest_path, manifest)
+    _emit_ready_state("manifest_initialized")
+
     failures = 0
     skipped = 0
     interrupted_global = False
@@ -831,147 +860,164 @@ def main() -> int:
     print(f"=== Red Queen Verification Runner v{RUNNER_VERSION} "
           f"(suite={args.suite}, shards={len(selected)}, fp={src_fp[:16]}, files={src_count}) ===")
 
-    for idx, sh in enumerate(selected, 1):
-        b_flags, l_flags = profile_flags_for_shard(sh, args.extra_cxxflags, args.extra_ldflags)
-        eff_b_timeout = args.override_build_timeout if args.override_build_timeout is not None else sh.build_timeout_sec
-        eff_r_timeout = args.override_run_timeout if args.override_run_timeout is not None else sh.run_timeout_sec
-        eff_seed = args.seed if args.seed is not None else sh.seed
+    try:
+        for idx, sh in enumerate(selected, 1):
+            b_flags, l_flags = profile_flags_for_shard(sh, args.extra_cxxflags, args.extra_ldflags)
+            eff_b_timeout = args.override_build_timeout if args.override_build_timeout is not None else sh.build_timeout_sec
+            eff_r_timeout = args.override_run_timeout if args.override_run_timeout is not None else sh.run_timeout_sec
+            eff_seed = args.seed if args.seed is not None else sh.seed
 
-        build_fp = compute_build_fingerprint(sh, compiler_info, b_flags, l_flags, deps_info)
-        exec_fp = compute_execution_fingerprint(sh, eff_seed, eff_b_timeout, eff_r_timeout)
+            build_fp = compute_build_fingerprint(sh, compiler_info, b_flags, l_flags, deps_info)
+            exec_fp = compute_execution_fingerprint(sh, eff_seed, eff_b_timeout, eff_r_timeout)
 
-        prev = shards_map.get(sh.name)
-        resume_ok, resume_reason = (False, "resume_disabled")
-        if args.resume:
-            resume_ok, resume_reason = validate_cached_pass(prev, sh, src_fp, build_fp, exec_fp, work_root)
-            if resume_ok:
-                skipped += 1
-                print(f"[{idx}/{len(selected)}] SKIP (valid PASS cached) {sh.name}")
-                continue
+            prev = shards_map.get(sh.name)
+            resume_ok, resume_reason = (False, "resume_disabled")
+            if args.resume:
+                resume_ok, resume_reason = validate_cached_pass(prev, sh, src_fp, build_fp, exec_fp, work_root)
+                if resume_ok:
+                    skipped += 1
+                    print(f"[{idx}/{len(selected)}] SKIP (valid PASS cached) {sh.name}")
+                    continue
 
-        attempt_num = 1
-        if isinstance(prev, dict) and isinstance(prev.get("attempt_number"), int):
-            attempt_num = prev["attempt_number"] + 1
+            _emit_ready_state(f"entering_shard:{sh.name}")
+            attempt_num = 1
+            if isinstance(prev, dict) and isinstance(prev.get("attempt_number"), int):
+                attempt_num = prev["attempt_number"] + 1
 
-        jobs = args.san_jobs if sh.suite in ("sanitize", "asan", "ubsan", "lsan") else args.rel_jobs
-        log_path = log_dir / f"{sh.name}.attempt{attempt_num}.log"
-        # Also maintain latest log symlink/path for convenience? Keep canonical attempt log path in manifest.
-        shard_cwd = Path(sh.cwd).resolve() if sh.cwd else work_root
-        start_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        t_total0 = time.monotonic()
+            jobs = args.san_jobs if sh.suite in ("sanitize", "asan", "ubsan", "lsan") else args.rel_jobs
+            log_path = log_dir / f"{sh.name}.attempt{attempt_num}.log"
+            shard_cwd = Path(sh.cwd).resolve() if sh.cwd else work_root
+            start_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            t_total0 = time.monotonic()
 
-        b_res: Dict[str, Any] = {"rc": 0, "elapsed": 0.0, "timed_out": False, "interrupted": False,
-                                 "cpu_user_sec": 0.0, "cpu_sys_sec": 0.0, "peak_rss_kb": 0}
-        r_res = dict(b_res)
-        p_res = dict(b_res)
+            b_res: Dict[str, Any] = {"rc": 0, "elapsed": 0.0, "timed_out": False, "interrupted": False,
+                                     "cpu_user_sec": 0.0, "cpu_sys_sec": 0.0, "peak_rss_kb": 0}
+            r_res = dict(b_res)
+            p_res = dict(b_res)
 
-        with log_path.open("w", encoding="utf-8") as lf:
-            lf.write(f"# shard={sh.name} attempt={attempt_num} runner=v{RUNNER_VERSION}\n")
-            lf.write(f"# src_fp={src_fp}\n# build_fp={build_fp}\n# exec_fp={exec_fp}\n")
-            lf.write(f"# resume_reason={resume_reason}\n\n")
+            early_interrupt = False
+            try:
+                with log_path.open("w", encoding="utf-8") as lf:
+                    lf.write(f"# shard={sh.name} attempt={attempt_num} runner=v{RUNNER_VERSION}\n")
+                    lf.write(f"# src_fp={src_fp}\n# build_fp={build_fp}\n# exec_fp={exec_fp}\n")
+                    lf.write(f"# resume_reason={resume_reason}\n\n")
 
-            if sh.custom_build_cmd:
-                b_res = run_step(sh.custom_build_cmd, sh.env, eff_b_timeout, lf, shard_cwd)
-            elif sh.make_build:
-                mk_cmd = [
-                    "make",
-                    f"-j{jobs}",
-                    f"CXX={args.compiler}",
-                    f"REL_JOBS={args.rel_jobs}",
-                    f"SAN_JOBS={args.san_jobs}",
-                ]
-                if args.extra_cxxflags:
-                    mk_cmd.append(f"EXTRA_CXXFLAGS={args.extra_cxxflags}")
-                if args.extra_ldflags:
-                    mk_cmd.append(f"EXTRA_LDFLAGS={args.extra_ldflags}")
-                mk_cmd.extend(sh.make_extra_vars)
-                mk_cmd.append(sh.make_build)
-                b_res = run_step(mk_cmd, sh.env, eff_b_timeout, lf, shard_cwd)
+                    if sh.custom_build_cmd:
+                        b_res = run_step(sh.custom_build_cmd, sh.env, eff_b_timeout, lf, shard_cwd)
+                    elif sh.make_build:
+                        mk_cmd = [
+                            "make",
+                            f"-j{jobs}",
+                            f"CXX={args.compiler}",
+                            f"REL_JOBS={args.rel_jobs}",
+                            f"SAN_JOBS={args.san_jobs}",
+                        ]
+                        if args.extra_cxxflags:
+                            mk_cmd.append(f"EXTRA_CXXFLAGS={args.extra_cxxflags}")
+                        if args.extra_ldflags:
+                            mk_cmd.append(f"EXTRA_LDFLAGS={args.extra_ldflags}")
+                        mk_cmd.extend(sh.make_extra_vars)
+                        mk_cmd.append(sh.make_build)
+                        b_res = run_step(mk_cmd, sh.env, eff_b_timeout, lf, shard_cwd)
 
-            if b_res["rc"] == 0 and not b_res["timed_out"] and not b_res["interrupted"]:
-                r_res = run_step(sh.run_cmd, sh.env, eff_r_timeout, lf, shard_cwd)
-                if r_res["rc"] == 0 and not r_res["timed_out"] and not r_res["interrupted"] and sh.post_cmd:
-                    p_res = run_step(sh.post_cmd, sh.env, sh.post_timeout_sec, lf, shard_cwd)
+                    if b_res["rc"] == 0 and not b_res["timed_out"] and not b_res["interrupted"]:
+                        r_res = run_step(sh.run_cmd, sh.env, eff_r_timeout, lf, shard_cwd)
+                        if r_res["rc"] == 0 and not r_res["timed_out"] and not r_res["interrupted"] and sh.post_cmd:
+                            p_res = run_step(sh.post_cmd, sh.env, sh.post_timeout_sec, lf, shard_cwd)
+            except KeyboardInterrupt:
+                early_interrupt = True
+                if not log_path.exists():
+                    log_path.write_text(
+                        f"# shard={sh.name} attempt={attempt_num} interrupted_before_step\n",
+                        encoding="utf-8",
+                    )
 
-        end_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        total_dt = time.monotonic() - t_total0
-        timed_out = bool(b_res["timed_out"] or r_res["timed_out"] or p_res["timed_out"])
-        interrupted = bool(b_res["interrupted"] or r_res["interrupted"] or p_res["interrupted"])
+            end_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+            total_dt = time.monotonic() - t_total0
+            timed_out = bool(b_res["timed_out"] or r_res["timed_out"] or p_res["timed_out"])
+            interrupted = bool(early_interrupt or b_res["interrupted"] or r_res["interrupted"] or p_res["interrupted"])
 
-        if b_res["rc"] != 0 or b_res["timed_out"] or b_res["interrupted"]:
-            rc = b_res["rc"]
-        elif r_res["rc"] != 0 or r_res["timed_out"] or r_res["interrupted"]:
-            rc = r_res["rc"]
-        else:
-            rc = p_res["rc"]
+            if early_interrupt:
+                rc = 128 + (_INTERRUPTED_SIGNAL or signal.SIGINT)
+            elif b_res["rc"] != 0 or b_res["timed_out"] or b_res["interrupted"]:
+                rc = b_res["rc"]
+            elif r_res["rc"] != 0 or r_res["timed_out"] or r_res["interrupted"]:
+                rc = r_res["rc"]
+            else:
+                rc = p_res["rc"]
 
-        if interrupted:
-            status = "INTERRUPTED"
-            interrupted_global = True
-        elif timed_out:
-            status = "TIMEOUT"
-        elif rc == 0:
-            status = "PASS"
-        else:
-            status = "FAIL"
+            if interrupted:
+                status = "INTERRUPTED"
+                interrupted_global = True
+            elif timed_out:
+                status = "TIMEOUT"
+            elif rc == 0:
+                status = "PASS"
+            else:
+                status = "FAIL"
 
-        bin_sha = compute_sha256_file(work_root / sh.binary) if sh.binary else ""
-        try:
-            log_rel = log_path.relative_to(work_root).as_posix()
-        except ValueError:
-            log_rel = str(log_path)
+            bin_sha = compute_sha256_file(work_root / sh.binary) if sh.binary else ""
+            try:
+                log_rel = log_path.relative_to(work_root).as_posix()
+            except ValueError:
+                log_rel = str(log_path)
 
-        record: Dict[str, Any] = {
-            "test_id": sh.name,
-            "suite": sh.suite,
-            "command": sh.run_cmd,
-            "post_command": sh.post_cmd or [],
-            "binary": sh.binary or "",
-            "binary_sha256": bin_sha,
-            "source_fingerprint": src_fp,
-            "build_fingerprint": build_fp,
-            "execution_fingerprint": exec_fp,
-            "compiler_executable": compiler_info["executable"],
-            "compiler_version": compiler_info["version"],
-            "build_type": sh.build_type,
-            "build_flags": b_flags,
-            "linker_flags": l_flags,
-            "architecture": arch_str,
-            "simd_mode": sh.simd_mode,
-            "sanitizer_config": sh.sanitizer_config,
-            "seed": eff_seed,
-            "dataset_identity": sh.dataset_identity,
-            "start_time": start_iso,
-            "end_time": end_iso,
-            "duration_sec": round(total_dt, 4),
-            "build_sec": round(b_res["elapsed"], 4),
-            "run_sec": round(r_res["elapsed"] + p_res["elapsed"], 4),
-            "cpu_user_sec": round(b_res["cpu_user_sec"] + r_res["cpu_user_sec"] + p_res["cpu_user_sec"], 4),
-            "cpu_sys_sec": round(b_res["cpu_sys_sec"] + r_res["cpu_sys_sec"] + p_res["cpu_sys_sec"], 4),
-            "peak_rss_kb": max(b_res["peak_rss_kb"], r_res["peak_rss_kb"], p_res["peak_rss_kb"]),
-            "exit_code": rc,
-            "status": status,
-            "timed_out": timed_out,
-            "log_path": log_rel,
-            "attempt_number": attempt_num,
-            "runner_version": RUNNER_VERSION,
-            "nonblocking": sh.allow_known_nonblocking_fail,
-            "resume_reason": resume_reason,
-        }
+            record: Dict[str, Any] = {
+                "test_id": sh.name,
+                "suite": sh.suite,
+                "command": sh.run_cmd,
+                "post_command": sh.post_cmd or [],
+                "binary": sh.binary or "",
+                "binary_sha256": bin_sha,
+                "source_fingerprint": src_fp,
+                "build_fingerprint": build_fp,
+                "execution_fingerprint": exec_fp,
+                "compiler_executable": compiler_info["executable"],
+                "compiler_version": compiler_info["version"],
+                "build_type": sh.build_type,
+                "build_flags": b_flags,
+                "linker_flags": l_flags,
+                "architecture": arch_str,
+                "simd_mode": sh.simd_mode,
+                "sanitizer_config": sh.sanitizer_config,
+                "seed": eff_seed,
+                "dataset_identity": sh.dataset_identity,
+                "start_time": start_iso,
+                "end_time": end_iso,
+                "duration_sec": round(total_dt, 4),
+                "build_sec": round(b_res["elapsed"], 4),
+                "run_sec": round(r_res["elapsed"] + p_res["elapsed"], 4),
+                "cpu_user_sec": round(b_res["cpu_user_sec"] + r_res["cpu_user_sec"] + p_res["cpu_user_sec"], 4),
+                "cpu_sys_sec": round(b_res["cpu_sys_sec"] + r_res["cpu_sys_sec"] + p_res["cpu_sys_sec"], 4),
+                "peak_rss_kb": max(b_res["peak_rss_kb"], r_res["peak_rss_kb"], p_res["peak_rss_kb"]),
+                "exit_code": rc,
+                "status": status,
+                "timed_out": timed_out,
+                "log_path": log_rel,
+                "attempt_number": attempt_num,
+                "runner_version": RUNNER_VERSION,
+                "nonblocking": sh.allow_known_nonblocking_fail,
+                "resume_reason": resume_reason,
+            }
 
-        shards_map[sh.name] = record
-        history.append(record)
-        manifest["updated_at"] = end_iso
+            shards_map[sh.name] = record
+            history.append(record)
+            manifest["updated_at"] = end_iso
+            save_manifest_atomic(manifest_path, manifest)
+            _emit_ready_state(f"shard_recorded:{sh.name}:{status}")
+
+            tag = status if not (status != "PASS" and sh.allow_known_nonblocking_fail) else f"{status} (recorded-baseline)"
+            print(f"[{idx}/{len(selected)}] {tag:22s} {sh.name:36s} "
+                  f"build={b_res['elapsed']:5.1f}s run={r_res['elapsed']+p_res['elapsed']:5.1f}s "
+                  f"rss={record['peak_rss_kb']}KB ({resume_reason})")
+            if status != "PASS" and not sh.allow_known_nonblocking_fail:
+                failures += 1
+            if interrupted_global:
+                break
+    except KeyboardInterrupt:
+        interrupted_global = True
+        manifest["updated_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
         save_manifest_atomic(manifest_path, manifest)
-
-        tag = status if not (status != "PASS" and sh.allow_known_nonblocking_fail) else f"{status} (recorded-baseline)"
-        print(f"[{idx}/{len(selected)}] {tag:22s} {sh.name:36s} "
-              f"build={b_res['elapsed']:5.1f}s run={r_res['elapsed']+p_res['elapsed']:5.1f}s "
-              f"rss={record['peak_rss_kb']}KB ({resume_reason})")
-        if status != "PASS" and not sh.allow_known_nonblocking_fail:
-            failures += 1
-        if interrupted_global:
-            break
 
     print(f"Manifest saved atomically: {manifest_path} (skipped={skipped}, failures={failures}, interrupted={interrupted_global})")
     if interrupted_global:

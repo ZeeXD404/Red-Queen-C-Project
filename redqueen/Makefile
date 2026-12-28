@@ -99,6 +99,9 @@ CORE_SRCS := \
 	src/memory/associative_memory.cpp \
 	src/reasoning/vsa_reasoning.cpp \
 	src/reasoning/hypothesis_engine.cpp \
+	src/reasoning/multi_hop_reasoner.cpp \
+	src/reasoning/structural_transfer.cpp \
+	src/engine/procedural_gating.cpp \
 	src/diag/state_inspector.cpp \
 	src/neural/cfc_cell.cpp \
 	src/neural/predictive_coding.cpp \
@@ -110,6 +113,7 @@ CORE_SRCS := \
 STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 SAN_TEST_SRCS := \
+	tests/test_stage6_4_multihop_transfer.cpp \
 	tests/test_stage6_3_2_closed_loop.cpp \
 	tests/test_stage6_3_1_hardening.cpp \
 	tests/test_stage6_3_reasoning.cpp \
@@ -130,7 +134,8 @@ SCALAR_TEST_NAMES := \
 	test_stage6_2_integrity_repair \
 	test_stage6_3_reasoning \
 	test_stage6_3_1_hardening \
-	test_stage6_3_2_closed_loop
+	test_stage6_3_2_closed_loop \
+	test_stage6_4_multihop_transfer
 
 REL_TEST_NAMES := \
 	test_stage1_math \
@@ -151,7 +156,8 @@ REL_TEST_NAMES := \
 	test_stage6_2_integrity_repair \
 	test_stage6_3_reasoning \
 	test_stage6_3_1_hardening \
-	test_stage6_3_2_closed_loop
+	test_stage6_3_2_closed_loop \
+	test_stage6_4_multihop_transfer
 
 EXP_NAMES := \
 	red_queen_lab \
@@ -163,7 +169,8 @@ EXP_NAMES := \
 	iter2_reliability_audit \
 	generalization_suite_12cat \
 	stage6_3_2_causal_ablation \
-	stage6_3_2_trace_resource_audit
+	stage6_3_2_trace_resource_audit \
+	stage6_4_benchmark_suite
 
 # Object lists
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(REL_OBJ_DIR)/%.o,$(STAGE1_CORE_SRCS))
@@ -193,7 +200,7 @@ LSAN_TEST_OBJS := $(patsubst tests/%.cpp,$(LSAN_OBJ_DIR)/tests/%.o,$(SAN_TEST_SR
 # Dependency files (tracks header changes in both core AND test/experiment TUs)
 ALL_DEPS := \
 	$(CORE_OBJS:.o=.d) $(REL_TEST_OBJS:.o=.d) $(REL_EXP_OBJS:.o=.d) \
-	$(DEBUG_CORE_OBJS:.o=.d) $(DEBUG_OBJ_DIR)/tests/test_stage6_3_2_closed_loop.d \
+	$(DEBUG_CORE_OBJS:.o=.d) $(DEBUG_OBJ_DIR)/tests/test_stage6_3_2_closed_loop.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_multihop_transfer.d \
 	$(SCALAR_CORE_OBJS:.o=.d) $(SCALAR_TEST_OBJS:.o=.d) \
 	$(SAN_OBJS:.o=.d) $(SAN_TEST_OBJS:.o=.d) \
 	$(ASAN_OBJS:.o=.d) $(ASAN_TEST_OBJS:.o=.d) \
@@ -217,14 +224,14 @@ LSAN_ENV := LSAN_OPTIONS=exitcode=1:print_suppressions=0
 
 .PHONY: all stage1 stage1_reliability stage2 stage3 stage4 stage5 stage6 stage7 stage8 stage11 \
 	v2_tests diag_tests stage2_3_regressions stage6_1_tests stage6_1_hardening \
-	stage6_2_tests stage6_2_repair_tests stage6_3_tests stage6_3_1_tests stage6_3_2_tests \
+	stage6_2_tests stage6_2_repair_tests stage6_3_tests stage6_3_1_tests stage6_3_2_tests stage6_4_tests \
 	gen12 reengineering_lab reengineering_lab_full open_ended_eval discovery_suite \
 	invention_lab iter2_audit sanitize sanitize-build sanitize-stage1 sanitize-stage6_1 \
 	sanitize-hardening sanitize-stage6_2 sanitize-stage6_2_repair sanitize-stage6_3 \
-	sanitize-stage6_3_1 sanitize-stage6_3_2 sanitize-v2 test clean \
+	sanitize-stage6_3_1 sanitize-stage6_3_2 sanitize-stage6_4 sanitize-v2 test clean \
 	build-core build-tests build-experiments build-debug build-scalar build-sanitize \
 	build-asan build-ubsan build-lsan \
-	test-unit test-stage6 test-stage6-3 test-stage6-3-2 test-regression \
+	test-unit test-stage6 test-stage6-3 test-stage6-3-2 test-stage6-4 test-regression \
 	test-debug test-scalar test-avx2 test-sanitize test-asan test-ubsan test-lsan test-all FORCE
 
 all: build-core build-tests build-experiments test-regression
@@ -407,7 +414,7 @@ $(LSAN_BIN_DIR)/test_%: $(LSAN_OBJ_DIR)/tests/test_%.o $(LSAN_OBJS) $(LSAN_FLAGS
 
 REL_TEST_BINS := $(patsubst %,$(REL_BIN_DIR)/%,$(REL_TEST_NAMES))
 EXP_BINS := $(patsubst %,$(REL_BIN_DIR)/%,$(EXP_NAMES))
-DEBUG_TEST_BINS := $(DEBUG_BIN_DIR)/test_stage6_3_2_closed_loop $(DEBUG_BIN_DIR)/test_stage1_math
+DEBUG_TEST_BINS := $(DEBUG_BIN_DIR)/test_stage6_4_multihop_transfer $(DEBUG_BIN_DIR)/test_stage6_3_2_closed_loop $(DEBUG_BIN_DIR)/test_stage1_math
 SCALAR_TEST_BINS := $(patsubst %,$(SCALAR_BIN_DIR)/%,$(SCALAR_TEST_NAMES))
 SAN_TEST_BINS := $(patsubst tests/%.cpp,$(SAN_BIN_DIR)/%,$(SAN_TEST_SRCS))
 ASAN_TEST_BINS := $(patsubst tests/%.cpp,$(ASAN_BIN_DIR)/%,$(SAN_TEST_SRCS))
@@ -542,6 +549,9 @@ stage6_3_1_tests: $(REL_BIN_DIR)/test_stage6_3_1_hardening
 stage6_3_2_tests: $(REL_BIN_DIR)/test_stage6_3_2_closed_loop
 	./$(REL_BIN_DIR)/test_stage6_3_2_closed_loop
 
+stage6_4_tests: $(REL_BIN_DIR)/test_stage6_4_multihop_transfer
+	./$(REL_BIN_DIR)/test_stage6_4_multihop_transfer
+
 reengineering_lab: $(REL_BIN_DIR)/reengineering_lab
 	./$(REL_BIN_DIR)/reengineering_lab
 
@@ -590,6 +600,9 @@ sanitize-stage6_3_1: $(SAN_BIN_DIR)/test_stage6_3_1_hardening
 sanitize-stage6_3_2: $(SAN_BIN_DIR)/test_stage6_3_2_closed_loop
 	$(SAN_ENV) ./$(SAN_BIN_DIR)/test_stage6_3_2_closed_loop
 
+sanitize-stage6_4: $(SAN_BIN_DIR)/test_stage6_4_multihop_transfer
+	$(SAN_ENV) ./$(SAN_BIN_DIR)/test_stage6_4_multihop_transfer
+
 sanitize-v2: $(SAN_BIN_DIR)/test_v2_adaptive
 	$(SAN_ENV) ./$(SAN_BIN_DIR)/test_v2_adaptive
 
@@ -637,7 +650,10 @@ test-stage6-3: build-tests
 test-stage6-3-2: $(REL_BIN_DIR)/test_stage6_3_2_closed_loop
 	./$(REL_BIN_DIR)/test_stage6_3_2_closed_loop
 
-test-regression: test-unit test-stage6 test-stage6-3
+test-stage6-4: $(REL_BIN_DIR)/test_stage6_4_multihop_transfer
+	./$(REL_BIN_DIR)/test_stage6_4_multihop_transfer
+
+test-regression: test-unit test-stage6 test-stage6-3 test-stage6-4
 
 test-avx2:
 	$(MAKE) --no-print-directory ARCH_MODE=avx2 test-regression

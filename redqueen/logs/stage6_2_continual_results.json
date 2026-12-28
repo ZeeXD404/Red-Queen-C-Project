@@ -1,17 +1,17 @@
 {
   "fingerprint": {
     "suite": "stage6_2_continual_learning",
-    "source_hash": "3626e2b1602057cd (79 files)",
-    "binary_hash": "c0a25657909fb55b",
+    "source_hash": "e3f463e22da6a53f (87 files)",
+    "binary_hash": "02bda97ad3bf3e7f",
     "compiler": "g++/clang 12.2.0",
-    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mno-avx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
-    "avx2": true,
+    "avx2": false,
     "fma": false,
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-28T15:13:57Z",
+    "timestamp_utc": "2026-12-28T17:42:38Z",
     "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
     "params": "CL-1..CL-10",
     "seeds": [202610, 202620, 202630]

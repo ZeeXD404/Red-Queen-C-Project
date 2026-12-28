@@ -8,6 +8,8 @@ Leaves all repository source contents 100% unmodified.
 
 from __future__ import annotations
 
+import argparse
+import datetime
 import json
 import os
 from pathlib import Path
@@ -17,9 +19,25 @@ import sys
 import time
 from typing import Any, Dict, List
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_runner as vr  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_JSON = ROOT / "logs" / "stage6_3_2_hardening" / "build_profile_results.json"
+DEFAULT_OUT_JSON = ROOT / "logs" / "stage6_3_2_5" / "build_profile_results_6_3_2_5.json"
+
+
+def parse_core_srcs_from_makefile(makefile_path: Path) -> List[str]:
+    text = makefile_path.read_text(encoding="utf-8")
+    m = re.search(r"CORE_SRCS\s*:=\s*\\\n((?:\t[^\n]+\\\n)*\t[^\n]+)", text)
+    if not m:
+        raise RuntimeError("Could not parse CORE_SRCS from Makefile")
+    srcs: List[str] = []
+    for line in m.group(1).splitlines():
+        tok = line.strip().rstrip("\\").strip()
+        if tok:
+            srcs.append(tok)
+    return srcs
 
 
 def run_timed(cmd: List[str], timeout: int = 300) -> Dict[str, Any]:
@@ -56,17 +74,40 @@ def run_timed(cmd: List[str], timeout: int = 300) -> Dict[str, Any]:
         "compiled_count": len(compiles),
         "compiled_files": compiles,
         "linked_targets": links,
+        "stdout_excerpt": stdout_txt[:2000],
     }
 
 
 def main() -> int:
-    OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
+    parser = argparse.ArgumentParser(description="Profile clean & incremental Red Queen build behavior")
+    parser.add_argument("--out", default=str(DEFAULT_OUT_JSON))
+    args = parser.parse_args()
+    out_json = Path(args.out).resolve()
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+
+    core_srcs = parse_core_srcs_from_makefile(ROOT / "Makefile")
+    expected_total = len(core_srcs) + 1  # core TUs + target test TU
+
+    src_fp, src_count, _ = vr.compute_source_fingerprint(ROOT)
+    compiler_info = vr.resolve_compiler_info("g++")
+    deps_info = vr.collect_dependency_versions()
+    rel_shard = [s for s in vr.build_shard_catalog() if s.name == "stage6_3_2_closed_loop"][0]
+    b_flags, l_flags = vr.profile_flags_for_shard(rel_shard, "", "")
+    build_fp = vr.compute_build_fingerprint(rel_shard, compiler_info, b_flags, l_flags, deps_info)
+
     target = "build/bin/test_stage6_3_2_closed_loop"
-    results: Dict[str, Any] = {}
+    results: Dict[str, Any] = {
+        "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "source_fingerprint": src_fp,
+        "source_files": src_count,
+        "build_fingerprint": build_fp,
+        "core_tu_count": len(core_srcs),
+        "target": target,
+    }
 
     # 1. Clean release build of core + stage6_3_2 binary
     subprocess.run(["rm", "-rf", "build/rel_avx2", target], cwd=ROOT, check=True)
-    print("[1/6] Clean build of core + test_stage6_3_2_closed_loop ...")
+    print(f"[1/6] Clean build of core ({len(core_srcs)} TUs) + test_stage6_3_2_closed_loop ...")
     results["01_clean_build"] = run_timed(["make", "-j3", target])
     print(f"      wall={results['01_clean_build']['wall_sec']}s compiled={results['01_clean_build']['compiled_count']}")
 
@@ -84,7 +125,6 @@ def main() -> int:
     os.utime(cpp_path, (orig_cpp_stat.st_atime, orig_cpp_stat.st_mtime))
     print(f"      wall={results['03_one_cpp_changed']['wall_sec']}s compiled={results['03_one_cpp_changed']['compiled_count']} files={results['03_one_cpp_changed']['compiled_files']}")
 
-    # Wait briefly / rebuild once to sync stamp back if needed (restore clean baseline)
     subprocess.run(["make", "-j3", target], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # 4. Single header .hpp touched (hypothesis_engine.hpp)
@@ -114,26 +154,7 @@ def main() -> int:
     print(f"      wall={results['06_test_cpp_changed']['wall_sec']}s compiled={results['06_test_cpp_changed']['compiled_count']} files={results['06_test_cpp_changed']['compiled_files']}")
 
     # 7. Per-TU compile timing breakdown for core TUs (release AVX2, -j1 timing)
-    print("[7/7] Measuring per-TU release compile durations (core 17 TUs) ...")
-    core_srcs = [
-        "src/engine/red_queen_agent.cpp",
-        "src/reasoning/math_processor.cpp",
-        "src/simulation/world_model.cpp",
-        "src/diag/diagnostics.cpp",
-        "src/reasoning/mechanism_synthesizer.cpp",
-        "src/control/cognitive_controller.cpp",
-        "src/diag/replay.cpp",
-        "src/memory/associative_memory.cpp",
-        "src/reasoning/vsa_reasoning.cpp",
-        "src/reasoning/hypothesis_engine.cpp",
-        "src/diag/state_inspector.cpp",
-        "src/neural/cfc_cell.cpp",
-        "src/neural/predictive_coding.cpp",
-        "src/neural/eprop_rnn.cpp",
-        "src/memory/working_memory.cpp",
-        "src/learning/continual_learning.cpp",
-        "src/math/linalg.cpp",
-    ]
+    print(f"[7/7] Measuring per-TU release compile durations (core {len(core_srcs)} TUs) ...")
     tu_timings: List[Dict[str, Any]] = []
     for src in core_srcs:
         obj = src.replace("src/", "build/rel_avx2/obj/").replace(".cpp", ".o")
@@ -150,24 +171,23 @@ def main() -> int:
     tu_timings.sort(key=lambda x: x["wall_sec"], reverse=True)
     results["07_per_tu_timings"] = tu_timings
 
-    # Re-ensure final test binary up to date
+    # Re-ensure final test binary up to date and verify final no-op is 0 compiles
     run_timed(["make", "-j3", target])
 
-    # Verify assertions on incremental behavior
     checks = {
-        "clean_compiled_18": results["01_clean_build"]["compiled_count"] == 18 and results["01_clean_build"]["exit_code"] == 0,
+        "clean_compiled_all": results["01_clean_build"]["compiled_count"] == expected_total and results["01_clean_build"]["exit_code"] == 0,
         "noop_compiled_0": results["02_noop_rebuild"]["compiled_count"] == 0 and results["02_noop_rebuild"]["exit_code"] == 0,
         "one_cpp_compiled_1": results["03_one_cpp_changed"]["compiled_count"] == 1,
-        "one_hpp_rebuilt_subset": 0 < results["04_one_hpp_changed"]["compiled_count"] <= 18,
-        "flags_rebuilt_all_18": results["05_flags_changed"]["compiled_count"] == 18,
+        "one_hpp_rebuilt_subset": 0 < results["04_one_hpp_changed"]["compiled_count"] <= expected_total,
+        "flags_rebuilt_all": results["05_flags_changed"]["compiled_count"] == expected_total,
         "test_cpp_compiled_only_test": results["06_test_cpp_changed"]["compiled_count"] == 1 and results["06_test_cpp_changed"]["compiled_files"] == ["tests/test_stage6_3_2_closed_loop.cpp"],
     }
     results["checks"] = checks
     results["all_checks_passed"] = all(checks.values())
 
-    OUT_JSON.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    out_json.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print(f"\nChecks: {checks}")
-    print(f"Saved: {OUT_JSON.relative_to(ROOT)}")
+    print(f"Saved: {out_json}")
     return 0 if results["all_checks_passed"] else 1
 
 

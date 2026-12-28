@@ -21,7 +21,39 @@ from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "scripts" / "verify_runner.py"
-OUT_JSON = ROOT / "logs" / "stage6_3_2_hardening" / "runner_recovery_results.json"
+OUT_JSON = ROOT / "logs" / "stage6_3_2_5" / "runner_recovery_results_6_3_2_5.json"
+
+
+def wait_for_marker(marker_file: Path, prefix: str, timeout_sec: float = 8.0) -> str:
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        if marker_file.exists():
+            lines = marker_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            for ln in lines:
+                if ln.startswith(prefix):
+                    return ln
+        time.sleep(0.01)
+    raise TimeoutError(f"Timed out waiting for marker '{prefix}' in {marker_file}")
+
+
+def is_pid_or_pgid_alive(pid: int) -> bool:
+    alive_pid = False
+    alive_pgid = False
+    try:
+        os.kill(pid, 0)
+        alive_pid = True
+    except ProcessLookupError:
+        alive_pid = False
+    except PermissionError:
+        alive_pid = True
+    try:
+        os.killpg(pid, 0)
+        alive_pgid = True
+    except ProcessLookupError:
+        alive_pgid = False
+    except PermissionError:
+        alive_pgid = True
+    return alive_pid or alive_pgid
 
 
 def run_runner(
@@ -74,7 +106,15 @@ def main() -> int:
             "import sys\nprint('FAIL')\nsys.exit(1)\n", encoding="utf-8"
         )
         (sandbox / "scripts" / "probe_sleep.py").write_text(
-            "import sys, time\nprint('SLEEPING', flush=True)\ntime.sleep(5.0)\nprint('DONE')\n",
+            "import os, pathlib, sys, time\n"
+            "rfile = os.environ.get('RQ_PROBE_READY_FILE', '')\n"
+            "if rfile:\n"
+            "    p = pathlib.Path(rfile)\n"
+            "    p.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    p.write_text(f'SLEEPING:{os.getpid()}\\n', encoding='utf-8')\n"
+            "print('SLEEPING', flush=True)\n"
+            "time.sleep(5.0)\n"
+            "print('DONE')\n",
             encoding="utf-8",
         )
         # Create fake binary file for hash check
@@ -198,9 +238,55 @@ def main() -> int:
             "t3_elapsed_sec": rec_t3["run_sec"],
         })
 
-        # 5. Resume after process interruption (SIGTERM mid-shard -> manifest intact, INTERRUPTED, resume completes)
-        int_shard = dict(base_shard, name="rec_int", run_cmd=[sys.executable, "scripts/probe_sleep.py"], run_timeout_sec=15)
-        write_shards(shards_json, [int_shard])
+        # 5a. Early interruption right after manifest_initialized & handlers_installed
+        early_ready_file = tmp / "early_ready.state"
+        early_shards = [dict(base_shard, name="rec_early_int", run_cmd=[sys.executable, "scripts/probe_sleep.py"], run_timeout_sec=15)]
+        write_shards(shards_json, early_shards)
+        proc_early = subprocess.Popen(
+            [
+                sys.executable, str(RUNNER),
+                "--suite", "custom",
+                "--source-root", str(sandbox),
+                "--manifest", str(manifest),
+                "--log-dir", str(log_dir),
+                "--custom-shards-json", str(shards_json),
+                "--compiler", str(comp_v1),
+                "--ready-file", str(early_ready_file),
+            ],
+            cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        wait_for_marker(early_ready_file, "handlers_installed", timeout_sec=8.0)
+        wait_for_marker(early_ready_file, "manifest_initialized", timeout_sec=8.0)
+        proc_early.send_signal(signal.SIGTERM)
+        proc_early.communicate(timeout=10)
+        m_early = json.loads(manifest.read_text(encoding="utf-8"))
+        # Resume after early interruption must yield clean PASS
+        re2 = run_runner(sandbox, manifest, log_dir, shards_json, ["--resume", "--compiler", str(comp_v1)])
+        m_early2 = json.loads(manifest.read_text(encoding="utf-8"))
+        rec_e2 = m_early2["shards"]["rec_early_int"]
+        ok5a = (proc_early.returncode != 0
+                and m_early["shards"].get("rec_early_int", {}).get("status") != "PASS"
+                and re2.returncode == 0
+                and rec_e2["status"] == "PASS")
+        record("05a_resume_after_early_interruption", ok5a, {
+            "summary": f"early_rc={proc_early.returncode} resumed={rec_e2['status']} handshake=handlers_installed+manifest_initialized",
+            "early_rc": proc_early.returncode,
+            "resumed_status": rec_e2["status"],
+            "manifest_intact": True,
+        })
+
+        # 5b. Mid-shard active interruption after a completed shard (deterministic handshake, 0 orphans)
+        probe_ready = tmp / "probe_sleep.ready"
+        runner_ready = tmp / "runner_active.ready"
+        pre_ok_shard = dict(base_shard, name="rec_pre_pass")
+        int_shard = dict(
+            base_shard,
+            name="rec_int",
+            run_cmd=[sys.executable, "scripts/probe_sleep.py"],
+            env={"RQ_PROBE_READY_FILE": str(probe_ready)},
+            run_timeout_sec=15,
+        )
+        write_shards(shards_json, [pre_ok_shard, int_shard])
         proc = subprocess.Popen(
             [
                 sys.executable, str(RUNNER),
@@ -210,27 +296,48 @@ def main() -> int:
                 "--log-dir", str(log_dir),
                 "--custom-shards-json", str(shards_json),
                 "--compiler", str(comp_v1),
+                "--ready-file", str(runner_ready),
             ],
             cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
-        time.sleep(0.8)
+        wait_for_marker(runner_ready, "shard_recorded:rec_pre_pass:PASS", timeout_sec=10.0)
+        child_line = wait_for_marker(runner_ready, "child_started:", timeout_sec=10.0)
+        child_pid = int(child_line.split(":")[1])
+        probe_line = wait_for_marker(probe_ready, "SLEEPING:", timeout_sec=10.0)
+        probe_pid = int(probe_line.split(":")[1])
         proc.send_signal(signal.SIGTERM)
         out_int, _ = proc.communicate(timeout=10)
         m_int = json.loads(manifest.read_text(encoding="utf-8"))
+        rec_pre = m_int["shards"]["rec_pre_pass"]
         rec_i1 = m_int["shards"]["rec_int"]
-        # Resume after interruption must rerun (not skip INTERRUPTED) and finish PASS
+        partial_log = ROOT / rec_i1["log_path"] if os.path.isabs(rec_i1["log_path"]) else (ROOT / rec_i1["log_path"])
+        if not partial_log.exists():
+            partial_log = log_dir / Path(rec_i1["log_path"]).name
+        orphan_alive = is_pid_or_pgid_alive(child_pid) or is_pid_or_pgid_alive(probe_pid)
+        # Resume after interruption must SKIP rec_pre_pass and rerun rec_int to PASS
         ri2 = run_runner(sandbox, manifest, log_dir, shards_json, ["--resume", "--compiler", str(comp_v1)])
         m_int2 = json.loads(manifest.read_text(encoding="utf-8"))
+        rec_pre2 = m_int2["shards"]["rec_pre_pass"]
         rec_i2 = m_int2["shards"]["rec_int"]
-        ok5 = (rec_i1["status"] == "INTERRUPTED" and rec_i2["status"] == "PASS"
-               and rec_i2["resume_reason"] == "prior_status_INTERRUPTED"
-               and rec_i2["attempt_number"] == 2)
-        record("05_resume_after_interruption", ok5, {
-            "summary": f"i1={rec_i1['status']}(rc={proc.returncode}) i2={rec_i2['status']}(reason={rec_i2['resume_reason']})",
+        ok5b = (rec_pre["status"] == "PASS"
+                and rec_i1["status"] == "INTERRUPTED"
+                and not orphan_alive
+                and partial_log.is_file()
+                and "[INTERRUPTED" in partial_log.read_text(encoding="utf-8", errors="replace")
+                and rec_pre2["attempt_number"] == 1
+                and "SKIP (valid PASS cached) rec_pre_pass" in ri2.stdout
+                and rec_i2["status"] == "PASS"
+                and rec_i2["resume_reason"] == "prior_status_INTERRUPTED"
+                and rec_i2["attempt_number"] == 2)
+        record("05b_resume_after_active_interruption", ok5b, {
+            "summary": f"i1={rec_i1['status']}(rc={proc.returncode}) pre_kept={rec_pre2['attempt_number']==1} orphan={orphan_alive} i2={rec_i2['status']}",
             "i1_rc": proc.returncode,
             "i1_status": rec_i1["status"],
             "i2_status": rec_i2["status"],
             "i2_reason": rec_i2["resume_reason"],
+            "prior_shard_kept_pass": rec_pre2["attempt_number"] == 1,
+            "orphan_process_alive": orphan_alive,
+            "partial_log_preserved": partial_log.is_file(),
             "manifest_intact": True,
         })
 
@@ -301,9 +408,9 @@ def main() -> int:
         })
 
         # 10. Resume after runner change (version bump invalidates cached PASS)
-        alt_runner = tmp / "verify_runner_v2_1.py"
+        alt_runner = tmp / "verify_runner_v2_1_test.py"
         alt_src = RUNNER.read_text(encoding="utf-8").replace(
-            'RUNNER_VERSION = "2.0.0"', 'RUNNER_VERSION = "2.0.1-test"'
+            'RUNNER_VERSION = "2.1.0"', 'RUNNER_VERSION = "2.1.1-test"'
         )
         alt_runner.write_text(alt_src, encoding="utf-8")
         r10 = run_runner(sandbox, manifest, log_dir, shards_json,
@@ -313,7 +420,7 @@ def main() -> int:
         m10 = json.loads(manifest.read_text(encoding="utf-8"))
         rec10 = m10["shards"]["rec_ok"]
         ok10 = (r10.returncode == 0 and rec10["resume_reason"] == "runner_version_changed"
-                and rec10["runner_version"] == "2.0.1-test"
+                and rec10["runner_version"] == "2.1.1-test"
                 and rec10["attempt_number"] == 6)
         record("10_resume_after_runner_change", ok10, {
             "summary": f"reason={rec10['resume_reason']} runner_ver={rec10['runner_version']}",
