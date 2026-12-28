@@ -213,6 +213,7 @@ struct DeliberationInput {
   // Stage 6.1: Optional active memory retrieval controls (all defaulted for backward compatibility)
   std::string query_subject;
   std::string query_relation;
+  bool allow_dam_retrieval = true;
   bool allow_wm_retrieval = true;
   bool allow_vsa_retrieval = true;
   double wm_min_similarity = 0.72;

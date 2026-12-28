@@ -1,17 +1,17 @@
 {
   "fingerprint": {
     "suite": "stage6_2_continual_learning",
-    "source_hash": "75fedffdef6b7ea9 (73 files)",
-    "binary_hash": "9bc174e5c237dea8",
+    "source_hash": "3626e2b1602057cd (79 files)",
+    "binary_hash": "c0a25657909fb55b",
     "compiler": "g++/clang 12.2.0",
-    "compiler_flags": "external",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
     "avx2": true,
     "fma": false,
-    "asan": true,
+    "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-27T13:39:57Z",
+    "timestamp_utc": "2026-12-28T15:13:57Z",
     "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
     "params": "CL-1..CL-10",
     "seeds": [202610, 202620, 202630]
@@ -77,7 +77,7 @@
     "max_bank_size": 128,
     "max_memory_bytes": 145400,
     "total_evicted": 4872,
-    "total_replayed": 159
+    "total_replayed": 160
   },
   "cl10_determinism": {
     "exact_predictions": true,

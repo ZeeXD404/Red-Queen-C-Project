@@ -1287,7 +1287,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   if (input.record_decision_trace) {
     trace.stage_sequence.push_back(static_cast<std::uint8_t>(DecisionStage::RetrieveMemory));
   }
-  const auto dam_det = cls_.hippocampus().recall_detailed(input.observation);
+  const auto dam_det = input.allow_dam_retrieval
+                           ? cls_.hippocampus().recall_detailed(input.observation)
+                           : decltype(cls_.hippocampus().recall_detailed(input.observation)){};
   const bool dam_hit = dam_det.found;
   const math::Vector& dam_key = dam_det.key;
   const math::Vector& dam_val = dam_det.value;

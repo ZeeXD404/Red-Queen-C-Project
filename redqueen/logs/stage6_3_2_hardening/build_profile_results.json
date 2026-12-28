@@ -1,0 +1,384 @@
+{
+  "01_clean_build": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 46.703,
+    "cpu_user_sec": 127.62,
+    "cpu_sys_sec": 2.17,
+    "peak_rss_kb": 510936,
+    "compiled_count": 18,
+    "compiled_files": [
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp",
+      "tests/test_stage6_3_2_closed_loop.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "02_noop_rebuild": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 6.582,
+    "cpu_user_sec": 6.26,
+    "cpu_sys_sec": 0.22,
+    "peak_rss_kb": 325300,
+    "compiled_count": 1,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "03_one_cpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 4.535,
+    "cpu_user_sec": 4.36,
+    "cpu_sys_sec": 0.11,
+    "peak_rss_kb": 199744,
+    "compiled_count": 1,
+    "compiled_files": [
+      "src/learning/continual_learning.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "04_one_hpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 25.336,
+    "cpu_user_sec": 52.52,
+    "cpu_sys_sec": 0.82,
+    "peak_rss_kb": 511604,
+    "compiled_count": 5,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/diag/replay.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "05_flags_changed": {
+    "cmd": "make -j3 EXTRA_CXXFLAGS=-DRQ_FLAG_REBUILD_TEST=1 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 47.29,
+    "cpu_user_sec": 132.36,
+    "cpu_sys_sec": 2.2,
+    "peak_rss_kb": 511112,
+    "compiled_count": 18,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "05b_flags_restored": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 45.896,
+    "cpu_user_sec": 128.19,
+    "cpu_sys_sec": 1.91,
+    "peak_rss_kb": 511056,
+    "compiled_count": 18,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp",
+      "src/engine/red_queen_agent.cpp",
+      "src/reasoning/math_processor.cpp",
+      "src/simulation/world_model.cpp",
+      "src/diag/diagnostics.cpp",
+      "src/reasoning/mechanism_synthesizer.cpp",
+      "src/control/cognitive_controller.cpp",
+      "src/diag/replay.cpp",
+      "src/memory/associative_memory.cpp",
+      "src/reasoning/vsa_reasoning.cpp",
+      "src/reasoning/hypothesis_engine.cpp",
+      "src/diag/state_inspector.cpp",
+      "src/neural/cfc_cell.cpp",
+      "src/neural/predictive_coding.cpp",
+      "src/neural/eprop_rnn.cpp",
+      "src/memory/working_memory.cpp",
+      "src/learning/continual_learning.cpp",
+      "src/math/linalg.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/rel_avx2/obj/engine/red_queen_agent.o",
+      "build/rel_avx2/obj/reasoning/math_processor.o",
+      "build/rel_avx2/obj/simulation/world_model.o",
+      "build/rel_avx2/obj/diag/diagnostics.o",
+      "build/rel_avx2/obj/reasoning/mechanism_synthesizer.o",
+      "build/rel_avx2/obj/control/cognitive_controller.o",
+      "build/rel_avx2/obj/diag/replay.o",
+      "build/rel_avx2/obj/memory/associative_memory.o",
+      "build/rel_avx2/obj/reasoning/vsa_reasoning.o",
+      "build/rel_avx2/obj/reasoning/hypothesis_engine.o",
+      "build/rel_avx2/obj/diag/state_inspector.o",
+      "build/rel_avx2/obj/neural/cfc_cell.o",
+      "build/rel_avx2/obj/neural/predictive_coding.o",
+      "build/rel_avx2/obj/neural/eprop_rnn.o",
+      "build/rel_avx2/obj/memory/working_memory.o",
+      "build/rel_avx2/obj/learning/continual_learning.o",
+      "build/rel_avx2/obj/math/linalg.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "06_test_cpp_changed": {
+    "cmd": "make -j3 build/bin/test_stage6_3_2_closed_loop",
+    "exit_code": 0,
+    "timed_out": false,
+    "wall_sec": 6.486,
+    "cpu_user_sec": 6.27,
+    "cpu_sys_sec": 0.13,
+    "peak_rss_kb": 326244,
+    "compiled_count": 1,
+    "compiled_files": [
+      "tests/test_stage6_3_2_closed_loop.cpp"
+    ],
+    "linked_targets": [
+      "build/rel_avx2/obj/tests/test_stage6_3_2_closed_loop.o",
+      "build/bin/test_stage6_3_2_closed_loop"
+    ]
+  },
+  "07_per_tu_timings": [
+    {
+      "src": "src/engine/red_queen_agent.cpp",
+      "wall_sec": 21.897,
+      "cpu_user_sec": 21.36,
+      "cpu_sys_sec": 0.19,
+      "peak_rss_kb": 510192,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/math_processor.cpp",
+      "wall_sec": 9.05,
+      "cpu_user_sec": 8.75,
+      "cpu_sys_sec": 0.14,
+      "peak_rss_kb": 308596,
+      "exit_code": 0
+    },
+    {
+      "src": "src/simulation/world_model.cpp",
+      "wall_sec": 8.5,
+      "cpu_user_sec": 8.23,
+      "cpu_sys_sec": 0.11,
+      "peak_rss_kb": 273900,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/hypothesis_engine.cpp",
+      "wall_sec": 7.566,
+      "cpu_user_sec": 7.25,
+      "cpu_sys_sec": 0.18,
+      "peak_rss_kb": 289616,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/diagnostics.cpp",
+      "wall_sec": 7.089,
+      "cpu_user_sec": 6.86,
+      "cpu_sys_sec": 0.1,
+      "peak_rss_kb": 283472,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/mechanism_synthesizer.cpp",
+      "wall_sec": 6.927,
+      "cpu_user_sec": 6.64,
+      "cpu_sys_sec": 0.14,
+      "peak_rss_kb": 256788,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/replay.cpp",
+      "wall_sec": 6.384,
+      "cpu_user_sec": 6.16,
+      "cpu_sys_sec": 0.11,
+      "peak_rss_kb": 315204,
+      "exit_code": 0
+    },
+    {
+      "src": "src/control/cognitive_controller.cpp",
+      "wall_sec": 5.195,
+      "cpu_user_sec": 4.94,
+      "cpu_sys_sec": 0.15,
+      "peak_rss_kb": 213020,
+      "exit_code": 0
+    },
+    {
+      "src": "src/memory/associative_memory.cpp",
+      "wall_sec": 4.851,
+      "cpu_user_sec": 4.67,
+      "cpu_sys_sec": 0.11,
+      "peak_rss_kb": 220168,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/cfc_cell.cpp",
+      "wall_sec": 4.193,
+      "cpu_user_sec": 3.97,
+      "cpu_sys_sec": 0.14,
+      "peak_rss_kb": 197752,
+      "exit_code": 0
+    },
+    {
+      "src": "src/learning/continual_learning.cpp",
+      "wall_sec": 4.137,
+      "cpu_user_sec": 4.0,
+      "cpu_sys_sec": 0.08,
+      "peak_rss_kb": 200036,
+      "exit_code": 0
+    },
+    {
+      "src": "src/diag/state_inspector.cpp",
+      "wall_sec": 3.946,
+      "cpu_user_sec": 3.75,
+      "cpu_sys_sec": 0.12,
+      "peak_rss_kb": 263412,
+      "exit_code": 0
+    },
+    {
+      "src": "src/reasoning/vsa_reasoning.cpp",
+      "wall_sec": 3.678,
+      "cpu_user_sec": 3.44,
+      "cpu_sys_sec": 0.16,
+      "peak_rss_kb": 204684,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/predictive_coding.cpp",
+      "wall_sec": 3.67,
+      "cpu_user_sec": 3.48,
+      "cpu_sys_sec": 0.12,
+      "peak_rss_kb": 183064,
+      "exit_code": 0
+    },
+    {
+      "src": "src/neural/eprop_rnn.cpp",
+      "wall_sec": 2.837,
+      "cpu_user_sec": 2.73,
+      "cpu_sys_sec": 0.07,
+      "peak_rss_kb": 173656,
+      "exit_code": 0
+    },
+    {
+      "src": "src/math/linalg.cpp",
+      "wall_sec": 2.692,
+      "cpu_user_sec": 2.48,
+      "cpu_sys_sec": 0.17,
+      "peak_rss_kb": 283744,
+      "exit_code": 0
+    },
+    {
+      "src": "src/memory/working_memory.cpp",
+      "wall_sec": 2.092,
+      "cpu_user_sec": 1.93,
+      "cpu_sys_sec": 0.12,
+      "peak_rss_kb": 162484,
+      "exit_code": 0
+    }
+  ],
+  "checks": {
+    "clean_compiled_18": true,
+    "noop_compiled_0": false,
+    "one_cpp_compiled_1": true,
+    "one_hpp_rebuilt_subset": true,
+    "flags_rebuilt_all_18": true,
+    "test_cpp_compiled_only_test": true
+  },
+  "all_checks_passed": false,
+  "02b_noop_rebuild_after_secondary_fix": {
+    "wall_sec": 0.1128,
+    "compiled_count": 0,
+    "compiled_files": [],
+    "stdout": ""
+  }
+}
