@@ -160,11 +160,44 @@ SkillGateDecision evaluate_skill_gate(const ProceduralSkill& skill,
                  reasoning::TransferDecision::DeferInsufficientStructuralMatch) {
         dec.checks.uncertainty_and_transfer_ok = false;
         dec.checks.failure_detail = "insufficient_structural_transfer_match";
-      } else if (ctx.transfer_candidate.decision == reasoning::TransferDecision::Adapt) {
-        transfer_adapt_needed = true;
-        if (!ctx.transfer_candidate.adapted_subgoal_rel.empty() &&
-            ctx.transfer_candidate.adapted_subgoal_rel.size() == dec.adapted_rel_subgoal.size()) {
-          dec.adapted_rel_subgoal = ctx.transfer_candidate.adapted_subgoal_rel;
+      } else {
+        if (!ctx.transfer_candidate.missing_source_roles.empty()) {
+          dec.checks.uncertainty_and_transfer_ok = false;
+          dec.checks.failure_detail = "incomplete_transfer_evidence_missing_role";
+        } else if (!ctx.goal_obs.empty() && ctx.current_obs.size() == ctx.goal_obs.size() &&
+                   !ctx.transfer_candidate.adapted_subgoal_rel.empty()) {
+          math::Vector cur_delta(ctx.goal_obs.size(), 0.0);
+          double delta_norm_sq = 0.0;
+          for (std::size_t i = 0; i < cur_delta.size(); ++i) {
+            cur_delta[i] = ctx.goal_obs[i] - ctx.current_obs[i];
+            delta_norm_sq += cur_delta[i] * cur_delta[i];
+          }
+          double sub_norm_sq = 0.0;
+          const std::size_t n_dir =
+              std::min(ctx.transfer_candidate.adapted_subgoal_rel.size(), cur_delta.size());
+          for (std::size_t i = 0; i < n_dir; ++i) {
+            sub_norm_sq += ctx.transfer_candidate.adapted_subgoal_rel[i] *
+                           ctx.transfer_candidate.adapted_subgoal_rel[i];
+          }
+          if (delta_norm_sq > 1e-9 && sub_norm_sq > 1e-9) {
+            const double sub_align = vec_cos(ctx.transfer_candidate.adapted_subgoal_rel, cur_delta);
+            if (sub_align < 0.0) {
+              dec.checks.constraints_ok = false;
+              dec.checks.uncertainty_and_transfer_ok = false;
+              dec.checks.failure_detail = "transfer_subgoal_direction_reversed";
+            } else if (sub_align < ctx.min_goal_alignment) {
+              dec.checks.uncertainty_and_transfer_ok = false;
+              dec.checks.failure_detail = "transfer_subgoal_direction_incompatible";
+            }
+          }
+        }
+        if (dec.checks.constraints_ok && dec.checks.uncertainty_and_transfer_ok &&
+            ctx.transfer_candidate.decision == reasoning::TransferDecision::Adapt) {
+          transfer_adapt_needed = true;
+          if (!ctx.transfer_candidate.adapted_subgoal_rel.empty() &&
+              ctx.transfer_candidate.adapted_subgoal_rel.size() == dec.adapted_rel_subgoal.size()) {
+            dec.adapted_rel_subgoal = ctx.transfer_candidate.adapted_subgoal_rel;
+          }
         }
       }
     }

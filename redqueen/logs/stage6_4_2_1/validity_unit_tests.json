@@ -1,0 +1,13 @@
+{
+  "suite": "stage6_4_2_1_validity",
+  "passed": 6,
+  "failed": 0,
+  "tests": [
+    {"id":"V-1_dam_provenance_isolation_and_real_conflict","status":"PASS","detail":"mse1=0.024619 mse5=0.002864 s5_conflict=0 real_conflict=1"},
+    {"id":"V-2_subgoal_direction_and_missing_role_gating","status":"PASS","detail":"ok=Approve rev=Reject orth=Defer miss=Defer inc=Defer adp=Adapt"},
+    {"id":"V-3_planner_bit_identical_determinism","status":"PASS","detail":"diff=0.000000"},
+    {"id":"V-4_targetless_decision_channel_separation","status":"PASS","detail":"strat=1 strat_id=1 act_dim=2"},
+    {"id":"V-5_compositional_success_forbids_abstention_or_skip","status":"PASS","detail":""},
+    {"id":"V-6_no_prepopulated_task_b_before_shift","status":"PASS","detail":"cos=-0.514496"}
+  ]
+}

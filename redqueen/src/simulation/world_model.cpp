@@ -124,6 +124,12 @@ void LatentWorldModel::compute_prior(const math::Vector& h, math::Vector& mu,
   }
 }
 
+void LatentWorldModel::compute_prior_mu_inplace(const math::Vector& h, math::Vector& mu) const {
+  if (mu.size() != cfg_.stoch_dim) mu = math::Vector(cfg_.stoch_dim);
+  math::gemv(1.0, W_prior_mu_, h.span(), 0.0, mu.span());
+  math::add(mu.span(), b_prior_mu_.span(), mu.span());
+}
+
 void LatentWorldModel::compute_posterior(const math::Vector& h, const math::Vector& obs,
                                          math::Vector& mu, math::Vector& std) const {
   math::Vector cat(cfg_.det_dim + cfg_.obs_dim);
@@ -160,6 +166,25 @@ void LatentWorldModel::decode_obs_and_reward(const math::Vector& h, const math::
     r_hid[i] = std::tanh(r_hid[i]);
   }
   out_reward = math::dot(w_dec_rew2_.span(), r_hid.span()) + b_dec_rew2_;
+}
+
+void LatentWorldModel::decode_obs_and_reward_inplace(const math::Vector& h, const math::Vector& z,
+                                                     math::Vector& lat_buf,
+                                                     math::Vector& r_hid_buf,
+                                                     math::Vector& out_obs,
+                                                     double& out_reward) const {
+  for (std::size_t i = 0; i < cfg_.det_dim; ++i) lat_buf[i] = h[i];
+  for (std::size_t i = 0; i < cfg_.stoch_dim; ++i) lat_buf[cfg_.det_dim + i] = z[i];
+
+  math::gemv(1.0, W_dec_obs_, lat_buf.span(), 0.0, out_obs.span());
+  math::add(out_obs.span(), b_dec_obs_.span(), out_obs.span());
+
+  math::gemv(1.0, W_dec_rew1_, lat_buf.span(), 0.0, r_hid_buf.span());
+  math::add(r_hid_buf.span(), b_dec_rew1_.span(), r_hid_buf.span());
+  for (std::size_t i = 0; i < kRewardHiddenDim; ++i) {
+    r_hid_buf[i] = std::tanh(r_hid_buf[i]);
+  }
+  out_reward = math::dot(w_dec_rew2_.span(), r_hid_buf.span()) + b_dec_rew2_;
 }
 
 void LatentWorldModel::observe_initial(const math::Vector& initial_obs) {
@@ -1491,7 +1516,9 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
 
   math::Vector h_sim(cfg_.det_dim), h_next(cfg_.det_dim), z_sim(cfg_.stoch_dim);
   math::Vector cfc_in(cfg_.stoch_dim + D);
-  math::Vector mu_p, std_p, obs_hat(cfg_.obs_dim, 0.0);
+  math::Vector mu_p(cfg_.stoch_dim), obs_hat(cfg_.obs_dim, 0.0);
+  math::Vector lat_buf(cfg_.det_dim + cfg_.stoch_dim);
+  math::Vector r_hid_buf(kRewardHiddenDim);
 
   // Offset-free closed-loop MPC anchoring + adaptive dimension weighting (ignoring
   // ambiguous mode dimensions and preventing fast-derivative dims from overpowering spatial targets)
@@ -1575,11 +1602,11 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
 
         det_core_.step_from_state(cfc_in, dt, h_sim, h_next);
         std::copy(h_next.span().begin(), h_next.span().end(), h_sim.span().begin());
-        compute_prior(h_sim, mu_p, std_p);
+        compute_prior_mu_inplace(h_sim, mu_p);
         std::copy(mu_p.span().begin(), mu_p.span().end(), z_sim.span().begin());
 
         double r_hat = 0.0;
-        decode_obs_and_reward(h_sim, z_sim, obs_hat, r_hat);
+        decode_obs_and_reward_inplace(h_sim, z_sim, lat_buf, r_hid_buf, obs_hat, r_hat);
         if (use_rls) {
           phi_sim[0] = 1.0;
           for (std::size_t i = 0; i < cfg_.obs_dim; ++i) {

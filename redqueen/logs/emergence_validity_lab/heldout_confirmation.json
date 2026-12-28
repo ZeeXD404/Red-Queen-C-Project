@@ -1,0 +1,15 @@
+{
+  "suite": "stage6_4_2_1_heldout_confirmation",
+  "seeds": [99200,99201,99202,99203,99204],
+  "results": [
+    {"exp":"E-9_strategy_formation_valid","arm":"FullArchitecture","n":5,"mean":0.600000,"std":0.547723,"ci95":[0.200000,1.000000]},
+    {"exp":"E-9_strategy_formation_valid","arm":"IsolatedComponents","n":5,"mean":0.200000,"std":0.447214,"ci95":[0.000000,0.600000]},
+    {"exp":"E-9_strategy_formation_valid","arm":"NoCrossComponentInteraction","n":5,"mean":0.400000,"std":0.547723,"ci95":[0.000000,0.800000]},
+    {"exp":"E-10_coupled_compositional","arm":"FullArchitecture","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-10_coupled_compositional","arm":"IsolatedComponents","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-10_coupled_compositional","arm":"NoCrossComponentInteraction","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-11_online_adaptation","arm":"FullArchitecture","n":5,"mean":1.000000,"std":0.000000,"ci95":[1.000000,1.000000]},
+    {"exp":"E-11_online_adaptation","arm":"IsolatedComponents","n":5,"mean":0.000000,"std":0.000000,"ci95":[0.000000,0.000000]},
+    {"exp":"E-11_online_adaptation","arm":"NoFeedback","n":5,"mean":0.200000,"std":0.447214,"ci95":[0.000000,0.600000]}
+  ]
+}

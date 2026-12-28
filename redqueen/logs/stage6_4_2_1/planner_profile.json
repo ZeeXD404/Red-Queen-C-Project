@@ -1,0 +1,12 @@
+{
+  "before_empty_ms": 1171.874,
+  "before_pop_ms": 1180.530,
+  "before_rss_kb": 9100,
+  "after_empty_ms": 285.629,
+  "after_pop_ms": 274.833,
+  "after_rss_kb": 11072,
+  "sub_used_empty": false,
+  "sub_used_pop": true,
+  "score_empty": -34.449,
+  "score_pop": -34.378
+}

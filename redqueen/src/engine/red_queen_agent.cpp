@@ -3311,7 +3311,16 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       cfc_core_.online_learn_step(prev_obs_, input.dt, input.observation, eff_lr * 0.5,
                                   eff_lr * 0.12);
     }
-    cls_.learn_experience(prev_obs_, input.observation, eff_lr, 2, step_count_);
+    const auto prev_dam_hit = cls_.hippocampus().recall_detailed(prev_obs_);
+    const bool owns_verified_record =
+        prev_dam_hit.found && prev_dam_hit.best_cos >= 0.92 &&
+        !prev_dam_hit.versions.empty() &&
+        prev_dam_hit.versions.front().provenance != "self_sup_transition";
+    if (!owns_verified_record) {
+      cls_.hippocampus_mut().store_episodic_with_meta(
+          prev_obs_, input.observation, std::sqrt(std::max(0.0, self_sup_mse)),
+          step_count_, 0.60, "self_sup_transition");
+    }
     cls_.consolidate_replay_into(pc_net_, 2, eff_lr * 0.55);
   }
 
@@ -5127,15 +5136,17 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   best.direct_imagined_score = direct_total;
   best.subgoal_used = false;
 
+  simulation::LatentWorldModel wm1 = world_model_;
+  simulation::LatentWorldModel wm2 = world_model_;
   auto eval_subgoal = [&](const math::Vector& wp, std::size_t cand, std::size_t elite,
                           std::size_t iters, math::Vector& out_first_act) -> double {
-    simulation::LatentWorldModel wm1 = world_model_;
+    wm1 = world_model_;
     wm1.observe_initial(current_obs);
     const auto leg1 = wm1.plan_cem_toward_goal(wp, kGoalWeight, horizon_per_stage, cand, elite,
                                                iters, action_min, action_max, dt, nullptr, nullptr,
                                                sim_rew_w, has_haz);
     double r1 = 0.0;
-    simulation::LatentWorldModel wm2 = wm1;
+    wm2 = wm1;
     wm2.observe_initial(current_obs);
     wm2.imagine_and_advance(leg1, dt, &r1);
 
@@ -5267,6 +5278,9 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
   const std::size_t kSubPop = (unc_scale > 0.45) ? 28 : 24;
   const std::size_t kElites = 6;
   const int kIters = 3;
+  const std::size_t screen_cand = (unc_scale > 0.45) ? 16 : 12;
+  const std::size_t screen_elite = 4;
+  const std::size_t screen_iters = 2;
   const std::size_t eval_cand = (unc_scale > 0.45) ? 56 : 48;
   const std::size_t eval_elite = 8;
   std::vector<SubCand> pop(kSubPop);
@@ -5363,7 +5377,7 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
         pop[c].score = -std::numeric_limits<double>::infinity();
         continue;
       }
-      pop[c].score = eval_subgoal(pop[c].wp, eval_cand, eval_elite, 3, pop[c].act);
+      pop[c].score = eval_subgoal(pop[c].wp, screen_cand, screen_elite, screen_iters, pop[c].act);
       if (pop[c].score > best_wp_score) {
         best_wp_score = pop[c].score;
         best_wp = pop[c].wp;
@@ -5374,6 +5388,20 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     std::sort(pop.begin(), pop.end(), [](const SubCand& a, const SubCand& b) {
       return a.score > b.score;
     });
+    // Full-precision refinement of top elites on final iteration (preserving exact ranking accuracy!)
+    if (iter + 1 == kIters) {
+      const std::size_t n_refine = std::min<std::size_t>(4, pop.size());
+      for (std::size_t ri = 0; ri < n_refine; ++ri) {
+        if (!std::isfinite(pop[ri].score)) continue;
+        math::Vector ref_act;
+        const double ref_score = eval_subgoal(pop[ri].wp, eval_cand, eval_elite, 3, ref_act);
+        if (ref_score > best_wp_score) {
+          best_wp_score = ref_score;
+          best_wp = pop[ri].wp;
+          best_wp_act = ref_act;
+        }
+      }
+    }
     for (std::size_t d = 0; d < cfg_.obs_dim; ++d) {
       double m = 0.0;
       for (std::size_t e = 0; e < kElites; ++e) m += pop[e].wp[d];

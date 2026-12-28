@@ -190,10 +190,14 @@ class LatentWorldModel final : public arch::ISimulationEngine {
  private:
   void ensure_ewc_buffers();
   void compute_prior(const math::Vector& h, math::Vector& mu, math::Vector& std) const;
+  void compute_prior_mu_inplace(const math::Vector& h, math::Vector& mu) const;
   void compute_posterior(const math::Vector& h, const math::Vector& obs, math::Vector& mu,
                          math::Vector& std) const;
   void decode_obs_and_reward(const math::Vector& h, const math::Vector& z, math::Vector& out_obs,
                              double& out_reward) const;
+  void decode_obs_and_reward_inplace(const math::Vector& h, const math::Vector& z,
+                                     math::Vector& lat_buf, math::Vector& r_hid_buf,
+                                     math::Vector& out_obs, double& out_reward) const;
   void update_obs_stats(const math::Vector& obs, const math::Vector* prev_obs);
   void record_transition_impl(const math::Vector& prev_obs, const math::Vector& action,
                               const math::Vector& next_obs, double reward,
