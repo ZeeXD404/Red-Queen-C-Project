@@ -160,6 +160,12 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   double reward_mean() const noexcept { return rew_mean_; }
   double reward_std() const noexcept;
   double reward_model_mse() const noexcept { return ema_reward_mse_; }
+  // Phase 0 (P0.3): innovation-adaptive action-coupling dynamics diagnostics
+  std::size_t act_dyn_updates() const noexcept { return act_dyn_updates_; }
+  double act_dyn_mse_ema() const noexcept { return act_dyn_mse_ema_; }
+  double last_act_dyn_lambda() const noexcept { return last_act_dyn_lambda_; }
+  std::size_t act_dyn_surge_streak() const noexcept { return act_dyn_surge_streak_; }
+  bool act_dyn_ready() const noexcept { return act_dyn_updates_ >= cfg_.action_dim + 1; }
   bool has_hazard_samples() const noexcept { return !hazard_samples_.empty(); }
   bool has_obs_stats() const noexcept { return has_obs_stats_; }
   double obs_min_bound(std::size_t d) const noexcept {
@@ -283,6 +289,16 @@ class LatentWorldModel final : public arch::ISimulationEngine {
   bool has_dyn_pred_mse_ = false;
   double rssm_obs_mse_ema_ = 1.0;
   bool has_rssm_obs_mse_ = false;
+  // Phase 0 (P0.3): compact action-delta Jacobian estimator (Delta s ~= b + B a) with VFF-RLS
+  std::size_t act_dyn_feat_dim_ = 0;
+  math::Matrix act_dyn_W_;
+  math::Matrix act_dyn_P_;
+  std::size_t act_dyn_updates_ = 0;
+  double act_dyn_mse_ema_ = 0.05;
+  double act_dyn_err_base_ema_ = 0.01;
+  bool has_act_dyn_mse_ = false;
+  std::size_t act_dyn_surge_streak_ = 0;
+  double last_act_dyn_lambda_ = 0.96;
   std::vector<TransitionNode> graph_nodes_;
   std::vector<TransitionEdge> graph_edges_;
   std::vector<std::vector<std::size_t>> graph_adj_;

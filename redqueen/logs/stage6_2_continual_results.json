@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "stage6_2_continual_learning",
-    "source_hash": "5e8f57f1dc440958 (97 files)",
-    "binary_hash": "71d8723bed1be603",
+    "source_hash": "7139654d70585854 (99 files)",
+    "binary_hash": "b3a112f79b541120",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,30 +11,30 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-28T21:00:55Z",
+    "timestamp_utc": "2026-12-29T10:50:37Z",
     "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
     "params": "CL-1..CL-10",
     "seeds": [202610, 202620, 202630]
   },
   "cl1_overlapping": {
-    "stabilized_a_before": 0.021017,
-    "stabilized_a_after": 0.681423,
-    "stabilized_b_after": 0.152349,
-    "stabilized_forgetting": 0.660406,
-    "baseline_a_before": 0.022349,
-    "baseline_a_after": 0.873505,
-    "baseline_b_after": 0.075868,
-    "baseline_forgetting": 0.851156
+    "stabilized_a_before": 0.043551,
+    "stabilized_a_after": 0.747931,
+    "stabilized_b_after": 0.210106,
+    "stabilized_forgetting": 0.704379,
+    "baseline_a_before": 0.055365,
+    "baseline_a_after": 0.947667,
+    "baseline_b_after": 0.091044,
+    "baseline_forgetting": 0.892303
   },
   "cl2_collinear": {
     "dam_mse_0": 0.000000, "dam_mse_8": 0.000000, "dam_mse_16": 0.000636,
-    "agent_mse_0": 0.000625, "agent_mse_8": 0.029672, "agent_mse_16": 0.000313, "agent_mean_mse": 0.010203
+    "agent_mse_0": 0.000855, "agent_mse_8": 0.153559, "agent_mse_16": 0.000492, "agent_mean_mse": 0.051635
   },
   "cl3_disjoint_4task": {
-    "stabilized_avg_forgetting": 0.108832,
-    "stabilized_avg_final_mse": 0.141925,
-    "baseline_avg_forgetting": 0.128914,
-    "baseline_avg_final_mse": 0.155233
+    "stabilized_avg_forgetting": 0.025700,
+    "stabilized_avg_final_mse": 0.050976,
+    "baseline_avg_forgetting": 0.029181,
+    "baseline_avg_final_mse": 0.054711
   },
   "cl4_conflict": {
     "deferred_count": 1,
@@ -45,16 +45,16 @@
     "resolved_ok": true
   },
   "cl5_ablations": [
-    {"mode": "SelectivePriority", "ewc": true, "a_after": 0.681423, "b_after": 0.152349, "forgetting": 0.660406, "mean_ab": 0.416886},
-    {"mode": "SelectivePriority", "ewc": false, "a_after": 0.668680, "b_after": 0.157322, "forgetting": 0.647663, "mean_ab": 0.413001},
-    {"mode": "UniformRandom", "ewc": true, "a_after": 0.758478, "b_after": 0.122574, "forgetting": 0.737434, "mean_ab": 0.440526},
-    {"mode": "UniformRandom", "ewc": false, "a_after": 0.750625, "b_after": 0.125810, "forgetting": 0.729581, "mean_ab": 0.438218},
-    {"mode": "FifoRecency", "ewc": true, "a_after": 0.613725, "b_after": 0.177406, "forgetting": 0.592568, "mean_ab": 0.395566},
-    {"mode": "FifoRecency", "ewc": false, "a_after": 0.614332, "b_after": 0.175978, "forgetting": 0.593175, "mean_ab": 0.395155},
-    {"mode": "RecentOnly", "ewc": true, "a_after": 0.901094, "b_after": 0.076031, "forgetting": 0.879797, "mean_ab": 0.488563},
-    {"mode": "RecentOnly", "ewc": false, "a_after": 0.903415, "b_after": 0.076037, "forgetting": 0.882156, "mean_ab": 0.489726},
-    {"mode": "NoReplay", "ewc": true, "a_after": 0.870866, "b_after": 0.075853, "forgetting": 0.848516, "mean_ab": 0.473359},
-    {"mode": "NoReplay", "ewc": false, "a_after": 0.873505, "b_after": 0.075868, "forgetting": 0.851156, "mean_ab": 0.474687}
+    {"mode": "SelectivePriority", "ewc": true, "a_after": 0.747931, "b_after": 0.210106, "forgetting": 0.704379, "mean_ab": 0.479018},
+    {"mode": "SelectivePriority", "ewc": false, "a_after": 0.748905, "b_after": 0.209970, "forgetting": 0.705355, "mean_ab": 0.479438},
+    {"mode": "UniformRandom", "ewc": true, "a_after": 0.736323, "b_after": 0.202005, "forgetting": 0.693223, "mean_ab": 0.469164},
+    {"mode": "UniformRandom", "ewc": false, "a_after": 0.735746, "b_after": 0.199082, "forgetting": 0.692647, "mean_ab": 0.467414},
+    {"mode": "FifoRecency", "ewc": true, "a_after": 0.717243, "b_after": 0.245960, "forgetting": 0.667501, "mean_ab": 0.481601},
+    {"mode": "FifoRecency", "ewc": false, "a_after": 0.717943, "b_after": 0.245225, "forgetting": 0.668202, "mean_ab": 0.481584},
+    {"mode": "RecentOnly", "ewc": true, "a_after": 1.011430, "b_after": 0.078867, "forgetting": 0.966708, "mean_ab": 0.545149},
+    {"mode": "RecentOnly", "ewc": false, "a_after": 1.011495, "b_after": 0.079368, "forgetting": 0.966772, "mean_ab": 0.545431},
+    {"mode": "NoReplay", "ewc": true, "a_after": 0.949051, "b_after": 0.091186, "forgetting": 0.893730, "mean_ab": 0.520119},
+    {"mode": "NoReplay", "ewc": false, "a_after": 0.947667, "b_after": 0.091044, "forgetting": 0.892303, "mean_ab": 0.519355}
   ],
   "cl6_subsystems": {
     "pc_importance": 0.150200, "pc_hidden_after": 16,
@@ -83,7 +83,7 @@
     "exact_predictions": true,
     "exact_stats": true,
     "unique_cl_events": 5,
-    "total_cl_events": 51
+    "total_cl_events": 50
   },
   "summary": {
     "passed": 16,

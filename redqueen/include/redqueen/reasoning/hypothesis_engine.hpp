@@ -138,6 +138,7 @@ struct HypothesisEntry {
   bool is_null_model = false;
   std::string origin = "observation_error";
   std::string provenance = "derived";
+  std::string domain_id;  // Phase 0 (P0.1): optional explicit domain/task scope
 
   math::Vector representation;      // Normalized structural/context representation
   math::Vector context_centroid;    // Observed context scope center
@@ -232,6 +233,7 @@ struct PendingPrediction {
   std::uint64_t step = 0;
   math::Vector observation;
   math::Vector predicted_outcome;
+  std::string domain_id;  // Phase 0 (P0.1)
   double confidence = 0.0;
   UncertaintyBreakdown uncertainty;
   bool resolved = false;
@@ -274,6 +276,7 @@ struct ReasoningQuery {
   std::uint64_t experience_id = 0;
   math::Vector observation;
   math::Vector context_signature;
+  std::string domain_id;  // Phase 0 (P0.1): optional explicit task/domain scope
   std::vector<MemoryHint> memory_hints;
   std::vector<RelationalLink> relational_links;
   std::string target_query_subject;
@@ -420,7 +423,8 @@ class HypothesisEngine {
   // Stage 6.3.1 (Phase C): Predict before observing the outcome (prevents train/test leakage).
   PendingPrediction predict_and_record(const math::Vector& observation,
                                        std::uint64_t step,
-                                       std::uint64_t source_experience_id = 0);
+                                       std::uint64_t source_experience_id = 0,
+                                       const std::string& domain_id = "");
 
   // Stage 6.3.2 (Phase D): Record pre-outcome pending prediction directly from closed-loop ReasoningResult.
   std::uint64_t record_pending_prediction(const ReasoningQuery& query,
@@ -447,7 +451,8 @@ class HypothesisEngine {
                                               bool is_conflict = false,
                                               std::uint64_t source_experience_id = 0,
                                               EvidenceRole requested_role = EvidenceRole::Validation,
-                                              bool allow_model_update = true);
+                                              bool allow_model_update = true,
+                                              const std::string& domain_id = "");
 
   // Stage 6.3.1 (Phase E): Verifies DAG integrity, ID validity, and temporal ordering of a trace.
   bool validate_reasoning_trace(const ReasoningResult& res,
@@ -475,7 +480,8 @@ class HypothesisEngine {
                                                    const std::string& provenance,
                                                    std::uint64_t parent_id = 0,
                                                    double prior = 0.5,
-                                                   std::uint64_t creation_experience_id = 0);
+                                                   std::uint64_t creation_experience_id = 0,
+                                                   const std::string& domain_id = "");
 
   const std::vector<HypothesisEntry>& hypotheses() const noexcept { return hypotheses_; }
   const std::vector<PendingPrediction>& pending_predictions() const noexcept { return pending_preds_; }
@@ -504,7 +510,8 @@ class HypothesisEngine {
   double compute_ood_uncertainty(double ood_dist) const noexcept;
   void recompute_hypothesis_evidence_stats(HypothesisEntry& h);
   void update_posteriors_and_statuses(const math::Vector& obs, std::uint64_t step,
-                                      std::vector<ReasoningEvent>& events);
+                                      std::vector<ReasoningEvent>& events,
+                                      const std::string& domain_id = "");
   void enforce_capacity();
   bool is_duplicate_evidence(const HypothesisEntry& h, const HypothesisEvidence& ev,
                              bool& out_self_origin) const noexcept;
@@ -521,6 +528,8 @@ class HypothesisEngine {
   void append_evidence(HypothesisEntry& h, HypothesisEvidence ev);
   double scope_distance(const HypothesisEntry& h, const math::Vector& obs) const noexcept;
   bool is_in_exception_context(const HypothesisEntry& h, const math::Vector& obs) const noexcept;
+  bool is_context_match(const HypothesisEntry& h, const math::Vector& obs,
+                        const std::string& domain_id) const noexcept;
 
   struct CalibrationSample {
     double confidence = 0.0;

@@ -492,6 +492,15 @@ struct DeliberationResult {
 
   math::Vector output_prediction;
   math::Vector planned_action;
+  enum class ActionSource : std::uint8_t {
+    None = 0,
+    CemPlanner = 1,
+    SkillGateApproved = 2,
+    SkillGateAdapted = 3,
+    DeferredScaled = 4
+  };
+  ActionSource action_source = ActionSource::None;
+  std::string action_arbitration_reason;
   bool autonomous_subgoal_active = false;
   math::Vector active_subgoal;
 

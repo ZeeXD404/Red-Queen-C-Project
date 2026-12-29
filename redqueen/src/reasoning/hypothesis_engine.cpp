@@ -413,6 +413,55 @@ bool HypothesisEngine::is_in_exception_context(const HypothesisEntry& h,
   return false;
 }
 
+bool HypothesisEngine::is_context_match(const HypothesisEntry& h,
+                                        const math::Vector& obs,
+                                        const std::string& domain_id) const noexcept {
+  if (h.is_null_model) {
+    return true;
+  }
+  if (!domain_id.empty() && !h.domain_id.empty() && domain_id != h.domain_id) {
+    return false;
+  }
+  if (is_in_exception_context(h, obs)) {
+    return false;
+  }
+  if (h.scope_samples >= 1 && vec_finite(obs, cfg_.obs_dim) &&
+      h.context_centroid.size() == cfg_.obs_dim) {
+    const double sd = scope_distance(h, obs);
+    if (sd > cfg_.context_match_radius * 1.35) {
+      return false;
+    }
+    if (cfg_.obs_dim >= 2) {
+      // Phase 0 (P0.1): Directional cosine isolation applies when a hypothesis has
+      // localized observed support (tight task cluster). A hypothesis that has earned
+      // broad empirical variance across multiple quadrants uses Mahalanobis scope distance.
+      double mean_var = 0.0;
+      if (h.scope_samples >= 6 && h.context_m2.size() == cfg_.obs_dim) {
+        const double inv_df = 1.0 / static_cast<double>(h.scope_samples - 1);
+        for (std::size_t j = 0; j < cfg_.obs_dim; ++j) {
+          mean_var += std::max(0.0, h.context_m2[j] * inv_df);
+        }
+        mean_var /= static_cast<double>(cfg_.obs_dim);
+      }
+      const bool localized_cluster = (h.scope_samples < 6) || (mean_var < 0.05);
+      if (localized_cluster) {
+        const double n_obs = math::l2_norm(obs.span());
+        const double n_cen = math::l2_norm(h.context_centroid.span());
+        const double l2_d = vec_l2_diff(obs, h.context_centroid);
+        if (n_obs > 1e-9 && n_cen > 1e-9) {
+          const double cos_s = math::dot(obs.span(), h.context_centroid.span()) / (n_obs * n_cen);
+          if (cos_s < 0.35 && l2_d > 0.70) {
+            return false;
+          }
+        } else if (l2_d > 0.70) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 bool HypothesisEngine::matches_creation_pair(const HypothesisEntry& h,
                                              const math::Vector& obs,
                                              const math::Vector& outcome,
@@ -645,7 +694,8 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
     const std::string& provenance,
     std::uint64_t parent_id,
     double prior,
-    std::uint64_t creation_experience_id) {
+    std::uint64_t creation_experience_id,
+    const std::string& domain_id) {
   if (!cfg_.enable_generation || !vec_finite(obs, cfg_.obs_dim) ||
       !vec_finite(outcome, cfg_.target_dim)) {
     return 0;
@@ -662,6 +712,7 @@ std::uint64_t HypothesisEngine::create_hypothesis_from_observation(
   h.status = HypothesisStatus::Candidate;
   h.origin = origin;
   h.provenance = provenance;
+  h.domain_id = domain_id;
   h.context_centroid = obs;
   h.context_m2 = math::Vector(cfg_.obs_dim, 0.0);
   h.scope_samples = 1;
@@ -750,17 +801,20 @@ void HypothesisEngine::enforce_capacity() {
 
 void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
                                                       std::uint64_t step,
-                                                      std::vector<ReasoningEvent>& events) {
+                                                      std::vector<ReasoningEvent>& events,
+                                                      const std::string& domain_id) {
   ensure_null_model();
   if (hypotheses_.empty()) return;
 
   const double ood_d = compute_ood_distance(obs);
   const double ood_u = compute_ood_uncertainty(ood_d);
 
+  std::vector<bool> ctx_matches(hypotheses_.size(), true);
   std::vector<double> log_posts(hypotheses_.size(), -1e9);
   double max_lp = -1e18;
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const auto& h = hypotheses_[i];
+    ctx_matches[i] = is_context_match(h, obs, domain_id);
     if (h.status == HypothesisStatus::Rejected) {
       log_posts[i] = -30.0;
     } else if (!cfg_.enable_hypothesis_competition) {
@@ -782,8 +836,9 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
                                    ? (1.8 * (sd - cfg_.context_match_radius))
                                    : 0.0;
       const double exc_pen = is_in_exception_context(h, obs) ? 4.0 : 0.0;
+      const double ctx_pen = ctx_matches[i] ? 0.0 : 3.5;
       const double con_pen = cfg_.enable_conflict_handling ? (1.2 * h.contradiction_ratio) : 0.0;
-      log_posts[i] = safe_log(h.prior) + h.cumulative_log_lik - scope_pen - exc_pen - con_pen;
+      log_posts[i] = safe_log(h.prior) + h.cumulative_log_lik - scope_pen - exc_pen - ctx_pen - con_pen;
     }
     if (log_posts[i] > max_lp) max_lp = log_posts[i];
   }
@@ -817,6 +872,11 @@ void HypothesisEngine::update_posteriors_and_statuses(const math::Vector& obs,
         0.42 * norm_ent + 0.38 * evid_lack + 0.20 * h.contradiction_ratio, 0.0, 1.0);
 
     if (h.status == HypothesisStatus::Rejected) {
+      continue;
+    }
+    if (!h.is_null_model && !ctx_matches[i]) {
+      // Phase 0 (P0.1): do NOT mutate an out-of-context hypothesis's lifecycle status
+      // when evaluating a query belonging to another task/domain.
       continue;
     }
     if (!h.is_null_model) {
@@ -870,6 +930,7 @@ std::uint64_t HypothesisEngine::record_pending_prediction(const ReasoningQuery& 
   pp.step = query.step;
   pp.observation = query.observation;
   pp.predicted_outcome = res.predicted_outcome;
+  pp.domain_id = query.domain_id;
   pp.confidence = res.calibrated_confidence;
   pp.uncertainty = res.uncertainty;
   pp.resolved = false;
@@ -883,11 +944,13 @@ std::uint64_t HypothesisEngine::record_pending_prediction(const ReasoningQuery& 
 
 PendingPrediction HypothesisEngine::predict_and_record(const math::Vector& observation,
                                                        std::uint64_t step,
-                                                       std::uint64_t source_experience_id) {
+                                                       std::uint64_t source_experience_id,
+                                                       const std::string& domain_id) {
   ReasoningQuery q;
   q.step = step;
   q.experience_id = source_experience_id;
   q.observation = observation;
+  q.domain_id = domain_id;
   const ReasoningResult r = reason(q);
   const std::uint64_t pid = record_pending_prediction(q, r);
   (void)pid;
@@ -926,7 +989,7 @@ double HypothesisEngine::resolve_prediction(std::uint64_t prediction_id,
 
     auto evs = observe_outcome(step, pp.observation, actual_outcome, source_id, dependency_group,
                                reliability, is_conflict, pp.source_experience_id,
-                               EvidenceRole::Validation, allow_model_update);
+                               EvidenceRole::Validation, allow_model_update, pp.domain_id);
     if (out_events) {
       out_events->insert(out_events->end(), evs.begin(), evs.end());
     }
@@ -969,7 +1032,8 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     bool is_conflict,
     std::uint64_t source_experience_id,
     EvidenceRole requested_role,
-    bool allow_model_update) {
+    bool allow_model_update,
+    const std::string& domain_id) {
   std::vector<ReasoningEvent> events;
   if (!vec_finite(observation, cfg_.obs_dim) || !vec_finite(actual_outcome, cfg_.target_dim)) {
     return events;
@@ -1027,6 +1091,13 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
       continue;
     }
 
+    const bool ctx_match = is_context_match(h, observation, domain_id);
+    if (!ctx_match) {
+      // Phase 0 (P0.1): strictly skip cross-task/out-of-context hypotheses so Task B
+      // never contradicts, dilutes, or shifts weights/centroid of Task A.
+      continue;
+    }
+
     const math::Vector pred = predict_with_hypothesis(h, observation);
     const double mse = vec_mse(pred, actual_outcome);
     const double rmse = std::sqrt(mse);
@@ -1069,13 +1140,7 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
       continue;
     }
 
-    const double sd = scope_distance(h, observation);
-    const bool in_exc = is_in_exception_context(h, observation);
-    const bool in_scope = !in_exc && ((sd <= cfg_.context_match_radius * 1.35) || (h.scope_samples < 3));
-
-    if (in_exc) {
-      continue;
-    }
+    const bool in_scope = ctx_match;
 
     const double ref_var = std::max(0.08, std::min(1.5, null_mse + 0.06));
     const double llr = std::clamp(0.8 * (ref_var - mse) / ref_var, -3.5, 3.0);
@@ -1155,7 +1220,7 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     const std::string origin = is_conflict ? "contradiction_branch" : "observation_error";
     const std::uint64_t new_id = create_hypothesis_from_observation(
         observation, actual_outcome, step, origin, source_id, parent_id, 0.55,
-        source_experience_id);
+        source_experience_id, domain_id);
     if (new_id != 0) {
       events.push_back({"hypothesis.generated", "OK", "hyp_" + std::to_string(new_id), origin,
                         "{\"parent_id\":" + std::to_string(parent_id) +
@@ -1177,7 +1242,7 @@ std::vector<ReasoningEvent> HypothesisEngine::observe_outcome(
     }
   }
 
-  update_posteriors_and_statuses(observation, step, events);
+  update_posteriors_and_statuses(observation, step, events, domain_id);
   return events;
 }
 
@@ -1286,7 +1351,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
                                  mh.dependency_group, mh.reliability, mh.has_conflict,
                                  mh.source_experience_id,
                                  same_as_query ? EvidenceRole::Generation : role,
-                                 !mh.has_conflict);
+                                 !mh.has_conflict, query.domain_id);
       res.events.insert(res.events.end(), evs.begin(), evs.end());
     }
     for (const auto& h : hypotheses_) {
@@ -1547,7 +1612,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
     auto evs = observe_outcome(query.step, query.observation, query.observed_outcome,
                                query.outcome_source_id, query.outcome_dependency_group,
                                query.outcome_reliability, false, query.experience_id,
-                               EvidenceRole::Validation, true);
+                               EvidenceRole::Validation, true, query.domain_id);
     res.events.insert(res.events.end(), evs.begin(), evs.end());
     std::vector<std::uint64_t> ev_ids;
     std::vector<std::uint64_t> hyp_ids;
@@ -1562,7 +1627,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
     add_step(ReasoningOp::EvaluateEvidence, "observed_outcome", "posteriors_updated",
              0.8, 0.2, "outcome_evidence_evaluated", "OK", false, ev_ids, hyp_ids);
   } else {
-    update_posteriors_and_statuses(query.observation, query.step, res.events);
+    update_posteriors_and_statuses(query.observation, query.step, res.events, query.domain_id);
   }
 
   // Step 6: Competition among hypotheses (including null/noise model!)
@@ -1575,9 +1640,49 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
   std::vector<std::uint64_t> evaluated_hyp_ids;
   std::vector<std::uint64_t> evaluated_ev_ids;
 
+  std::vector<bool> comp_eligible(hypotheses_.size(), false);
+  bool any_non_null_strict = false;
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const auto& h = hypotheses_[i];
     if (h.status == HypothesisStatus::Rejected) continue;
+    if (h.is_null_model) {
+      comp_eligible[i] = true;
+    } else if (is_context_match(h, query.observation, query.domain_id)) {
+      comp_eligible[i] = true;
+      any_non_null_strict = true;
+    }
+  }
+  // If the query lies strictly between multiple disjoint hypotheses (e.g. origin boundary),
+  // include same-domain in-radius non-rejected hypotheses so ambiguity is detected honestly.
+  // Never resurrect a single unvalidated 1-sample hypothesis (e.g. angular OOD opposite direction).
+  if (!any_non_null_strict) {
+    std::vector<std::size_t> fallback_idxs;
+    for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
+      const auto& h = hypotheses_[i];
+      if (h.status == HypothesisStatus::Rejected || h.is_null_model) continue;
+      if (!query.domain_id.empty() && !h.domain_id.empty() && query.domain_id != h.domain_id) {
+        continue;
+      }
+      if (!is_in_exception_context(h, query.observation) &&
+          scope_distance(h, query.observation) <= cfg_.context_match_radius * 1.35) {
+        fallback_idxs.push_back(i);
+      }
+    }
+    if (fallback_idxs.size() >= 2) {
+      for (std::size_t idx : fallback_idxs) {
+        comp_eligible[idx] = true;
+      }
+    } else if (fallback_idxs.size() == 1) {
+      const auto& h = hypotheses_[fallback_idxs[0]];
+      if (h.scope_samples >= 2 && h.effective_support_n >= 1.0) {
+        comp_eligible[fallback_idxs[0]] = true;
+      }
+    }
+  }
+
+  for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
+    const auto& h = hypotheses_[i];
+    if (h.status == HypothesisStatus::Rejected || !comp_eligible[i]) continue;
     ++eval_cnt;
     add_unique_u64(evaluated_hyp_ids, h.id);
     for (const auto& ev : h.evidence_log) {
@@ -1594,6 +1699,18 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
       best_idx = i;
     } else if (h.confidence > second_c) {
       second_c = h.confidence;
+    }
+  }
+
+  // Fallback if all non-rejected hypotheses were out-of-context (shouldn't happen when null model enabled)
+  if (eval_cnt == 0) {
+    for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
+      const auto& h = hypotheses_[i];
+      if (h.status == HypothesisStatus::Rejected) continue;
+      if (h.confidence > best_c) {
+        best_c = h.confidence;
+        best_idx = i;
+      }
     }
   }
 
@@ -1630,6 +1747,7 @@ ReasoningResult HypothesisEngine::reason(const ReasoningQuery& query) {
   for (std::size_t i = 0; i < hypotheses_.size(); ++i) {
     const auto& h = hypotheses_[i];
     if (h.status == HypothesisStatus::Rejected || h.is_null_model) continue;
+    if (!comp_eligible[i]) continue;
     if (h.confidence > best_nn) {
       second_nn = best_nn;
       best_nn = h.confidence;

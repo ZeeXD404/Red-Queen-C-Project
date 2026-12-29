@@ -1,0 +1,11 @@
+{
+  "phase": "0",
+  "cross_interactions": {
+    "X1_E11_plus_N8": true,
+    "X2_E9_plus_N5": true,
+    "X3_E9_plus_skill_gate": true,
+    "X4_E11_plus_CL65": true,
+    "X5_hyp_revision_plus_episodic_evidence": true,
+    "X6_CL_plus_structural_transfer": true
+  }
+}

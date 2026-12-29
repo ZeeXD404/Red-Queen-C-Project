@@ -46,6 +46,10 @@ struct DamVersionEntry {
   std::uint64_t conflict_group_id = 0;
   std::string resolution_note;
   double retention_priority = 1.0;
+  // Phase 0 (P0.2): distinct verified source provenances & their recorded confidences
+  // (prevents exact duplicates from inflating independent corroboration counts).
+  std::vector<std::string> independent_sources;
+  std::vector<double> independent_source_confidences;
 };
 
 struct DamConflictInfo {
@@ -107,6 +111,26 @@ struct DamRetentionStats {
   std::size_t unresolved_conflict_count = 0;
 };
 
+struct DamEvidenceSupport {
+  bool found = false;
+  std::uint64_t matched_id = 0;
+  math::Vector raw_key;
+  math::Vector consensus_value;
+  double best_cos = 0.0;
+  double radial_rel_dist = 0.0;
+  bool radial_ood = false;
+  bool ambiguous = false;
+  bool has_conflict = false;
+  bool contradiction = false;
+  double mean_confidence = 0.0;
+  double min_confidence = 0.0;
+  double max_confidence = 0.0;
+  std::size_t observation_count = 0;
+  std::size_t duplicate_count = 0;
+  std::size_t independent_source_count = 0;
+  std::vector<std::string> independent_sources;
+};
+
 struct DamConfig {
   std::size_t key_dim = 64;
   std::size_t value_dim = 64;
@@ -148,6 +172,11 @@ class DenseAssociativeMemory final : public arch::ILongTermMemory {
 
   // Stage 6.1: Detailed retrieval with margin, ambiguity, log-space energy, conflict status, and versions.
   DamRetrievalResult recall_detailed(const math::Vector& query) const;
+
+  // Phase 0 (P0.2): Summarizes independent verified corroboration vs duplicates, conflict & radial OOD.
+  DamEvidenceSupport recall_evidence_summary(const math::Vector& query,
+                                             double min_cos = 0.75,
+                                             double max_radial_rel_dist = 0.45) const;
 
   // Explicit evidence-based conflict resolution retaining full version history.
   bool resolve_conflict(std::uint64_t record_id, std::uint64_t selected_version,

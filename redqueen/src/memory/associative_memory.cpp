@@ -67,6 +67,24 @@ double compute_retention_priority(double confidence, double surprise, std::uint6
          0.15 * std::clamp(surprise, 0.0, 5.0);
 }
 
+bool is_verifiable_dam_source(const std::string& prov) noexcept {
+  return !prov.empty() && prov != "self_sup_transition";
+}
+
+bool record_independent_source(DamVersionEntry& entry, const std::string& prov, double conf) {
+  if (!is_verifiable_dam_source(prov)) {
+    return false;
+  }
+  for (std::size_t i = 0; i < entry.independent_sources.size(); ++i) {
+    if (entry.independent_sources[i] == prov) {
+      return false;  // Duplicate report from the same provenance!
+    }
+  }
+  entry.independent_sources.push_back(prov);
+  entry.independent_source_confidences.push_back(std::clamp(conf, 0.0, 1.0));
+  return true;
+}
+
 }  // namespace
 
 DenseAssociativeMemory::DenseAssociativeMemory(const DamConfig& cfg) : cfg_(cfg) {
@@ -124,6 +142,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
           base.protected_conflict = existing.has_conflict;
           base.retention_priority =
               compute_retention_priority(base.confidence, base.surprise_score, base.observation_count);
+          record_independent_source(base, base.provenance, base.confidence);
           hist.push_back(std::move(base));
         }
 
@@ -161,9 +180,11 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
           if (matched_hist_idx >= 0) {
             auto& entry = hist[static_cast<std::size_t>(matched_hist_idx)];
             ++entry.observation_count;
+            const bool added_indep = record_independent_source(entry, provenance, clamped_conf);
             entry.surprise_score = std::max(entry.surprise_score, surprise);
+            const double blend_w = added_indep ? 0.50 : 0.25;
             entry.confidence = std::clamp(
-                1.0 - (1.0 - entry.confidence) * (1.0 - 0.25 * clamped_conf), 0.0, 1.0);
+                1.0 - (1.0 - entry.confidence) * (1.0 - blend_w * clamped_conf), 0.0, 1.0);
             entry.timestamp_step = step;
             entry.retention_priority =
                 compute_retention_priority(entry.confidence, entry.surprise_score, entry.observation_count);
@@ -289,6 +310,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
         next_entry.role = DamVersionRole::ConflictCandidate;
         next_entry.protected_conflict = true;
         next_entry.retention_priority = compute_retention_priority(clamped_conf, surprise, 1);
+        record_independent_source(next_entry, provenance, clamped_conf);
 
         // Provisional active update only under explicit legacy high-surprise policy,
         // while keeping existing.has_conflict = true and preserving old versions in history.
@@ -402,6 +424,7 @@ std::uint64_t DenseAssociativeMemory::store_episodic_with_meta(
   init_ver.role = DamVersionRole::Current;
   init_ver.protected_conflict = false;
   init_ver.retention_priority = compute_retention_priority(clamped_conf, surprise, 1);
+  record_independent_source(init_ver, provenance, clamped_conf);
 
   const std::uint64_t inserted_id = rec.id;
   if (records_.size() < cfg_.max_patterns) {
@@ -776,6 +799,72 @@ DamRetrievalResult DenseAssociativeMemory::recall_detailed(const math::Vector& q
   }
   out.confidence = std::clamp(conf, 0.0, 1.0);
   return out;
+}
+
+DamEvidenceSupport DenseAssociativeMemory::recall_evidence_summary(
+    const math::Vector& query,
+    double min_cos,
+    double max_radial_rel_dist) const {
+  DamEvidenceSupport sup;
+  const auto det = recall_detailed(query);
+  sup.best_cos = det.best_cos;
+  if (!det.found || det.raw_key.size() != cfg_.key_dim) {
+    return sup;
+  }
+  const double key_norm = std::max(1.0, math::l2_norm(det.raw_key.span()));
+  const double rad_dist = compute_l2_delta(query, det.raw_key);
+  sup.radial_rel_dist = rad_dist / key_norm;
+  sup.radial_ood = (sup.radial_rel_dist > max_radial_rel_dist);
+  sup.matched_id = det.matched_id;
+  sup.raw_key = det.raw_key;
+  sup.has_conflict = det.has_conflict;
+  sup.contradiction = det.contradiction;
+  sup.ambiguous = det.ambiguous;
+  if (det.best_cos < min_cos) {
+    return sup;
+  }
+  sup.found = true;
+  sup.consensus_value = det.value;
+
+  const DamVersionEntry* cur = nullptr;
+  for (const auto& v : det.versions) {
+    if (v.is_current || v.active) {
+      cur = &v;
+      break;
+    }
+  }
+  if (!cur && !det.versions.empty()) {
+    cur = &det.versions.front();
+  }
+  if (cur) {
+    sup.observation_count = static_cast<std::size_t>(cur->observation_count);
+    sup.independent_sources = cur->independent_sources;
+    if (sup.independent_sources.empty() && is_verifiable_dam_source(cur->provenance)) {
+      sup.independent_sources.push_back(cur->provenance);
+    }
+    sup.independent_source_count = sup.independent_sources.size();
+    sup.duplicate_count = (sup.observation_count > sup.independent_source_count)
+                              ? (sup.observation_count - sup.independent_source_count)
+                              : 0;
+    if (!cur->independent_source_confidences.empty()) {
+      double s = 0.0;
+      double mn = 1.0;
+      double mx = 0.0;
+      for (double c : cur->independent_source_confidences) {
+        s += c;
+        mn = std::min(mn, c);
+        mx = std::max(mx, c);
+      }
+      sup.mean_confidence = s / static_cast<double>(cur->independent_source_confidences.size());
+      sup.min_confidence = mn;
+      sup.max_confidence = mx;
+    } else {
+      sup.mean_confidence = cur->confidence;
+      sup.min_confidence = cur->confidence;
+      sup.max_confidence = cur->confidence;
+    }
+  }
+  return sup;
 }
 
 bool DenseAssociativeMemory::resolve_conflict(std::uint64_t record_id,

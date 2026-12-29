@@ -771,12 +771,45 @@ void RedQueenAgent::select_or_create_hyp_scope(const math::Vector& hyp_probe, bo
   std::size_t best_idx = active_hyp_scope_idx_ < hyp_bank_.size() ? active_hyp_scope_idx_ : 0;
   double best_z_sq = std::numeric_limits<double>::infinity();
   bool found_dim_match = false;
+  bool found_ctx_match = false;
   for (std::size_t i = 0; i < hyp_bank_.size(); ++i) {
     const auto& s = hyp_bank_[i];
     if (s.centroid.size() != hyp_probe.size()) {
       continue;
     }
     found_dim_match = true;
+    // Phase 0 (P0.4): For multi-dim localized task clusters, do not collapse
+    // orthogonal contexts (e.g. disjoint tasks A, B, C) into one scalar law scope.
+    if (hyp_probe.size() >= 2) {
+      double mean_var = 0.0;
+      if (s.sample_count >= 6 && s.m2_spread.size() == hyp_probe.size()) {
+        const double inv_df = 1.0 / static_cast<double>(s.sample_count - 1);
+        for (std::size_t d = 0; d < hyp_probe.size(); ++d) {
+          mean_var += std::max(0.0, s.m2_spread[d] * inv_df);
+        }
+        mean_var /= static_cast<double>(hyp_probe.size());
+      }
+      const bool localized_scope = (s.sample_count < 6) || (mean_var < 0.05);
+      if (localized_scope) {
+        const double n_p = math::l2_norm(hyp_probe.span());
+        const double n_c = math::l2_norm(s.centroid.span());
+        double l2_sq = 0.0;
+        for (std::size_t d = 0; d < hyp_probe.size(); ++d) {
+          const double diff = hyp_probe[d] - s.centroid[d];
+          l2_sq += diff * diff;
+        }
+        const double l2_d = std::sqrt(l2_sq);
+        if (n_p > 1e-9 && n_c > 1e-9) {
+          const double cos_s = math::dot(hyp_probe.span(), s.centroid.span()) / (n_p * n_c);
+          if (cos_s < 0.35 && l2_d > 0.70) {
+            continue;
+          }
+        } else if (l2_d > 0.70) {
+          continue;
+        }
+      }
+    }
+    found_ctx_match = true;
     double z_sq = 0.0;
     for (std::size_t d = 0; d < hyp_probe.size(); ++d) {
       const double var_d = (s.sample_count > 4)
@@ -793,8 +826,9 @@ void RedQueenAgent::select_or_create_hyp_scope(const math::Vector& hyp_probe, bo
     }
   }
 
-  const bool early_scope = found_dim_match && (hyp_bank_[best_idx].sample_count < 12) && (best_z_sq <= 16.0);
-  if (found_dim_match && (best_z_sq <= 6.5 || early_scope)) {
+  const bool early_scope =
+      found_ctx_match && (hyp_bank_[best_idx].sample_count < 12) && (best_z_sq <= 16.0);
+  if (found_ctx_match && (best_z_sq <= 6.5 || early_scope)) {
     if (best_idx != active_hyp_scope_idx_) {
       save_active_hyp_scope();
       load_active_hyp_scope(best_idx);
@@ -805,7 +839,7 @@ void RedQueenAgent::select_or_create_hyp_scope(const math::Vector& hyp_probe, bo
   }
 
   if (!allow_create) {
-    if (hyp_bank_.size() == 1 && found_dim_match &&
+    if (hyp_bank_.size() == 1 && found_dim_match && hyp_probe.size() == 1 &&
         hyp_bank_[0].hyp.kind != HypothesisKind::NeuralPredictive) {
       if (active_hyp_scope_idx_ != 0) {
         load_active_hyp_scope(0);
@@ -1574,11 +1608,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   if (input.prev_action.size() == cfg_.action_dim && has_prev_obs_) {
-    if (input.enable_plasticity) {
+    if (input.enable_plasticity && ec.allow(ec.feedback_to_models)) {
       world_model_.observe_and_learn(input.prev_action, input.observation, input.prev_reward,
                                      input.dt, input.base_lr * 0.25);
     } else {
-      if (input.allow_online_hazard_recording && !input.goal_obs.empty()) {
+      if (input.allow_online_hazard_recording && !input.goal_obs.empty() &&
+          ec.allow(ec.feedback_to_models)) {
         world_model_.record_empirical_observation(prev_obs_, input.prev_action,
                                                   input.observation, input.prev_reward);
       }
@@ -1747,6 +1782,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       rq.step = step_count_;
       rq.experience_id = exp_id;
       rq.observation = input.observation;
+      rq.domain_id = (input.domain_id == "default") ? std::string() : input.domain_id;
       rq.target_query_subject = input.reasoning_query_subject.empty()
                                     ? input.query_subject
                                     : input.reasoning_query_subject;
@@ -1925,6 +1961,64 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
 
       rres = hyp_engine_.reason(rq);
+      // Phase 0 (P0.2): Apply the same cold episodic uncertainty calibration in the main
+      // deliberate_step() cycle when DAM -> HypothesisEngine is active and not overridden.
+      if (ec.allow(ec.dam_to_hyp) && input.allow_dam_retrieval && !input.override_dam_output &&
+          input.observation.size() == cfg_.obs_dim && input.observation.is_finite() &&
+          hyp_engine_.config().enable_abstention &&
+          hyp_engine_.config().enable_uncertainty_assessment) {
+        const auto dam_ev = cls_.hippocampus().recall_evidence_summary(input.observation, 0.75, 0.45);
+        const double q_norm = math::l2_norm(input.observation.span());
+        if (dam_ev.has_conflict) {
+          if (rres.decision != reasoning::AbstentionDecision::ContradictoryEvidence) {
+            rres.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
+            rres.conflict_detected = true;
+            rres.rationale = "dam_unresolved_conflict";
+            rres.uncertainty.knowledge_state = "ContradictoryEvidence";
+            rres.calibrated_confidence = std::min(rres.calibrated_confidence, 0.20);
+            rres.uncertainty.hypothesis_confidence = rres.calibrated_confidence;
+            rres.epistemic_uncertainty = std::max(rres.epistemic_uncertainty, 0.85);
+            rres.uncertainty.epistemic_uncertainty = rres.epistemic_uncertainty;
+          }
+        } else if ((dam_ev.radial_ood &&
+                    (rres.decision != reasoning::AbstentionDecision::Prediction || q_norm > 3.5)) ||
+                   (!dam_ev.found && q_norm > 3.5) ||
+                   (input.goal_obs.empty() && !dam_ev.found &&
+                    !cls_.hippocampus().records().empty() && dam_ev.best_cos < 0.25 &&
+                    rres.insufficient_evidence)) {
+          rres.ood_detected = true;
+          rres.decision = reasoning::AbstentionDecision::OutOfDistribution;
+          rres.rationale = dam_ev.radial_ood ? "dam_radial_ood_detected" : "dam_angular_ood_detected";
+          rres.uncertainty.knowledge_state = "OutOfDistribution";
+          rres.uncertainty.ood_uncertainty = std::max(rres.uncertainty.ood_uncertainty, 0.90);
+          rres.calibrated_confidence = std::min(rres.calibrated_confidence, 0.15);
+          rres.uncertainty.hypothesis_confidence = rres.calibrated_confidence;
+          rres.epistemic_uncertainty = std::max(rres.epistemic_uncertainty, 0.90);
+          rres.uncertainty.epistemic_uncertainty = rres.epistemic_uncertainty;
+        } else if (rres.decision == reasoning::AbstentionDecision::InsufficientEvidence &&
+                   !rres.conflict_detected && !rres.ambiguity_detected && !rres.ood_detected &&
+                   dam_ev.found && !dam_ev.ambiguous && !dam_ev.radial_ood &&
+                   dam_ev.best_cos >= 0.92 && dam_ev.independent_source_count >= 2 &&
+                   dam_ev.mean_confidence >= 0.85 &&
+                   dam_ev.consensus_value.size() == cfg_.target_dim) {
+          const double ind_factor =
+              1.0 - std::exp(-0.65 * static_cast<double>(dam_ev.independent_source_count));
+          const double cal_conf = std::clamp(
+              dam_ev.mean_confidence * dam_ev.best_cos *
+                  (1.0 - rres.uncertainty.ood_uncertainty) * ind_factor,
+              0.0, 0.85);
+          rres.decision = reasoning::AbstentionDecision::TentativePrediction;
+          rres.predicted_outcome = dam_ev.consensus_value;
+          rres.insufficient_evidence = false;
+          rres.calibrated_confidence = cal_conf;
+          rres.uncertainty.hypothesis_confidence = cal_conf;
+          rres.uncertainty.evidence_reliability = dam_ev.mean_confidence;
+          rres.epistemic_uncertainty = std::clamp(1.0 - cal_conf, 0.15, 0.55);
+          rres.uncertainty.epistemic_uncertainty = rres.epistemic_uncertainty;
+          rres.uncertainty.knowledge_state = "Tentative";
+          rres.rationale = "corroborated_episodic_memory_tentative";
+        }
+      }
       rres_valid = true;
       pending_pred_id = hyp_engine_.record_pending_prediction(rq, rres);
 
@@ -2292,18 +2386,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       input.allow_dam_retrieval && out.has_active_concept &&
       (out.concept_similarity >= input.concept_resonance_threshold) &&
       !(dam_hit && dam_conflict_eff);
+  const std::size_t hyp_d_start = (hyp_law_active && cfg_.target_dim > 1) ? 1 : 0;
+  const bool allow_multidim_mem = !hyp_law_active || (cfg_.target_dim > 1);
   const bool allow_dam_p = ec.allow(ec.dam_to_pred);
-  if (allow_dam_p && base_g_mem > 0.25 && (dam_usable || concept_resonant) && !hyp_law_active) {
+  if (allow_dam_p && base_g_mem > 0.25 && (dam_usable || concept_resonant) && allow_multidim_mem) {
     const math::Vector pred_before_dam = baseline_pred;
     out.used_fast_recall = true;
     const math::Vector& mem_target =
         dam_usable ? dam_val : concepts_[out.active_concept_id].expected_target;
     const double mem_blend = std::clamp(base_g_mem, 0.0, 1.0);
-    for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+    for (std::size_t d = hyp_d_start; d < cfg_.target_dim; ++d) {
       baseline_pred[d] = (1.0 - mem_blend) * baseline_pred[d] + mem_blend * mem_target[d];
     }
     double dam_delta = 0.0;
-    for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+    for (std::size_t d = hyp_d_start; d < cfg_.target_dim; ++d) {
       const double df = baseline_pred[d] - pred_before_dam[d];
       dam_delta += df * df;
     }
@@ -2317,18 +2413,18 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
   const bool allow_wm_p = ec.allow(ec.wm_to_pred);
   if (allow_wm_p && input.allow_wm_retrieval && wm_keyed.found && !wm_keyed.ambiguous &&
-      !wm_keyed.has_conflict && !hyp_law_active && !wm_keyed.content.empty()) {
+      !wm_keyed.has_conflict && allow_multidim_mem && !wm_keyed.content.empty()) {
     const math::Vector pred_before_wm = baseline_pred;
     const double wm_w = std::clamp(
         wm_keyed.confidence * wm_keyed.best_similarity * (0.40 + 0.40 * base_g_mem), 0.0, 0.75);
     const std::size_t n_blend = std::min(cfg_.target_dim, wm_keyed.content.size());
-    for (std::size_t d = 0; d < n_blend; ++d) {
+    for (std::size_t d = hyp_d_start; d < n_blend; ++d) {
       baseline_pred[d] = (1.0 - wm_w) * baseline_pred[d] + wm_w * wm_keyed.content[d];
     }
     out.wm_used_in_prediction = true;
     out.used_fast_recall = true;
     double wm_delta = 0.0;
-    for (std::size_t d = 0; d < n_blend; ++d) {
+    for (std::size_t d = hyp_d_start; d < n_blend; ++d) {
       const double df = baseline_pred[d] - pred_before_wm[d];
       wm_delta += df * df;
     }
@@ -2344,12 +2440,13 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                 "edge_ablated", false, "edge_cut");
   }
   const bool allow_vsa_p = ec.allow(ec.vsa_to_pred);
-  if (allow_vsa_p && vsa_queried && vsa_q.status == reasoning::VsaQueryStatus::Clear && !hyp_law_active) {
+  if (allow_vsa_p && vsa_queried && vsa_q.status == reasoning::VsaQueryStatus::Clear &&
+      allow_multidim_mem) {
     math::Vector sym_eff;
     if (lookup_symbol_effect(vsa_q.top_symbol, sym_eff)) {
       const double vw = std::clamp(0.45 * vsa_q.calibrated_confidence, 0.0, 0.45);
       const std::size_t n_blend = std::min(cfg_.target_dim, sym_eff.size());
-      for (std::size_t d = 0; d < n_blend; ++d) {
+      for (std::size_t d = hyp_d_start; d < n_blend; ++d) {
         baseline_pred[d] = (1.0 - vw) * baseline_pred[d] + vw * sym_eff[d];
       }
       out.vsa_used_in_prediction = true;
@@ -2406,8 +2503,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             const double prec_w = n_var / (n_var + h_var);
             rw = std::clamp(std::min(rw, prec_w), 0.05, input.reasoning_prediction_max_weight);
           }
-          if (hyp_law_active) rw = std::min(rw, 0.12);
-          for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+          if (hyp_law_active && cfg_.target_dim <= 1) {
+            rw = std::min(rw, 0.12);
+          }
+          for (std::size_t d = hyp_d_start; d < cfg_.target_dim; ++d) {
             final_pred[d] = (1.0 - rw) * final_pred[d] + rw * rres.predicted_outcome[d];
           }
           double hyp_delta = 0.0;
@@ -2906,7 +3005,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             10, 4, input.action_min, input.action_max, input.dt, nullptr, nullptr, rew_w, use_emp_haz);
         if (!plan.empty()) {
           out.planned_action = plan[0];
+          out.action_source = DeliberationResult::ActionSource::CemPlanner;
+          out.action_arbitration_reason = "cem_world_model_default";
         }
+      } else if (out.action_source == DeliberationResult::ActionSource::None) {
+        out.action_source = DeliberationResult::ActionSource::CemPlanner;
+        out.action_arbitration_reason = "cem_autonomous_subgoal_default";
       }
       out.autonomous_subgoal_active = has_active_subgoal_;
       out.active_subgoal = has_active_subgoal_ ? active_subgoal_ : input.goal_obs;
@@ -2921,6 +3025,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     const auto plan = world_model_.plan_cem(h_steps, 24, 5, 2, input.action_min, input.action_max, input.dt);
     if (!plan.empty()) {
       out.planned_action = plan[0];
+      out.action_source = DeliberationResult::ActionSource::CemPlanner;
+      out.action_arbitration_reason = "cem_world_model_free_plan";
     }
   }
 
@@ -3023,11 +3129,48 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         out.skill_gate_reason = chosen_dec.reason;
         last_executed_skill_idx_ = best_exec_idx;
 
-        // Only executable (Approve / Adapt) skills can seed planning subgoals or actions!
-        if (!input.goal_obs.empty() && out.planned_action.empty() &&
-            !chosen_dec.adapted_first_action.empty() &&
+        // Phase 0 (P0.3): Explicit, traceable priority arbitration between CEM and SkillGate.
+        // Validated executable skills can override CEM when safe & high-confidence; otherwise
+        // a reliable adapted world-model CEM action is retained with an explicit logged reason.
+        if (!input.goal_obs.empty() && !chosen_dec.adapted_first_action.empty() &&
             chosen_dec.adapted_first_action.size() == cfg_.action_dim) {
-          out.planned_action = chosen_dec.adapted_first_action;
+          const bool has_conflict_sig = out.dam_conflict_detected || out.wm_retrieval_conflict ||
+                                        out.vsa_retrieval_conflict ||
+                                        (rres_valid && rres.conflict_detected);
+          const bool wm_reliable = world_model_.act_dyn_ready() &&
+                                   (world_model_.act_dyn_mse_ema() < 0.025) &&
+                                   (world_model_.act_dyn_surge_streak() == 0);
+          const bool is_approve = (chosen_dec.outcome == SkillGateOutcome::Approve);
+          const bool skill_safe_high =
+              is_approve
+                  ? (chosen_dec.score >= 0.70 && out.epistemic_uncertainty <= 0.65 &&
+                     !has_conflict_sig && !out.reasoning_abstained)
+                  : (chosen_dec.score >= 0.68 && out.epistemic_uncertainty <= 0.55 &&
+                     !has_conflict_sig && !out.reasoning_abstained);
+          const bool skill_eligible =
+              is_approve
+                  ? (chosen_dec.score >= 0.55 && out.epistemic_uncertainty <= 0.75)
+                  : (chosen_dec.score >= 0.60 && out.epistemic_uncertainty <= 0.65);
+
+          if (out.planned_action.empty() && skill_eligible) {
+            out.planned_action = chosen_dec.adapted_first_action;
+            out.action_source = is_approve ? DeliberationResult::ActionSource::SkillGateApproved
+                                           : DeliberationResult::ActionSource::SkillGateAdapted;
+            out.action_arbitration_reason = "skill_gate_selected_no_cem_action";
+          } else if (!out.planned_action.empty() && skill_safe_high &&
+                     (!wm_reliable || is_approve)) {
+            out.planned_action = chosen_dec.adapted_first_action;
+            out.action_source = is_approve ? DeliberationResult::ActionSource::SkillGateApproved
+                                           : DeliberationResult::ActionSource::SkillGateAdapted;
+            out.action_arbitration_reason =
+                wm_reliable ? "skill_gate_approved_high_confidence_priority"
+                            : "skill_gate_preferred_over_uncalibrated_cem";
+          } else if (!out.planned_action.empty()) {
+            out.action_arbitration_reason =
+                wm_reliable ? "cem_retained_reliable_adapted_dynamics"
+                            : (has_conflict_sig ? "cem_retained_skill_conflict_or_abstain"
+                                                : "cem_retained_skill_below_override_threshold");
+          }
         }
         if (!input.goal_obs.empty() && !has_active_subgoal_ &&
             chosen_dec.adapted_rel_subgoal.size() == cfg_.obs_dim) {
@@ -3057,6 +3200,13 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     for (std::size_t a = 0; a < out.planned_action.size(); ++a) {
       out.planned_action[a] *= act_scale;
     }
+    out.action_source = DeliberationResult::ActionSource::DeferredScaled;
+    out.action_arbitration_reason +=
+        out.action_arbitration_reason.empty() ? "deferred_scaled" : "|deferred_scaled";
+  } else if (out.action_deferred) {
+    out.action_source = DeliberationResult::ActionSource::DeferredScaled;
+    out.action_arbitration_reason +=
+        out.action_arbitration_reason.empty() ? "deferred_no_action" : "|deferred_no_action";
   }
   out.output_prediction = final_pred;
   if (!final_pred.empty() && !hyp_law_active) {
@@ -3154,9 +3304,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           pending_pred_id, input.target, step_count_, step_src, step_src, 0.95, &res_evs,
           dam_det.has_conflict, input.enable_plasticity);
     } else if (input.allow_hypothesis_reasoning && input.enable_plasticity) {
+      const std::string eff_dom = (input.domain_id == "default") ? std::string() : input.domain_id;
       res_evs = hyp_engine_.observe_outcome(
           step_count_, input.observation, input.target, step_src, step_src, 0.95,
-          dam_det.has_conflict, exp_id, reasoning::EvidenceRole::Validation, true);
+          dam_det.has_conflict, exp_id, reasoning::EvidenceRole::Validation, true, eff_dom);
     }
     out.reasoning_outcome_revisions =
         static_cast<std::size_t>(hyp_engine_.total_revised() - hyp_rev_before);
@@ -3250,7 +3401,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   // Update 3-way neural precision & pathway reliability calibration strictly AFTER outcome observation
-  if (has_ext_target) {
+  // and ONLY when plasticity is enabled so frozen-plasticity probes/ablations stay invariant.
+  if (has_ext_target && input.enable_plasticity) {
     const double neural_mse_obs = math::mse_loss(neural_pred.span(), input.target.span());
     neural_acc_ema_ = 0.88 * neural_acc_ema_ + 0.12 * std::exp(-3.5 * neural_mse_obs);
     if (dam_hit || out.has_active_concept) {
@@ -3338,9 +3490,13 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
 
   if (has_ext_target && input.enable_plasticity && out.base_cycle.eval.state_valid) {
+    const bool direct_mem_conflict =
+        out.dam_conflict_detected && (pre_mse > 0.12);
+    const double conflict_lr_boost = direct_mem_conflict ? 2.5 : 1.0;
     const double eff_lr = std::max(1e-4, out.base_cycle.plasticity.learning_rate) *
                           std::clamp(0.45 + 0.85 * g_pred, 0.20, 1.35) * obj_lr_boost *
-                          dyn_ch_lr_mod * std::clamp(1.0 + 0.18 * topo_mod[1], 0.70, 1.35);
+                          dyn_ch_lr_mod * std::clamp(1.0 + 0.18 * topo_mod[1], 0.70, 1.35) *
+                          conflict_lr_boost;
     pc_net_.learn_step(input.observation, input.target, eff_lr);
     if (input.use_spiking_pathway) {
       eprop_core_.learn_after_step(input.target, eff_lr * 0.2, eff_lr * 0.4);
@@ -3350,8 +3506,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
                                   eff_lr * 0.12);
     }
 
-    const bool shift_shock =
-        out.base_cycle.eval.anomaly_detected || (out.base_cycle.eval.surprise_spike > 0.85);
+    const bool shift_shock = out.base_cycle.eval.anomaly_detected ||
+                             (out.base_cycle.eval.surprise_spike > 0.85) || direct_mem_conflict;
     const std::size_t cls_rep =
         (cfg_.continual.replay_mode == learning::ReplaySelectionMode::NoReplay || shift_shock)
             ? 0
@@ -3486,12 +3642,13 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     math::Vector post_eval_pred = neural_pred_after;
     if (hyp_law_active && !post_eval_pred.empty()) {
       post_eval_pred[0] = out.scalar_prediction;
-    } else if (!out.decision_abstention_applied) {
-      if (g_mem > 0.25 && (dam_usable || concept_resonant) && !hyp_law_active) {
+    }
+    if (!out.decision_abstention_applied) {
+      if (g_mem > 0.25 && (dam_usable || concept_resonant) && allow_multidim_mem) {
         const math::Vector& mem_tgt_p =
             dam_usable ? dam_val : concepts_[out.active_concept_id].expected_target;
         const double mem_blend = std::clamp(g_mem, 0.0, 1.0);
-        for (std::size_t d = 0; d < cfg_.target_dim; ++d) {
+        for (std::size_t d = hyp_d_start; d < cfg_.target_dim; ++d) {
           post_eval_pred[d] = (1.0 - mem_blend) * post_eval_pred[d] + mem_blend * mem_tgt_p[d];
         }
       }
@@ -5568,8 +5725,12 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
       }
     }
 
-    // Pull detailed DAM recall (flagging unresolved conflicts explicitly!)
+    // Pull detailed DAM recall + independent-source summary (flagging unresolved conflicts & radial OOD)
+    memory::DamEvidenceSupport dam_ev;
+    bool has_dam_ev = false;
     if (observation.size() == cfg_.obs_dim && observation.is_finite()) {
+      dam_ev = cls_.hippocampus().recall_evidence_summary(observation, 0.75, 0.45);
+      has_dam_ev = true;
       const auto dam_det = cls_.hippocampus().recall_detailed(observation);
       if (dam_det.found && dam_det.raw_key.size() == cfg_.obs_dim &&
           dam_det.value.size() == cfg_.target_dim) {
@@ -5602,6 +5763,98 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
         q.relational_links.push_back(std::move(lnk));
       }
     }
+
+    // Pull World Model epistemic uncertainty & prediction reference (Stage 6.3.1 Phase D)
+    if (hyp_engine_.config().enable_world_model_integration &&
+        observation.size() == cfg_.obs_dim && observation.is_finite()) {
+      math::Vector pc_ref(cfg_.target_dim, 0.0);
+      pc_net_.predict(observation, pc_ref);
+      q.has_world_model_prediction = true;
+      q.world_model_prediction = pc_ref;
+      const double wm_std = world_model_.estimate_prior_uncertainty();
+      const double wm_kl = world_model_.epistemic_novelty(observation);
+      q.world_model_uncertainty = std::clamp(0.5 * wm_std + 0.5 * std::tanh(wm_kl), 0.0, 1.0);
+      q.world_model_ref = "world_model_step_" + std::to_string(step_count_);
+    }
+
+    reasoning::ReasoningResult res = hyp_engine_.reason(q);
+
+    // Phase 0 (P0.2): Cold episodic memory uncertainty calibration.
+    // Preserves HypothesisEngine auto-correlation (SELF-07) untouched while accurately separating:
+    //   - Unresolved conflict -> ContradictoryEvidence (abstain)
+    //   - Angular or radial OOD -> OutOfDistribution (abstain)
+    //   - 1 record / duplicates / mixed low confidence -> InsufficientEvidence (abstain)
+    //   - >=2 distinct verified non-conflicting provenances -> TentativePrediction (calibrated conf)
+    if (has_dam_ev && hyp_engine_.config().enable_abstention &&
+        hyp_engine_.config().enable_uncertainty_assessment) {
+      const double q_norm = math::l2_norm(observation.span());
+      const bool wm_conflict = [&]() {
+        for (const auto& mh : q.memory_hints) {
+          if (mh.store_origin == "wm" && mh.has_conflict) return true;
+        }
+        return false;
+      }();
+      if (dam_ev.has_conflict || wm_conflict) {
+        if (res.decision != reasoning::AbstentionDecision::ContradictoryEvidence) {
+          res.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
+          res.conflict_detected = true;
+          res.rationale = "dam_unresolved_conflict";
+          res.uncertainty.knowledge_state = "ContradictoryEvidence";
+          res.calibrated_confidence = std::min(res.calibrated_confidence, 0.20);
+          res.uncertainty.hypothesis_confidence = res.calibrated_confidence;
+          res.epistemic_uncertainty = std::max(res.epistemic_uncertainty, 0.85);
+          res.uncertainty.epistemic_uncertainty = res.epistemic_uncertainty;
+        }
+      } else if ((dam_ev.radial_ood &&
+                  (res.decision != reasoning::AbstentionDecision::Prediction || q_norm > 3.5)) ||
+                 (!dam_ev.found && q_norm > 3.5) ||
+                 (!dam_ev.found && !cls_.hippocampus().records().empty() &&
+                  dam_ev.best_cos < 0.25 && res.insufficient_evidence)) {
+        res.ood_detected = true;
+        res.decision = reasoning::AbstentionDecision::OutOfDistribution;
+        res.rationale = dam_ev.radial_ood ? "dam_radial_ood_detected" : "dam_angular_ood_detected";
+        res.uncertainty.knowledge_state = "OutOfDistribution";
+        res.uncertainty.ood_uncertainty = std::max(res.uncertainty.ood_uncertainty, 0.90);
+        res.calibrated_confidence = std::min(res.calibrated_confidence, 0.15);
+        res.uncertainty.hypothesis_confidence = res.calibrated_confidence;
+        res.epistemic_uncertainty = std::max(res.epistemic_uncertainty, 0.90);
+        res.uncertainty.epistemic_uncertainty = res.epistemic_uncertainty;
+      } else if (res.decision == reasoning::AbstentionDecision::InsufficientEvidence &&
+                 !res.conflict_detected && !res.ambiguity_detected && !res.ood_detected &&
+                 dam_ev.found && !dam_ev.ambiguous && !dam_ev.radial_ood &&
+                 dam_ev.best_cos >= 0.92 && dam_ev.independent_source_count >= 2 &&
+                 dam_ev.mean_confidence >= 0.85 &&
+                 dam_ev.consensus_value.size() == cfg_.target_dim) {
+        const double ind_factor =
+            1.0 - std::exp(-0.65 * static_cast<double>(dam_ev.independent_source_count));
+        const double cal_conf = std::clamp(
+            dam_ev.mean_confidence * dam_ev.best_cos *
+                (1.0 - res.uncertainty.ood_uncertainty) * ind_factor,
+            0.0, 0.85);
+        res.decision = reasoning::AbstentionDecision::TentativePrediction;
+        res.predicted_outcome = dam_ev.consensus_value;
+        res.insufficient_evidence = false;
+        res.calibrated_confidence = cal_conf;
+        res.uncertainty.hypothesis_confidence = cal_conf;
+        res.uncertainty.evidence_reliability = dam_ev.mean_confidence;
+        res.epistemic_uncertainty = std::clamp(1.0 - cal_conf, 0.15, 0.55);
+        res.uncertainty.epistemic_uncertainty = res.epistemic_uncertainty;
+        res.uncertainty.knowledge_state = "Tentative";
+        res.rationale = "corroborated_episodic_memory_tentative";
+      }
+    }
+
+    if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::DEBUG,
+                                   diag::EventCategory::Decision)) {
+      for (const auto& ev : res.events) {
+        const diag::DiagLevel lvl = (ev.status == "WARN") ? diag::DiagLevel::WARN
+                                                          : diag::DiagLevel::DEBUG;
+        diag_->emit_event(lvl, diag::Subsystem::Reasoning, diag::EventCategory::Decision,
+                          ev.name, ev.status, ev.subject, ev.reason, ev.payload_json, "",
+                          diag::EvidenceOrigin::Computed);
+      }
+    }
+    return res;
   }
 
   // Pull World Model epistemic uncertainty & prediction reference (Stage 6.3.1 Phase D)

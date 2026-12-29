@@ -1,0 +1,9 @@
+{
+  "stage": "6.5",
+  "main_seeds": 20,
+  "heldout_seeds": 10,
+  "new_emergence_seeds": 10,
+  "cl_seeds_per_cell": 5,
+  "elapsed_ms": 114524.608202,
+  "note": "E-11 explicitly labeled supervised_online_adaptation; E-9 separates chosen_strategy_switches from planned_action_changes; NoMemoryWrite uses real allow_*_write=false"
+}

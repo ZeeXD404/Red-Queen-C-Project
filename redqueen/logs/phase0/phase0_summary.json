@@ -1,0 +1,9 @@
+{
+  "phase": "0",
+  "elapsed_ms": 206863.754500,
+  "p01_domain_heldout_ok": true,
+  "p02_calibration_ok": true,
+  "p03_e9_stage65_cohen_d_gate": true,
+  "p03_e9_stress44_cohen_d_gate": false,
+  "all_cross_interactions_ok": true
+}

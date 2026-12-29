@@ -1,0 +1,15 @@
+{
+  "stage": "6.5",
+  "new_emergence_experiments": {
+    "N-1_novelty": {"grade":"E2","main":1.000000,"baseline":0.000000,"negative_control":0.000000,"ablation":0.000000,"heldout":1.000000,"note":"Synthesizes degree>=2 polynomial hypothesis beyond linear baseline and extrapolates held-out x=2.0"},
+    "N-2_discovery": {"grade":"E2","main":0.997244,"baseline":0.016531,"negative_control":0.506639,"ablation":0.005011,"heldout":0.994272,"note":"Recovers hidden quadratic law from noisy observations without symbolic formula input"},
+    "N-3_hypothesis_formation": {"grade":"E2","main":1.000000,"baseline":1.000000,"negative_control":1.000000,"ablation":0.000000,"heldout":1.000000,"note":"Generates >=2 competing hypotheses in HypothesisEngine under conflicting DAM+WM evidence (note: baseline field reports conflict/ambiguity abstention rate; negative_control reports clean empty-agent abstention rate)"},
+    "N-4_hypothesis_revision": {"grade":"E2","main":1.000000,"baseline":0.000000,"negative_control":0.000000,"ablation":0.000000,"heldout":1.000000,"note":"Logs explicit hypothesis revision/confidence update when contradicting outcome arrives vs no-outcome ablation"},
+    "N-5_self_correction": {"grade":"E2","main":1.000000,"baseline":0.180712,"negative_control":0.235802,"ablation":0.100000,"heldout":0.833677,"note":"Supervised post-shift residual correction improves held-out target error vs frozen-plasticity ablation"},
+    "N-6_cross_context_transfer": {"grade":"E2","main":1.000000,"baseline":0.000000,"negative_control":1.000000,"ablation":0.000000,"heldout":1.000000,"note":"Accepts permuted-role isomorphic graph and blocks inverted-causal trap; negative_control reports trap rejection rate; ablation reports acceptance with guard OFF"},
+    "N-7_compositional_reasoning": {"grade":"E2","main":1.000000,"baseline":0.000000,"negative_control":0.000000,"ablation":0.000000,"heldout":1.000000,"note":"Coupled MultiHop+StructuralTransfer+SkillGate passes while cutting MultiHop or Transfer blocks approval (negative_control=no_mh, ablation=no_tr)"},
+    "N-8_uncertainty_awareness": {"grade":"E2","main":1.000000,"baseline":1.000000,"negative_control":1.000000,"ablation":1.000000,"heldout":0.904578,"note":"Separates OOD/conflict abstention (main) from known accept (baseline); negative_control=ood_abs, ablation=conf_abs, heldout=1-Brier"},
+    "N-9_goal_directed_planning": {"grade":"E2","main":1.000000,"baseline":0.000000,"negative_control":0.152382,"ablation":0.000000,"heldout":1.000000,"note":"Autonomous subgoal planner matches or beats direct imagined score around recorded hazard"},
+    "N-10_counterfactual_evaluation": {"grade":"E2","main":1.000000,"baseline":1.000000,"negative_control":0.000000,"ablation":0.000000,"heldout":1.000000,"note":"Paired-seed counterfactual DAM substitution produces non-zero decision shift while identical seed delta=0.0"}
+  }
+}

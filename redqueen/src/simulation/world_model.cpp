@@ -85,6 +85,17 @@ LatentWorldModel::LatentWorldModel(const WorldModelConfig& cfg)
   dyn_P_ = math::Matrix(dyn_feat_dim_, dyn_feat_dim_, 0.0);
   for (std::size_t i = 0; i < dyn_feat_dim_; ++i) dyn_P_(i, i) = 5.0;
   dyn_updates_ = 0;
+  act_dyn_feat_dim_ = 1 + cfg_.action_dim;
+  act_dyn_W_ = math::Matrix(cfg_.obs_dim, act_dyn_feat_dim_, 0.0);
+  act_dyn_P_ = math::Matrix(act_dyn_feat_dim_, act_dyn_feat_dim_, 0.0);
+  act_dyn_P_(0, 0) = 0.25;
+  for (std::size_t i = 1; i < act_dyn_feat_dim_; ++i) act_dyn_P_(i, i) = 4.0;
+  act_dyn_updates_ = 0;
+  act_dyn_mse_ema_ = 0.05;
+  act_dyn_err_base_ema_ = 0.01;
+  has_act_dyn_mse_ = false;
+  act_dyn_surge_streak_ = 0;
+  last_act_dyn_lambda_ = 0.96;
 }
 
 void LatentWorldModel::reset_state() {
@@ -1569,12 +1580,31 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
     }
   }
   const bool use_dyn_model = (w_dyn_global > 0.0);
+  const bool use_act_dyn =
+      (act_dyn_updates_ >= D + 1 && act_dyn_feat_dim_ == 1 + D);
+  double w_act_dyn = 0.0;
+  if (use_act_dyn) {
+    if (has_act_dyn_mse_ && has_rssm_obs_mse_) {
+      w_act_dyn = std::clamp(
+          rssm_obs_mse_ema_ / (rssm_obs_mse_ema_ + act_dyn_mse_ema_ + 1e-4), 0.25, 0.94);
+    } else {
+      w_act_dyn = 0.80;
+    }
+    if (use_dyn_model && has_dyn_pred_mse_ && has_act_dyn_mse_ &&
+        dyn_pred_mse_ema_ < act_dyn_mse_ema_ * 0.80) {
+      w_act_dyn *= 0.35;
+    }
+  }
+  const double eff_rew_w =
+      (use_act_dyn && act_dyn_surge_streak_ >= 1) ? (0.15 * reward_weight) : reward_weight;
   const double goal_target_risk =
       (use_empirical_hazard && !hazard_samples_.empty()) ? estimate_point_risk(goal_obs) : 0.0;
   std::vector<double> phi_sim(rls_feat_dim_, 0.0);
   std::vector<double> dyn_phi_sim(dyn_feat_dim_, 0.0);
+  std::vector<double> act_phi_sim(act_dyn_feat_dim_, 0.0);
   math::Vector sim_obs(cfg_.obs_dim, 0.0);
   math::Vector dyn_sim_obs(cfg_.obs_dim, 0.0);
+  math::Vector act_sim_obs(cfg_.obs_dim, 0.0);
 
   for (std::size_t iter = 0; iter < cem_iters; ++iter) {
     for (std::size_t c = 0; c < num_candidates; ++c) {
@@ -1585,9 +1615,12 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
                   sim_obs.span().begin());
         std::copy(last_sensed_obs_.span().begin(), last_sensed_obs_.span().end(),
                   dyn_sim_obs.span().begin());
+        std::copy(last_sensed_obs_.span().begin(), last_sensed_obs_.span().end(),
+                  act_sim_obs.span().begin());
       } else {
         sim_obs.zero();
         dyn_sim_obs.zero();
+        act_sim_obs.zero();
       }
       double score = 0.0;
       double step_disc = 1.0;
@@ -1631,6 +1664,12 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
             dyn_phi_sim[1 + 2 * cfg_.obs_dim + i] = pop[c].actions[t][i];
           }
         }
+        if (use_act_dyn) {
+          act_phi_sim[0] = 1.0;
+          for (std::size_t i = 0; i < D; ++i) {
+            act_phi_sim[1 + i] = pop[c].actions[t][i];
+          }
+        }
         double dist_sq = 0.0;
         double goal_space_sq = 0.0;
         math::Vector anchored_obs(cfg_.obs_dim, 0.0);
@@ -1661,6 +1700,16 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
           } else {
             dyn_sim_obs[k] = obs_hat[k];
           }
+          if (use_act_dyn && !is_mode_dimension(k)) {
+            const double* aw_row = act_dyn_W_.row_ptr(k);
+            double d_pred = 0.0;
+            for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) {
+              d_pred += aw_row[j] * act_phi_sim[j];
+            }
+            const double lim = std::max(2.5, std::abs(goal_obs[k]) + 1.0);
+            act_sim_obs[k] = std::clamp(act_sim_obs[k] + d_pred, -lim, lim);
+            anchored_k = (1.0 - w_act_dyn) * anchored_k + w_act_dyn * act_sim_obs[k];
+          }
           anchored_obs[k] = is_mode_dimension(k) ? obs_hat[k] : anchored_k;
           if (dim_w[k] <= 0.0) continue;
           const double diff = anchored_k - goal_obs[k];
@@ -1679,7 +1728,7 @@ std::vector<math::Vector> LatentWorldModel::plan_cem_toward_goal(
           emp_haz = std::max(0.0, raw_haz - target_tol);
         }
         std::copy(anchored_obs.span().begin(), anchored_obs.span().end(), sim_obs.span().begin());
-        score += step_disc * (reward_weight * r_hat - 4.2 * emp_haz - goal_weight * dist_sq);
+        score += step_disc * (eff_rew_w * r_hat - 4.2 * emp_haz - goal_weight * dist_sq);
         step_disc *= 0.94;
       }
       for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
@@ -2016,6 +2065,141 @@ void LatentWorldModel::record_transition_impl(const math::Vector& prev_obs,
         }
       }
       ++dyn_updates_;
+    }
+  }
+
+  // Phase 0 (P0.3): Compact Innovation-Adaptive VFF-RLS action-coupling dynamics estimator
+  // Learns Delta s_t = s_t - s_{t-1} ~= b + B * a_{t-1} purely from observed transitions
+  // (zero target leakage, zero hardcoded sign-flip shortcuts).
+  if (update_parametric_dyn && act_dyn_feat_dim_ == 1 + cfg_.action_dim &&
+      !has_mode_transition_between(prev_obs, next_obs)) {
+    std::vector<double> aphi(act_dyn_feat_dim_, 0.0);
+    aphi[0] = 1.0;
+    double act_norm_sq = 0.0;
+    for (std::size_t i = 0; i < cfg_.action_dim; ++i) {
+      aphi[1 + i] = action[i];
+      act_norm_sq += action[i] * action[i];
+    }
+    const double act_norm = std::sqrt(act_norm_sq);
+
+    double step_sq_err = 0.0;
+    std::size_t step_dims = 0;
+    for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+      if (is_mode_dimension(k)) continue;
+      const double* w_row = act_dyn_W_.row_ptr(k);
+      double pred_d = 0.0;
+      for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) pred_d += w_row[j] * aphi[j];
+      const double actual_d = next_obs[k] - prev_obs[k];
+      const double e = actual_d - pred_d;
+      step_sq_err += e * e;
+      ++step_dims;
+    }
+    const double step_mse = (step_dims > 0) ? (step_sq_err / static_cast<double>(step_dims)) : 0.0;
+
+    if (act_dyn_updates_ >= cfg_.action_dim + 2 && act_norm > 0.03) {
+      const double surge_thresh = std::max(0.0020, 3.0 * act_dyn_err_base_ema_);
+      if (step_mse > surge_thresh) {
+        ++act_dyn_surge_streak_;
+      } else {
+        act_dyn_surge_streak_ = 0;
+      }
+    } else if (act_norm <= 0.03) {
+      // Unexcited step provides no evidence of Jacobian shift
+    }
+
+    const double ratio = step_mse / std::max(1e-4, act_dyn_err_base_ema_);
+    double lam = 0.96;
+    if (act_dyn_surge_streak_ >= 2) {
+      lam = 0.45;
+      // Covariance reset on confirmed multi-step shift (stronger gain on action Jacobian than bias)
+      act_dyn_P_(0, 0) = std::min(act_dyn_P_(0, 0), 0.08);
+      for (std::size_t i = 1; i < act_dyn_feat_dim_; ++i) {
+        act_dyn_P_(i, i) = std::max(act_dyn_P_(i, i), 4.0);
+        for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) {
+          if (i != j) {
+            act_dyn_P_(i, j) *= 0.2;
+            act_dyn_P_(j, i) *= 0.2;
+          }
+        }
+      }
+    } else {
+      lam = std::clamp(0.96 - 0.35 * std::max(0.0, ratio - 1.5) / (ratio + 2.0), 0.55, 0.96);
+    }
+    last_act_dyn_lambda_ = lam;
+
+    if (act_dyn_updates_ >= 2 && step_dims > 0) {
+      act_dyn_mse_ema_ = has_act_dyn_mse_ ? (0.72 * act_dyn_mse_ema_ + 0.28 * step_mse) : step_mse;
+      has_act_dyn_mse_ = true;
+      if (act_dyn_surge_streak_ == 0) {
+        act_dyn_err_base_ema_ = 0.90 * act_dyn_err_base_ema_ + 0.10 * std::max(1e-4, step_mse);
+      }
+    }
+
+    std::vector<double> Pphi(act_dyn_feat_dim_, 0.0);
+    double denom = lam;
+    for (std::size_t i = 0; i < act_dyn_feat_dim_; ++i) {
+      double s = 0.0;
+      const double* p_row = act_dyn_P_.row_ptr(i);
+      for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) s += p_row[j] * aphi[j];
+      Pphi[i] = s;
+      denom += aphi[i] * s;
+    }
+    if (denom > 1e-8) {
+      const double inv_den = 1.0 / denom;
+      for (std::size_t k = 0; k < cfg_.obs_dim; ++k) {
+        if (is_mode_dimension(k)) continue;
+        double* w_row = act_dyn_W_.row_ptr(k);
+        double pred_d = 0.0;
+        for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) pred_d += w_row[j] * aphi[j];
+        const double actual_d = next_obs[k] - prev_obs[k];
+        const double err = std::clamp(actual_d - pred_d, -2.5, 2.5);
+        for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) {
+          w_row[j] = std::clamp(w_row[j] + (Pphi[j] * inv_den) * err, -6.0, 6.0);
+        }
+      }
+      const double inv_lam = 1.0 / lam;
+      bool ad_finite = true;
+      for (std::size_t i = 0; i < act_dyn_feat_dim_; ++i) {
+        double* p_row = act_dyn_P_.row_ptr(i);
+        const double gi = Pphi[i] * inv_den;
+        for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) {
+          const double upd = (p_row[j] - gi * Pphi[j]) * inv_lam;
+          if (!std::isfinite(upd)) ad_finite = false;
+          p_row[j] = upd;
+        }
+      }
+      if (!ad_finite) {
+        act_dyn_P_.zero();
+        act_dyn_P_(0, 0) = 0.25;
+        for (std::size_t i = 1; i < act_dyn_feat_dim_; ++i) act_dyn_P_(i, i) = 4.0;
+      } else {
+        for (std::size_t i = 0; i < act_dyn_feat_dim_; ++i) {
+          for (std::size_t j = i + 1; j < act_dyn_feat_dim_; ++j) {
+            const double sym = 0.5 * (act_dyn_P_(i, j) + act_dyn_P_(j, i));
+            act_dyn_P_(i, j) = sym;
+            act_dyn_P_(j, i) = sym;
+          }
+          if (act_dyn_P_(i, i) < 1e-4) act_dyn_P_(i, i) = 1e-4;
+        }
+        std::vector<double> d_scale(act_dyn_feat_dim_, 1.0);
+        bool need_scale = false;
+        for (std::size_t i = 0; i < act_dyn_feat_dim_; ++i) {
+          const double cap = (i == 0) ? 1.5 : 10.0;
+          if (act_dyn_P_(i, i) > cap) {
+            d_scale[i] = std::sqrt(cap / act_dyn_P_(i, i));
+            need_scale = true;
+          }
+        }
+        if (need_scale) {
+          for (std::size_t i = 0; i < act_dyn_feat_dim_; ++i) {
+            double* p_row = act_dyn_P_.row_ptr(i);
+            for (std::size_t j = 0; j < act_dyn_feat_dim_; ++j) {
+              p_row[j] *= d_scale[i] * d_scale[j];
+            }
+          }
+        }
+      }
+      ++act_dyn_updates_;
     }
   }
 
