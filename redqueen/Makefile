@@ -114,6 +114,7 @@ CORE_SRCS := \
 STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 SAN_TEST_SRCS := \
+	tests/test_stage6_5_validation.cpp \
 	tests/test_stage6_4_2_causal_validation.cpp \
 	tests/test_stage6_4_2_1_validity.cpp \
 	tests/test_stage6_4_1_structural_transfer.cpp \
@@ -142,7 +143,8 @@ SCALAR_TEST_NAMES := \
 	test_stage6_4_multihop_transfer \
 	test_stage6_4_1_structural_transfer \
 	test_stage6_4_2_causal_validation \
-	test_stage6_4_2_1_validity
+	test_stage6_4_2_1_validity \
+	test_stage6_5_validation
 
 REL_TEST_NAMES := \
 	test_stage1_math \
@@ -167,7 +169,8 @@ REL_TEST_NAMES := \
 	test_stage6_4_multihop_transfer \
 	test_stage6_4_1_structural_transfer \
 	test_stage6_4_2_causal_validation \
-	test_stage6_4_2_1_validity
+	test_stage6_4_2_1_validity \
+	test_stage6_5_validation
 
 EXP_NAMES := \
 	red_queen_lab \
@@ -183,7 +186,8 @@ EXP_NAMES := \
 	stage6_4_benchmark_suite \
 	stage6_4_1_emergence_lab \
 	stage6_4_2_emergence_causal_lab \
-	stage6_4_2_1_emergence_validity_lab
+	stage6_4_2_1_emergence_validity_lab \
+	stage6_5_cognitive_validation_lab
 
 # Object lists
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(REL_OBJ_DIR)/%.o,$(STAGE1_CORE_SRCS))
@@ -213,7 +217,7 @@ LSAN_TEST_OBJS := $(patsubst tests/%.cpp,$(LSAN_OBJ_DIR)/tests/%.o,$(SAN_TEST_SR
 # Dependency files (tracks header changes in both core AND test/experiment TUs)
 ALL_DEPS := \
 	$(CORE_OBJS:.o=.d) $(REL_TEST_OBJS:.o=.d) $(REL_EXP_OBJS:.o=.d) \
-	$(DEBUG_CORE_OBJS:.o=.d) $(DEBUG_OBJ_DIR)/tests/test_stage6_3_2_closed_loop.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_multihop_transfer.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_1_structural_transfer.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_2_causal_validation.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_2_1_validity.d \
+	$(DEBUG_CORE_OBJS:.o=.d) $(DEBUG_OBJ_DIR)/tests/test_stage6_3_2_closed_loop.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_multihop_transfer.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_1_structural_transfer.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_2_causal_validation.d $(DEBUG_OBJ_DIR)/tests/test_stage6_4_2_1_validity.d $(DEBUG_OBJ_DIR)/tests/test_stage6_5_validation.d \
 	$(SCALAR_CORE_OBJS:.o=.d) $(SCALAR_TEST_OBJS:.o=.d) \
 	$(SAN_OBJS:.o=.d) $(SAN_TEST_OBJS:.o=.d) \
 	$(ASAN_OBJS:.o=.d) $(ASAN_TEST_OBJS:.o=.d) \
@@ -427,7 +431,7 @@ $(LSAN_BIN_DIR)/test_%: $(LSAN_OBJ_DIR)/tests/test_%.o $(LSAN_OBJS) $(LSAN_FLAGS
 
 REL_TEST_BINS := $(patsubst %,$(REL_BIN_DIR)/%,$(REL_TEST_NAMES))
 EXP_BINS := $(patsubst %,$(REL_BIN_DIR)/%,$(EXP_NAMES))
-DEBUG_TEST_BINS := $(DEBUG_BIN_DIR)/test_stage6_4_2_1_validity $(DEBUG_BIN_DIR)/test_stage6_4_2_causal_validation $(DEBUG_BIN_DIR)/test_stage6_4_1_structural_transfer $(DEBUG_BIN_DIR)/test_stage6_4_multihop_transfer $(DEBUG_BIN_DIR)/test_stage6_3_2_closed_loop $(DEBUG_BIN_DIR)/test_stage1_math
+DEBUG_TEST_BINS := $(DEBUG_BIN_DIR)/test_stage6_5_validation $(DEBUG_BIN_DIR)/test_stage6_4_2_1_validity $(DEBUG_BIN_DIR)/test_stage6_4_2_causal_validation $(DEBUG_BIN_DIR)/test_stage6_4_1_structural_transfer $(DEBUG_BIN_DIR)/test_stage6_4_multihop_transfer $(DEBUG_BIN_DIR)/test_stage6_3_2_closed_loop $(DEBUG_BIN_DIR)/test_stage1_math
 SCALAR_TEST_BINS := $(patsubst %,$(SCALAR_BIN_DIR)/%,$(SCALAR_TEST_NAMES))
 SAN_TEST_BINS := $(patsubst tests/%.cpp,$(SAN_BIN_DIR)/%,$(SAN_TEST_SRCS))
 ASAN_TEST_BINS := $(patsubst tests/%.cpp,$(ASAN_BIN_DIR)/%,$(SAN_TEST_SRCS))

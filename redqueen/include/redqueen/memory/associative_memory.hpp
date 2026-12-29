@@ -203,6 +203,11 @@ class ComplementaryLearningSystem {
   double learn_experience(const math::Vector& input, const math::Vector& target, double pc_lr,
                           std::size_t replay_samples, std::uint64_t step);
 
+  // Stage 6.5: Explicit DAM write gate and exact returned DAM record ID (fixes provenance on in-place updates).
+  double learn_experience_ex(const math::Vector& input, const math::Vector& target, double pc_lr,
+                             std::size_t replay_samples, std::uint64_t step,
+                             bool allow_dam_write, std::uint64_t* out_dam_record_id = nullptr);
+
   // Consolidates stored episodic traces into slow neocortical PC network
   double consolidate_replay(std::size_t num_replays, double pc_lr);
 

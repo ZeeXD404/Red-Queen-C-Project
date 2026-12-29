@@ -1,8 +1,8 @@
 {
   "fingerprint": {
     "suite": "stage6_2_continual_learning",
-    "source_hash": "7d113e88c672f6c2 (95 files)",
-    "binary_hash": "75e18067f81fda92",
+    "source_hash": "5e8f57f1dc440958 (97 files)",
+    "binary_hash": "71d8723bed1be603",
     "compiler": "g++/clang 12.2.0",
     "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mavx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
@@ -11,7 +11,7 @@
     "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-28T19:43:41Z",
+    "timestamp_utc": "2026-12-28T21:00:55Z",
     "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
     "params": "CL-1..CL-10",
     "seeds": [202610, 202620, 202630]
@@ -31,8 +31,8 @@
     "agent_mse_0": 0.000625, "agent_mse_8": 0.029672, "agent_mse_16": 0.000313, "agent_mean_mse": 0.010203
   },
   "cl3_disjoint_4task": {
-    "stabilized_avg_forgetting": 0.106886,
-    "stabilized_avg_final_mse": 0.141269,
+    "stabilized_avg_forgetting": 0.108832,
+    "stabilized_avg_final_mse": 0.141925,
     "baseline_avg_forgetting": 0.128914,
     "baseline_avg_final_mse": 0.155233
   },

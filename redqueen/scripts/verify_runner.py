@@ -257,6 +257,7 @@ def build_shard_catalog() -> List[ShardSpec]:
     add_rel("stage6_4_1_structural_transfer", "stage6_4", "build/bin/test_stage6_4_1_structural_transfer", timeout=120)
     add_rel("stage6_4_2_causal_validation", "stage6_4", "build/bin/test_stage6_4_2_causal_validation", timeout=120)
     add_rel("stage6_4_2_1_validity", "stage6_4", "build/bin/test_stage6_4_2_1_validity", timeout=120)
+    add_rel("stage6_5_validation", "stage6_5", "build/bin/test_stage6_5_validation", timeout=120)
 
     # Debug (-O0 -g3) shards (isolated build/debug_avx2/bin)
     add_debug("debug_stage1_math", "build/debug_avx2/bin/test_stage1_math", timeout=90)
@@ -265,6 +266,7 @@ def build_shard_catalog() -> List[ShardSpec]:
     add_debug("debug_stage6_4_1_structural_transfer", "build/debug_avx2/bin/test_stage6_4_1_structural_transfer", timeout=180)
     add_debug("debug_stage6_4_2_causal_validation", "build/debug_avx2/bin/test_stage6_4_2_causal_validation", timeout=180)
     add_debug("debug_stage6_4_2_1_validity", "build/debug_avx2/bin/test_stage6_4_2_1_validity", timeout=180)
+    add_debug("debug_stage6_5_validation", "build/debug_avx2/bin/test_stage6_5_validation", timeout=180)
 
     # Scalar (-mno-avx2) shards (isolated build/scalar/bin)
     for n, tname in [
@@ -282,6 +284,7 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("scalar_stage6_4_1_structural_transfer", "test_stage6_4_1_structural_transfer"),
         ("scalar_stage6_4_2_causal_validation", "test_stage6_4_2_causal_validation"),
         ("scalar_stage6_4_2_1_validity", "test_stage6_4_2_1_validity"),
+        ("scalar_stage6_5_validation", "test_stage6_5_validation"),
     ]:
         add_scalar(n, f"build/scalar/bin/{tname}", timeout=120)
 
@@ -299,6 +302,7 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("stage6_4_1_structural_transfer", "test_stage6_4_1_structural_transfer", 180),
         ("stage6_4_2_causal_validation", "test_stage6_4_2_causal_validation", 180),
         ("stage6_4_2_1_validity", "test_stage6_4_2_1_validity", 180),
+        ("stage6_5_validation", "test_stage6_5_validation", 180),
     ]
 
     # Combined ASan+UBSan+LSan

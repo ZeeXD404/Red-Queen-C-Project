@@ -1,0 +1,44 @@
+{
+  "stage": "6.5",
+  "extended_experiments": {
+    "E-7_memory_consolidation": {
+      "Full": {"pass":1.000000,"imm":0.957506,"ret":0.970011,"interf":0.357102,"gen":0.967449,"delayed":0.962819},
+      "WorkingMemoryOnly": {"pass":0.950000,"imm":0.845923,"ret":0.825507,"interf":0.387130,"gen":0.845651,"delayed":0.824366},
+      "DAMOnly": {"pass":0.650000,"imm":0.805841,"ret":0.841562,"interf":0.357318,"gen":0.841554,"delayed":0.832405},
+      "DAM_WM_Contradictory": {"pass":0.000000,"imm":0.184167,"ret":0.182303,"interf":0.357102,"gen":0.187053,"delayed":0.176076},
+      "IsolatedComponents": {"pass":0.000000,"imm":0.398273,"ret":0.367908,"interf":0.387130,"gen":0.387233,"delayed":0.335724}
+    },
+    "E-8_transfer_direction_gate": {
+      "ValidDir": {"correct_gate_rate":1.000000},
+      "ReversedDir": {"correct_gate_rate":1.000000},
+      "IncompatibleDir": {"correct_gate_rate":1.000000},
+      "MissingRel": {"correct_gate_rate":1.000000},
+      "ContradictoryRel": {"correct_gate_rate":1.000000},
+      "MultiHopValid": {"correct_gate_rate":1.000000}
+    },
+    "E-9_strategy_formation_valid": {
+      "Full_Default": {"success":0.500000,"dist_gain":0.310738,"chosen_strategy_switches":6.800000,"matched_strategy_id_switches":5.600000,"gain_profile_shifts":23.000000,"planned_action_changes":21.950000,"action_adjustment":0.775194,"outcome_improvement":0.239751},
+      "Full_RewardWired": {"success":0.500000,"dist_gain":0.310738,"chosen_strategy_switches":6.800000,"matched_strategy_id_switches":4.750000,"gain_profile_shifts":23.000000,"planned_action_changes":21.950000,"action_adjustment":0.775194,"outcome_improvement":0.239751},
+      "NoFeedback": {"success":0.450000,"dist_gain":-0.137242,"chosen_strategy_switches":9.050000,"matched_strategy_id_switches":11.250000,"gain_profile_shifts":23.000000,"planned_action_changes":21.700000,"action_adjustment":0.641931,"outcome_improvement":-0.263444},
+      "NoCrossComponentInteraction": {"success":0.550000,"dist_gain":0.321376,"chosen_strategy_switches":6.650000,"matched_strategy_id_switches":6.500000,"gain_profile_shifts":23.000000,"planned_action_changes":21.900000,"action_adjustment":0.772941,"outcome_improvement":0.250971},
+      "SimpleBaseline": {"success":0.000000,"dist_gain":-1.145700,"chosen_strategy_switches":0.000000,"matched_strategy_id_switches":0.000000,"gain_profile_shifts":0.000000,"planned_action_changes":0.000000,"action_adjustment":0.000000,"outcome_improvement":-0.787881}
+    },
+    "E-10_coupled_compositional": {
+      "LinearChain3_IsoPermuted": {"transferred":true,"abstained":false,"expect_transfer":true,"struct_sim":1.000000,"causal_eq":1.000000,"role_map_applied":true,"decision":"Adapt"},
+      "LadderDAG_NonIso": {"transferred":true,"abstained":false,"expect_transfer":false,"struct_sim":0.548000,"causal_eq":1.000000,"role_map_applied":true,"decision":"Adapt"},
+      "AsymmetricMerge_NonIso": {"transferred":true,"abstained":false,"expect_transfer":false,"struct_sim":0.536667,"causal_eq":1.000000,"role_map_applied":true,"decision":"Adapt"},
+      "ExtraRelation": {"transferred":true,"abstained":false,"expect_transfer":false,"struct_sim":0.790000,"causal_eq":1.000000,"role_map_applied":true,"decision":"Adapt"},
+      "MissingRelation": {"transferred":true,"abstained":false,"expect_transfer":false,"struct_sim":0.731667,"causal_eq":0.766667,"role_map_applied":true,"decision":"Adapt"},
+      "UnmappableHub7": {"transferred":false,"abstained":true,"expect_transfer":false,"struct_sim":0.020000,"causal_eq":0.300000,"role_map_applied":true,"decision":"DeferInsufficientStructuralMatch"}
+    },
+    "E-11_supervised_online_adaptation": {
+      "_label": "supervised_online_adaptation_NOT_unsupervised",
+      "Full": {"pass":0.150000,"imm":0.956857,"ret":0.547605,"interf":0.409252},
+      "NoFeedback": {"pass":0.000000,"imm":0.553140,"ret":0.519258,"interf":0.042459},
+      "NoMemoryWrite": {"pass":0.150000,"imm":0.864576,"ret":0.585573,"interf":0.279003},
+      "NoMemoryRetrieval": {"pass":0.150000,"imm":0.707954,"ret":0.542728,"interf":0.172140},
+      "NoHypothesisRevision": {"pass":1.000000,"imm":0.956855,"ret":0.943707,"interf":0.029535},
+      "Isolated": {"pass":0.000000,"imm":0.550657,"ret":0.499606,"interf":0.069368}
+    }
+  }
+}

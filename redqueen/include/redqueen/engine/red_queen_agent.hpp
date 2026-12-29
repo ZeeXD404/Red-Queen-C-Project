@@ -212,6 +212,13 @@ struct DeliberationInput {
   bool allow_dam_retrieval = true;
   bool allow_wm_retrieval = true;
   bool allow_vsa_retrieval = true;
+  // Stage 6.5: Explicit memory write isolation controls (separate from retrieval)
+  bool allow_dam_write = true;
+  bool allow_wm_write = true;
+  bool allow_cl_bank_write = true;
+  // Stage 6.5: Opt-in closed-loop environment reward blending into metacognitive utility
+  // (default false to preserve legacy Stage 1-6.4.2.1 behavior byte-identically)
+  bool enable_reward_in_meta_utility = false;
   double wm_min_similarity = 0.72;
   std::uint64_t wm_max_age_steps = 0;
   // Stage 6.3.1: Optional controlled HypothesisEngine integration controls
@@ -783,7 +790,8 @@ class RedQueenAgent {
   std::size_t match_or_form_concept(const math::Vector& obs, const math::Vector& latent,
                                     const math::Vector* target_opt, double resonance_threshold,
                                     bool allow_mint, double novelty_signal, double& out_sim,
-                                    bool& out_minted, bool& out_vsa_bound);
+                                    bool& out_minted, bool& out_vsa_bound,
+                                    bool allow_wm_write = true);
   void merge_or_prune_concepts();
   math::Vector project_vector_to_vsa(const math::Vector& v) const;
   void revise_hypothesis_open_ended();
@@ -977,6 +985,7 @@ class RedQueenAgent {
   bool has_active_transfer_cand_ = false;
   reasoning::TransferCandidate active_transfer_cand_;
   std::size_t last_executed_skill_idx_ = std::numeric_limits<std::size_t>::max();
+  bool wm_write_allowed_in_cycle_ = true;
   diag::DiagnosticSession* diag_ = nullptr;
 };
 

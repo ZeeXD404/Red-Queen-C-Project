@@ -944,6 +944,18 @@ double ComplementaryLearningSystem::learn_experience(const math::Vector& input,
                                                      const math::Vector& target, double pc_lr,
                                                      std::size_t replay_samples,
                                                      std::uint64_t step) {
+  return learn_experience_ex(input, target, pc_lr, replay_samples, step, true, nullptr);
+}
+
+double ComplementaryLearningSystem::learn_experience_ex(const math::Vector& input,
+                                                        const math::Vector& target, double pc_lr,
+                                                        std::size_t replay_samples,
+                                                        std::uint64_t step,
+                                                        bool allow_dam_write,
+                                                        std::uint64_t* out_dam_record_id) {
+  if (out_dam_record_id) {
+    *out_dam_record_id = 0;
+  }
   // 1) Measure initial prediction surprise before updating neocortex
   math::Vector pred(target.size());
   pc_.predict(input, pred);
@@ -951,8 +963,13 @@ double ComplementaryLearningSystem::learn_experience(const math::Vector& input,
   math::sub(target.span(), pred.span(), err.span());
   const double surprise = math::l2_norm(err.span());
 
-  // 2) Fast hippocampal encoding in DAM
-  dam_.store_episodic(input, target, surprise, step);
+  // 2) Fast hippocampal encoding in DAM (gated cleanly for write-isolation ablations)
+  if (allow_dam_write) {
+    const std::uint64_t rec_id = dam_.store_episodic(input, target, surprise, step);
+    if (out_dam_record_id) {
+      *out_dam_record_id = rec_id;
+    }
+  }
 
   // 3) Update neocortex on current experience
   double fe = pc_.learn_step(input, target, pc_lr);

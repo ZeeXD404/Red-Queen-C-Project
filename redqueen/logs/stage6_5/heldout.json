@@ -1,0 +1,27 @@
+{
+  "stage": "6.5",
+  "heldout": {
+    "E-7_memory_consolidation": {
+      "Full": {"pass":1.000000,"imm":0.954365,"ret":0.882551,"delayed":0.958195},
+      "WorkingMemoryOnly": {"pass":0.800000,"imm":0.843466,"ret":0.770901,"delayed":0.840700},
+      "DAMOnly": {"pass":0.500000,"imm":0.794444,"ret":0.702887,"delayed":0.842546},
+      "DAM_WM_Contradictory": {"pass":0.000000,"imm":0.185133,"ret":0.194776,"delayed":0.214054},
+      "IsolatedComponents": {"pass":0.000000,"imm":0.396644,"ret":0.357946,"delayed":0.429291}
+    },
+    "E-9_strategy_formation_valid": {
+      "Full_Default": {"success":0.300000,"dist_gain":-0.245285,"chosen_strategy_switches":5.100000},
+      "Full_RewardWired": {"success":0.300000,"dist_gain":-0.245285,"chosen_strategy_switches":5.100000},
+      "NoFeedback": {"success":0.000000,"dist_gain":-0.765927,"chosen_strategy_switches":9.600000},
+      "NoCrossComponentInteraction": {"success":0.300000,"dist_gain":-0.245285,"chosen_strategy_switches":5.100000},
+      "SimpleBaseline": {"success":0.000000,"dist_gain":-1.203548,"chosen_strategy_switches":0.000000}
+    },
+    "E-11_supervised_online_adaptation": {
+      "Full": {"imm":0.951503,"ret":0.983162},
+      "NoFeedback": {"imm":0.540739,"ret":0.663342},
+      "NoMemoryWrite": {"imm":0.853428,"ret":0.945168},
+      "NoMemoryRetrieval": {"imm":0.679939,"ret":0.893624},
+      "NoHypothesisRevision": {"imm":0.951495,"ret":0.960839},
+      "Isolated": {"imm":0.502532,"ret":0.505929}
+    }
+  }
+}

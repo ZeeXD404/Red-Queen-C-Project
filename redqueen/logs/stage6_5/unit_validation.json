@@ -1,0 +1,17 @@
+{
+  "suite": "test_stage6_5_validation",
+  "passed": 10,
+  "failed": 0,
+  "checks": [
+    {"id":"T1_dam_write_isolation_keeps_retrieval_active","status":"PASS","detail":"n=1->1 ver=1->1 retrieved=1"},
+    {"id":"T2_wm_write_isolation_keeps_retrieval_active","status":"PASS","detail":"wm_unchanged=1 wm_hit=1"},
+    {"id":"T3_cl_bank_write_isolation_independent_of_dam","status":"PASS","detail":"cl_recs=0 cl_seen=0 dam_recs=1"},
+    {"id":"T4_retrieval_disabled_does_not_block_writes","status":"PASS","detail":"dam_recs=1 cl_recs=1 fast_recall=0"},
+    {"id":"T5_exact_dam_to_cl_provenance_on_inplace_update","status":"PASS","detail":"rec_a=1 rec_b=2 back=2 cl_dam_id=1 cl_ver=2 dam_ver=2"},
+    {"id":"T6_strict_strategy_switch_separation","status":"PASS","detail":"strat_sw=1 id_sw=1 gain_sh=1 act_ch=2"},
+    {"id":"T7_reward_utility_default_invariant_optin_responsive","status":"PASS","detail":"def_diff=0.000000 optin_diff=0.482014"},
+    {"id":"T8_structural_transfer_iso_and_unmappable_abstention","status":"PASS","detail":"iso_dec=1 iso_val=1 unmap_dec=3 unmap_val=0"},
+    {"id":"T9_exact_determinism_stage6_5","status":"PASS","detail":"max_diff=0.000000 n=84"},
+    {"id":"T10_nan_input_guard_no_state_poisoning","status":"PASS","detail":"guarded=1 recovery_finite=1"}
+  ]
+}

@@ -448,7 +448,8 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
                                                  double resonance_threshold, bool allow_mint,
                                                  double novelty_signal,
                                                  double& out_sim, bool& out_minted,
-                                                 bool& out_vsa_bound) {
+                                                 bool& out_vsa_bound,
+                                                 bool allow_wm_write) {
   out_sim = 0.0;
   out_minted = false;
   out_vsa_bound = false;
@@ -520,11 +521,13 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
     add_vsa_nonfact_binding(bound, 1.0);
     out_vsa_bound = true;
 
-    math::Vector wm_vec(cfg_.wm_dim, 0.0);
-    const std::size_t copy_n = std::min(cfg_.wm_dim, latent.size());
-    for (std::size_t d = 0; d < copy_n; ++d) wm_vec[d] = latent[d];
-    const std::size_t slot = working_memory_.select_eviction_slot();
-    working_memory_.write_slot(slot, wm_vec, 1.0, 1.5, step_count_);
+    if (allow_wm_write) {
+      math::Vector wm_vec(cfg_.wm_dim, 0.0);
+      const std::size_t copy_n = std::min(cfg_.wm_dim, latent.size());
+      for (std::size_t d = 0; d < copy_n; ++d) wm_vec[d] = latent[d];
+      const std::size_t slot = working_memory_.select_eviction_slot();
+      working_memory_.write_slot(slot, wm_vec, 1.0, 1.5, step_count_);
+    }
   } else if (!concepts_.empty()) {
     active_pos = best_pos;
     out_sim = best_sim;
@@ -1264,6 +1267,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     throw std::invalid_argument("RedQueenAgent::deliberate_step target dimension mismatch");
   }
 
+  struct WmWriteGuard {
+    bool& flag;
+    bool prev;
+    WmWriteGuard(bool& f, bool v) : flag(f), prev(f) { flag = v; }
+    ~WmWriteGuard() { flag = prev; }
+  };
+  WmWriteGuard wm_write_guard(wm_write_allowed_in_cycle_, input.allow_wm_write);
+
   diag::ScopedTrace root_span(diag_, diag::Subsystem::Core, diag::DiagLevel::INFO,
                               diag::EventCategory::Execution, "agent.deliberate_step",
                               "step=" + std::to_string(step_count_ + 1));
@@ -1597,7 +1608,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   bool vsa_bound = false;
   out.active_concept_id = match_or_form_concept(
       input.observation, latent_state, nullptr, input.concept_resonance_threshold,
-      input.allow_concept_minting, transition_nov, concept_sim, concept_minted, vsa_bound);
+      input.allow_concept_minting, transition_nov, concept_sim, concept_minted, vsa_bound,
+      input.allow_wm_write);
   out.has_active_concept = !concepts_.empty();
   out.concept_minted = concept_minted;
   out.concept_similarity = concept_sim;
@@ -2277,7 +2289,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       dam_hit && (out.dam_familiarity > 0.15 || input.override_dam_output) && !dam_conflict_eff &&
       dam_val.size() == cfg_.target_dim;
   const bool concept_resonant =
-      out.has_active_concept && (out.concept_similarity >= input.concept_resonance_threshold) &&
+      input.allow_dam_retrieval && out.has_active_concept &&
+      (out.concept_similarity >= input.concept_resonance_threshold) &&
       !(dam_hit && dam_conflict_eff);
   const bool allow_dam_p = ec.allow(ec.dam_to_pred);
   if (allow_dam_p && base_g_mem > 0.25 && (dam_usable || concept_resonant) && !hyp_law_active) {
@@ -3276,7 +3289,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     trace.stage_sequence.push_back(static_cast<std::uint8_t>(DecisionStage::ResolveAndRevise));
   }
   working_memory_.decay_step((g_mem > 0.45) ? 0.02 : 0.0);
-  if (out.base_cycle.eval.state_valid && input.enable_plasticity &&
+  if (input.allow_wm_write && out.base_cycle.eval.state_valid && input.enable_plasticity &&
       (out.base_cycle.eval.anomaly_detected || out.base_cycle.eval.surprise_spike > 0.85)) {
     math::Vector wm_vec(cfg_.wm_dim, 0.0);
     const std::size_t copy_n = std::min(cfg_.wm_dim, out.base_cycle.state.latent.size());
@@ -3316,7 +3329,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         prev_dam_hit.found && prev_dam_hit.best_cos >= 0.92 &&
         !prev_dam_hit.versions.empty() &&
         prev_dam_hit.versions.front().provenance != "self_sup_transition";
-    if (!owns_verified_record) {
+    if (input.allow_dam_write && !owns_verified_record) {
       cls_.hippocampus_mut().store_episodic_with_meta(
           prev_obs_, input.observation, std::sqrt(std::max(0.0, self_sup_mse)),
           step_count_, 0.60, "self_sup_transition");
@@ -3343,75 +3356,75 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         (cfg_.continual.replay_mode == learning::ReplaySelectionMode::NoReplay || shift_shock)
             ? 0
             : 2;
-    cls_.learn_experience(input.observation, input.target, eff_lr, cls_rep, step_count_);
+    std::uint64_t written_dam_id = 0;
+    cls_.learn_experience_ex(input.observation, input.target, eff_lr, cls_rep, step_count_,
+                             input.allow_dam_write, &written_dam_id);
 
-    // Stage 6.2: Ingest validated experience into ConsolidationBank with DAM/WM/Concept provenance
-    learning::ExperienceRecord cre;
-    cre.experience_type =
-        (input.prev_action.size() == cfg_.action_dim && has_prev_obs_)
-            ? learning::ExperienceType::Transition
-            : learning::ExperienceType::Episodic;
-    cre.observation = input.observation;
-    cre.target = input.target;
-    cre.dt = input.dt;
-    cre.step_created = step_count_;
-    cre.prediction_error = std::max(0.0, pre_mse);
-    cre.surprise = std::max(0.0, out.base_cycle.eval.surprise_spike);
-    cre.novelty = shift_shock ? 1.0 : std::tanh(pre_mse);
-    cre.confidence = std::clamp(std::exp(-1.5 * pre_mse), 0.1, 1.0);
-    cre.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
-    cre.relevance_score = std::clamp(0.5 + 0.3 * out.concept_similarity, 0.2, 1.0);
-    cre.has_concept = out.has_active_concept;
-    cre.concept_id = out.active_concept_id;
-    if (input.prev_action.size() == cfg_.action_dim && has_prev_obs_) {
-      cre.has_transition = true;
-      cre.action = input.prev_action;
-      cre.prev_observation = prev_obs_;
-      cre.next_observation = input.observation;
-      cre.reward = input.prev_reward;
-    }
-    if (!cls_.hippocampus().records().empty()) {
-      const auto& last_rec = cls_.hippocampus().records().back();
-      if (last_rec.raw_key_pattern.size() == input.observation.size() &&
-          last_rec.timestamp_step == step_count_) {
-        cre.dam_record_id = last_rec.id;
-        cre.dam_version_id = cls_.hippocampus().current_version(last_rec.id);
+    // Stage 6.2/6.5: Ingest validated experience into ConsolidationBank with exact DAM/WM/Concept provenance
+    if (input.allow_cl_bank_write) {
+      learning::ExperienceRecord cre;
+      cre.experience_type =
+          (input.prev_action.size() == cfg_.action_dim && has_prev_obs_)
+              ? learning::ExperienceType::Transition
+              : learning::ExperienceType::Episodic;
+      cre.observation = input.observation;
+      cre.target = input.target;
+      cre.dt = input.dt;
+      cre.step_created = step_count_;
+      cre.prediction_error = std::max(0.0, pre_mse);
+      cre.surprise = std::max(0.0, out.base_cycle.eval.surprise_spike);
+      cre.novelty = shift_shock ? 1.0 : std::tanh(pre_mse);
+      cre.confidence = std::clamp(std::exp(-1.5 * pre_mse), 0.1, 1.0);
+      cre.outcome_quality = std::clamp(std::exp(-2.0 * pre_mse), 0.0, 1.0);
+      cre.relevance_score = std::clamp(0.5 + 0.3 * out.concept_similarity, 0.2, 1.0);
+      cre.has_concept = out.has_active_concept;
+      cre.concept_id = out.active_concept_id;
+      if (input.prev_action.size() == cfg_.action_dim && has_prev_obs_) {
+        cre.has_transition = true;
+        cre.action = input.prev_action;
+        cre.prev_observation = prev_obs_;
+        cre.next_observation = input.observation;
+        cre.reward = input.prev_reward;
       }
-    }
-    cre.context_signature = learning::build_autonomous_context_signature(
-        input.observation, out.active_concept_id, out.has_active_concept);
-    const auto cl_ing = cl_bank_.ingest(std::move(cre));
-    if (diag_) {
-      if (cl_ing.admitted &&
-          diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
-                            diag::EventCategory::LearningUpdate)) {
-        diag_->emit_event(
-            diag::DiagLevel::DEBUG, diag::Subsystem::Learning,
-            diag::EventCategory::LearningUpdate, "cl.experience_admitted", "OK",
-            "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason,
-            "{\"dedup\":" + std::string(cl_ing.deduplicated ? "true" : "false") +
-                ",\"deferred_conflict\":" + (cl_ing.deferred_conflict ? "true" : "false") +
-                ",\"evicted\":" + (cl_ing.evicted_other ? "true" : "false") +
-                ",\"priority\":" + std::to_string(cl_ing.priority_score) + "}",
-            "", diag::EvidenceOrigin::Observed);
-      } else if (cl_ing.rejected_invalid &&
-                 diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::WARN,
-                                   diag::EventCategory::LearningUpdate)) {
-        diag_->emit_event(
-            diag::DiagLevel::WARN, diag::Subsystem::Learning,
-            diag::EventCategory::LearningUpdate, "cl.experience_rejected", "WARN",
-            "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason, "{}", "",
-            diag::EvidenceOrigin::Observed);
+      if (written_dam_id != 0) {
+        cre.dam_record_id = written_dam_id;
+        cre.dam_version_id = cls_.hippocampus().current_version(written_dam_id);
       }
-      if (cl_ing.deferred_conflict &&
-          diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::INFO,
-                            diag::EventCategory::LearningUpdate)) {
-        diag_->emit_event(
-            diag::DiagLevel::INFO, diag::Subsystem::Learning,
-            diag::EventCategory::LearningUpdate, "cl.experience_deferred_conflict", "WARN",
-            "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason,
-            "{\"conflict_group\":" + std::to_string(cl_ing.conflict_group_id) + "}",
-            "", diag::EvidenceOrigin::Observed);
+      cre.context_signature = learning::build_autonomous_context_signature(
+          input.observation, out.active_concept_id, out.has_active_concept);
+      const auto cl_ing = cl_bank_.ingest(std::move(cre));
+      if (diag_) {
+        if (cl_ing.admitted &&
+            diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::DEBUG,
+                              diag::EventCategory::LearningUpdate)) {
+          diag_->emit_event(
+              diag::DiagLevel::DEBUG, diag::Subsystem::Learning,
+              diag::EventCategory::LearningUpdate, "cl.experience_admitted", "OK",
+              "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason,
+              "{\"dedup\":" + std::string(cl_ing.deduplicated ? "true" : "false") +
+                  ",\"deferred_conflict\":" + (cl_ing.deferred_conflict ? "true" : "false") +
+                  ",\"evicted\":" + (cl_ing.evicted_other ? "true" : "false") +
+                  ",\"priority\":" + std::to_string(cl_ing.priority_score) + "}",
+              "", diag::EvidenceOrigin::Observed);
+        } else if (cl_ing.rejected_invalid &&
+                   diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::WARN,
+                                     diag::EventCategory::LearningUpdate)) {
+          diag_->emit_event(
+              diag::DiagLevel::WARN, diag::Subsystem::Learning,
+              diag::EventCategory::LearningUpdate, "cl.experience_rejected", "WARN",
+              "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason, "{}", "",
+              diag::EvidenceOrigin::Observed);
+        }
+        if (cl_ing.deferred_conflict &&
+            diag_->is_enabled(diag::Subsystem::Learning, diag::DiagLevel::INFO,
+                              diag::EventCategory::LearningUpdate)) {
+          diag_->emit_event(
+              diag::DiagLevel::INFO, diag::Subsystem::Learning,
+              diag::EventCategory::LearningUpdate, "cl.experience_deferred_conflict", "WARN",
+              "rec=" + std::to_string(cl_ing.record_id), cl_ing.reason,
+              "{\"conflict_group\":" + std::to_string(cl_ing.conflict_group_id) + "}",
+              "", diag::EvidenceOrigin::Observed);
+        }
       }
     }
 
@@ -3756,9 +3769,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
   const double strategy_cost = 0.05 * g_mem + 0.22 * g_pred + 0.65 * g_sim + 0.60 * g_hyp +
                                0.15 * g_replay + 0.10 * g_explore + dyn_ch_cost;
-  const double acc_score = (has_ext_target || self_sup_active)
-                               ? std::exp(-3.5 * post_mse)
-                               : (1.0 - std::tanh(out.epistemic_uncertainty));
+  double acc_score = (has_ext_target || self_sup_active)
+                         ? std::exp(-3.5 * post_mse)
+                         : (1.0 - std::tanh(out.epistemic_uncertainty));
+  if (input.enable_reward_in_meta_utility && !has_ext_target &&
+      std::isfinite(input.prev_reward)) {
+    const double reward_score = 0.5 * (1.0 + std::tanh(input.prev_reward));
+    acc_score = 0.5 * acc_score + 0.5 * reward_score;
+  }
   const double utility = acc_score - input.compute_cost_weight * strategy_cost;
   out.metacognitive_utility = utility;
 
@@ -3817,6 +3835,14 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   }
   if (!input.goal_obs.empty() && out.used_world_model_sim) {
     chan_grad[2] += std::clamp(0.6 * sim_progress, -0.25, 0.35);
+  }
+  if (input.enable_reward_in_meta_utility && !has_ext_target &&
+      std::isfinite(input.prev_reward)) {
+    const double r_sig = std::tanh(input.prev_reward);
+    if (out.used_world_model_sim) {
+      chan_grad[2] += 0.25 * r_sig * g_sim;
+    }
+    chan_grad[5] += 0.15 * std::max(0.0, -r_sig);
   }
   if (out.reasoning_applied_to_decision && has_ext_target &&
       out.pre_outcome_prediction_mse < baseline_pred_err) {
@@ -5208,9 +5234,11 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
             wm_sub[i] = best.chosen_subgoal[i];
             wm_fin[i] = final_goal[i];
           }
-          working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
-          if (cfg_.wm_slots > 1) {
-            working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
+          if (wm_write_allowed_in_cycle_) {
+            working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
+            if (cfg_.wm_slots > 1) {
+              working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
+            }
           }
           return best;
         }
@@ -5436,9 +5464,11 @@ SubgoalPlanResult RedQueenAgent::plan_autonomous_subgoals(
     wm_sub[i] = best.chosen_subgoal[i];
     wm_fin[i] = final_goal[i];
   }
-  working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
-  if (cfg_.wm_slots > 1) {
-    working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
+  if (wm_write_allowed_in_cycle_) {
+    working_memory_.write_slot(0, wm_sub, 1.0, 1.7, step_count_);
+    if (cfg_.wm_slots > 1) {
+      working_memory_.write_slot(1, wm_fin, 1.0, 1.3, step_count_);
+    }
   }
   if (best.subgoal_used) {
     const math::Vector sub_vsa = project_vector_to_vsa(best.chosen_subgoal);
