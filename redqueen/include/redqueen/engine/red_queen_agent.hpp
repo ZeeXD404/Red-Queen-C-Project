@@ -7,6 +7,9 @@
 #include "redqueen/math/tensor.hpp"
 #include "redqueen/memory/associative_memory.hpp"
 #include "redqueen/memory/working_memory.hpp"
+#include "redqueen/mkb/mkb_bridge.hpp"
+#include "redqueen/mkb/mkb_concept_store.hpp"
+#include "redqueen/mkb/mkb_decoders.hpp"
 #include "redqueen/neural/cfc_cell.hpp"
 #include "redqueen/neural/eprop_rnn.hpp"
 #include "redqueen/neural/predictive_coding.hpp"
@@ -620,6 +623,13 @@ struct DeliberationResult {
   std::size_t transfer_vector_provenance_count = 0;
   // Stage 6.4.2 Runtime Information Flow Summary
   std::vector<InformationFlowRecord> info_flows;
+
+  // Phase 1 (MKB): Unified Binary Concept Memory & Unknown Gate Telemetry
+  mkb::BinaryConceptId active_mkb_concept_id = mkb::kInvalidMkbId;
+  mkb::EpistemicState mkb_epistemic_state = mkb::EpistemicState::Unknown;
+  double mkb_unified_uncertainty = 1.0;
+  bool mkb_gate_used = false;
+  bool mkb_decoded_prediction_used = false;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -789,6 +799,27 @@ class RedQueenAgent {
   learning::ContinualLearningStats continual_stats() const noexcept { return cl_bank_.stats(); }
   const RedQueenConfig& config() const noexcept { return cfg_; }
   std::uint64_t step_count() const noexcept { return step_count_; }
+
+  // Phase 1: Binary Concept Memory (MKB) API integrated with Cognitive Core
+  mkb::MkbConceptStore& mkb_store() noexcept { return mkb_store_; }
+  const mkb::MkbConceptStore& mkb_store() const noexcept { return mkb_store_; }
+  mkb::SemanticDecoder& mkb_semantic_decoder() noexcept { return mkb_semantic_decoder_; }
+  const mkb::SemanticDecoder& mkb_semantic_decoder() const noexcept { return mkb_semantic_decoder_; }
+  mkb::LexicalDecoder& mkb_lexical_decoder() noexcept { return mkb_lexical_decoder_; }
+  const mkb::LexicalDecoder& mkb_lexical_decoder() const noexcept { return mkb_lexical_decoder_; }
+  mkb::MkbUncertaintyGate& mkb_gate() noexcept { return mkb_gate_; }
+  const mkb::MkbUncertaintyGate& mkb_gate() const noexcept { return mkb_gate_; }
+
+  mkb::SemanticFeatureState decode_mkb_concept(mkb::BinaryConceptId cid) const;
+  mkb::CompositionResult compose_mkb_concepts(mkb::BinaryConceptId concept_a,
+                                              mkb::BinaryRelationTypeId rel_type,
+                                              mkb::BinaryConceptId concept_b,
+                                              bool persist_if_novel = false,
+                                              const std::vector<double>& empirical_obs_opt = {},
+                                              const std::vector<double>& empirical_target_opt = {});
+  mkb::MkbGateEvaluation evaluate_mkb_gate(const math::Vector& obs) const;
+  mkb::MkbResult<mkb::BinaryConceptId> ingest_perception_concept(
+      const mkb::PerceptionConceptInput& inp);
 
   // Optional non-owning diagnostic session (zero behavior/RNG impact when null or OFF).
   void attach_diagnostics(diag::DiagnosticSession* diag) noexcept { diag_ = diag; }
@@ -996,6 +1027,17 @@ class RedQueenAgent {
   std::size_t last_executed_skill_idx_ = std::numeric_limits<std::size_t>::max();
   bool wm_write_allowed_in_cycle_ = true;
   diag::DiagnosticSession* diag_ = nullptr;
+
+  // Phase 1: Binary Concept Memory (MKB) subsystems
+  mkb::MkbConceptStore mkb_store_;
+  mkb::SemanticDecoder mkb_semantic_decoder_{true};
+  mkb::LexicalDecoder mkb_lexical_decoder_{true};
+  mkb::MkbUncertaintyGate mkb_gate_;
+  mkb::BinaryRelationTypeId mkb_rel_transits_to_ = mkb::kInvalidMkbId;
+  mkb::BinaryRelationTypeId mkb_rel_has_attr_ = mkb::kInvalidMkbId;
+  mkb::BinaryRelationTypeId mkb_rel_is_a_ = mkb::kInvalidMkbId;
+  mkb::BinaryAttributeId mkb_attr_consolidated_stability_ = mkb::kInvalidMkbId;
+  std::unordered_map<std::uint64_t, mkb::BinaryRelationTypeId> mkb_rel_name_map_;
 };
 
 }  // namespace redqueen::engine

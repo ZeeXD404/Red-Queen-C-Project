@@ -1,0 +1,114 @@
+{
+  "ablation_arms": [
+    {
+      "arm": "1_without_mkb",
+      "concept_decode_acc": 0.000000,
+      "attribute_query_acc": 0.000000,
+      "roundtrip_decode_mse": 0.173872,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 0.250000,
+      "lexical_realization_rate": 0.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "2_char_only",
+      "concept_decode_acc": 0.000000,
+      "attribute_query_acc": 0.000000,
+      "roundtrip_decode_mse": 1.000000,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 0.000000,
+      "lexical_realization_rate": 0.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "3_concept_id_only",
+      "concept_decode_acc": 0.500000,
+      "attribute_query_acc": 0.000000,
+      "roundtrip_decode_mse": 0.500000,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 0.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "4_id_plus_semantic",
+      "concept_decode_acc": 1.000000,
+      "attribute_query_acc": 1.000000,
+      "roundtrip_decode_mse": 0.000000,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 0.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "5_sem_decoder_off",
+      "concept_decode_acc": 0.000000,
+      "attribute_query_acc": 0.000000,
+      "roundtrip_decode_mse": 1.000000,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 1.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "6_lex_decoder_off",
+      "concept_decode_acc": 1.000000,
+      "attribute_query_acc": 1.000000,
+      "roundtrip_decode_mse": 0.000000,
+      "heldout_relation_acc": 1.000000,
+      "compositional_gen_acc": 1.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 0.000000,
+      "semantic_independent_of_lexical": true
+    },
+    {
+      "arm": "7_relations_off",
+      "concept_decode_acc": 1.000000,
+      "attribute_query_acc": 1.000000,
+      "roundtrip_decode_mse": 0.000000,
+      "heldout_relation_acc": 0.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 1.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "8_learning_off",
+      "concept_decode_acc": 0.500000,
+      "attribute_query_acc": 0.500000,
+      "roundtrip_decode_mse": 0.500000,
+      "heldout_relation_acc": 1.000000,
+      "compositional_gen_acc": 0.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 1.000000,
+      "semantic_independent_of_lexical": false
+    },
+    {
+      "arm": "9_full_mkb",
+      "concept_decode_acc": 1.000000,
+      "attribute_query_acc": 1.000000,
+      "roundtrip_decode_mse": 0.000000,
+      "heldout_relation_acc": 1.000000,
+      "compositional_gen_acc": 1.000000,
+      "ood_rejection_rate": 1.000000,
+      "lexical_realization_rate": 1.000000,
+      "semantic_independent_of_lexical": true
+    }
+  ],
+  "cognitive_core_live": {
+    "active_mkb_concepts": 4,
+    "agent_decode_mse": 0.000000,
+    "agent_ood_rejection_rate": 1.000000
+  },
+  "phase1_acceptance_gate": {
+    "decode_mse_lt_0_05": true,
+    "compositional_gen_ge_0_80": true,
+    "ood_rejection_ge_0_95": true,
+    "all_gates_passed": true
+  }
+}
