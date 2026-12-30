@@ -1,0 +1,13 @@
+{
+  "default_coupling_is_false": true,
+  "legacy_off_parity_bit_identical": true,
+  "expected_target_gmem_gate_consistent": true,
+  "vsa_to_mkb_conflict_synced": true,
+  "mkb_to_vsa_conflict_resolution_synced": true,
+  "unresolved_conflict_eviction_blocked": true,
+  "vsa_eviction_syncs_mkb": true,
+  "prototype_merge_syncs_mkb": true,
+  "perception_ingest_ok": true,
+  "lexical_removal_keeps_semantic_intact": true,
+  "all_passed": true
+}

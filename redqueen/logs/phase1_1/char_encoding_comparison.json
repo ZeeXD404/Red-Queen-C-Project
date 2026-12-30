@@ -1,0 +1,136 @@
+{
+  "schemes": [
+    {
+      "scheme": "Fixed21",
+      "corpus": "ASCII_Concepts",
+      "utf8_bytes": 139,
+      "char_count": 139,
+      "encoded_bits": 2919,
+      "encoded_bytes": 365,
+      "bits_per_char": 21.0000,
+      "ratio_vs_utf8": 0.3808,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "VariableVarint",
+      "corpus": "ASCII_Concepts",
+      "utf8_bytes": 139,
+      "char_count": 139,
+      "encoded_bits": 1112,
+      "encoded_bytes": 139,
+      "bits_per_char": 8.0000,
+      "ratio_vs_utf8": 1.0000,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "PrefixFreeTiered",
+      "corpus": "ASCII_Concepts",
+      "utf8_bytes": 139,
+      "char_count": 139,
+      "encoded_bits": 977,
+      "encoded_bytes": 123,
+      "bits_per_char": 7.0288,
+      "ratio_vs_utf8": 1.1301,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "HierarchicalNamespace",
+      "corpus": "ASCII_Concepts",
+      "utf8_bytes": 139,
+      "char_count": 139,
+      "encoded_bits": 1147,
+      "encoded_bytes": 144,
+      "bits_per_char": 8.2518,
+      "ratio_vs_utf8": 0.9653,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "Fixed21",
+      "corpus": "Multilingual_Unicode",
+      "utf8_bytes": 202,
+      "char_count": 133,
+      "encoded_bits": 2793,
+      "encoded_bytes": 350,
+      "bits_per_char": 21.0000,
+      "ratio_vs_utf8": 0.5771,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "VariableVarint",
+      "corpus": "Multilingual_Unicode",
+      "utf8_bytes": 202,
+      "char_count": 133,
+      "encoded_bits": 1480,
+      "encoded_bytes": 185,
+      "bits_per_char": 11.1278,
+      "ratio_vs_utf8": 1.0919,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "PrefixFreeTiered",
+      "corpus": "Multilingual_Unicode",
+      "utf8_bytes": 202,
+      "char_count": 133,
+      "encoded_bits": 1393,
+      "encoded_bytes": 175,
+      "bits_per_char": 10.4737,
+      "ratio_vs_utf8": 1.1543,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "HierarchicalNamespace",
+      "corpus": "Multilingual_Unicode",
+      "utf8_bytes": 202,
+      "char_count": 133,
+      "encoded_bits": 1800,
+      "encoded_bytes": 225,
+      "bits_per_char": 13.5338,
+      "ratio_vs_utf8": 0.8978,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "Fixed21",
+      "corpus": "Numeric_Symbols",
+      "utf8_bytes": 164,
+      "char_count": 89,
+      "encoded_bits": 1869,
+      "encoded_bytes": 234,
+      "bits_per_char": 21.0000,
+      "ratio_vs_utf8": 0.7009,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "VariableVarint",
+      "corpus": "Numeric_Symbols",
+      "utf8_bytes": 164,
+      "char_count": 89,
+      "encoded_bits": 1136,
+      "encoded_bytes": 142,
+      "bits_per_char": 12.7640,
+      "ratio_vs_utf8": 1.1549,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "PrefixFreeTiered",
+      "corpus": "Numeric_Symbols",
+      "utf8_bytes": 164,
+      "char_count": 89,
+      "encoded_bits": 1170,
+      "encoded_bytes": 147,
+      "bits_per_char": 13.1461,
+      "ratio_vs_utf8": 1.1156,
+      "exact_roundtrip": true
+    },
+    {
+      "scheme": "HierarchicalNamespace",
+      "corpus": "Numeric_Symbols",
+      "utf8_bytes": 164,
+      "char_count": 89,
+      "encoded_bits": 1432,
+      "encoded_bytes": 179,
+      "bits_per_char": 16.0899,
+      "ratio_vs_utf8": 0.9162,
+      "exact_roundtrip": true
+    }
+  ]
+}

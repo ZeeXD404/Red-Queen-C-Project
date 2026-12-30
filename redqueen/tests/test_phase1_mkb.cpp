@@ -7,6 +7,7 @@
 #include "redqueen/mkb/mkb_efficiency.hpp"
 #include "redqueen/mkb/mkb_number.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -14,6 +15,7 @@
 #include <iostream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -389,6 +391,25 @@ void test_relations_multihop_and_composition() {
   auto paths_xz_nontrans = sem.reason_multi_hop(store, x, z, 4, 4, r_next);
   assert(paths_xz_nontrans.empty());  // Blocked because r_next is not transitive!
 
+  // Phase 1.1: 2-hop composition rule (r_first, r_second) -> r_comp succeeds while partial 1-hop is rejected!
+  auto r_second = store.register_relation_type(make_rel_spec(false, false, false)).value;
+  auto r_comp = store.register_relation_type(make_rel_spec(false, false, false)).value;
+  auto r_first_spec = make_rel_spec(false, false, false);
+  r_first_spec.compositions.push_back(BinaryCompositionRule{r_second, r_comp, 0.90, true});
+  auto r_first = store.register_relation_type(r_first_spec).value;
+  auto p1 = store.create_concept(1).value;
+  auto p2 = store.create_concept(1).value;
+  auto p3 = store.create_concept(1).value;
+  assert(store.assert_relation(p1, r_first, p2, 0.95, 1).ok());
+  assert(store.assert_relation(p2, r_second, p3, 0.90, 2).ok());
+  auto paths_xz_comp = sem.reason_multi_hop(store, p1, p3, 4, 4, r_comp);
+  assert(!paths_xz_comp.empty());
+  assert(paths_xz_comp[0].reached_target);
+  assert(paths_xz_comp[0].nodes.size() == 3);
+  assert(std::abs(paths_xz_comp[0].cumulative_confidence - 0.95 * 0.90 * 0.90) < 1e-9);
+  auto paths_xy_incomplete = sem.reason_multi_hop(store, p1, p2, 4, 4, r_comp);
+  assert(paths_xy_incomplete.empty());  // Partial 1-hop must NOT falsely satisfy r_comp!
+
   // Compositional concept formation on unseen (a, r_next, c) with empirical verification
   const std::vector<double> emp_obs = {0.5, 0.0, 0.5};
   const std::vector<double> emp_tgt = {0.55, 0.35};
@@ -417,6 +438,7 @@ void test_incremental_learning_and_red_queen_integration() {
   cfg.latent_dim = 8;
   cfg.vsa_dim = 64;
   cfg.wm_slots = 8;
+  cfg.enable_mkb_cognitive_coupling = true;
   cfg.seed = 42ULL;
 
   RedQueenAgent agent(cfg);
@@ -561,6 +583,134 @@ void test_efficiency_accounting() {
   assert(large.total_serialized_no_lex_bytes < large.raw_text_bytes);
   assert(large.compression_ratio_no_lex > 1.0);
   assert(large.saves_memory_no_lex);
+  assert(large.mkb_semantic_only_bytes == large.total_serialized_no_lex_bytes);
+  assert(large.mkb_lex_plus_sem_bytes == large.total_serialized_with_lex_bytes);
+  assert(large.interned_text_dict_bytes > 0);
+}
+
+void test_phase1_1_legacy_isolation_and_gmem_gate() {
+  std::cout << "[TEST] Phase 1.1 Legacy Coupling Isolation & g_mem Gate Consistency...\n";
+  RedQueenConfig def_cfg;
+  assert(!def_cfg.enable_mkb_cognitive_coupling);
+
+  auto run_default_sequence = []() {
+    RedQueenConfig cfg;
+    cfg.obs_dim = 4;
+    cfg.action_dim = 2;
+    cfg.target_dim = 2;
+    cfg.vsa_dim = 64;
+    cfg.seed = 777ULL;
+    RedQueenAgent ag(cfg);
+    std::ostringstream oss;
+    for (int i = 0; i < 6; ++i) {
+      DeliberationInput di;
+      di.observation = make_vec({1.0, 0.2 * i, 0.0, 0.0});
+      di.target = make_vec({0.7, 0.3});
+      auto r = ag.deliberate_step(di);
+      assert(!r.mkb_gate_used);
+      assert(!r.mkb_decoded_prediction_used);
+      assert(r.active_mkb_concept_id == kInvalidMkbId);
+      oss << r.output_prediction[0] << ":" << r.output_prediction[1] << "|";
+    }
+    ag.register_relation_checked("A", "REL", "B", 0.9, "exp", false);
+    assert(ag.mkb_store().concepts().empty());
+    assert(ag.mkb_store().relations().empty());
+    assert(ag.mkb_store().experiences().empty());
+    return oss.str();
+  };
+  assert(run_default_sequence() == run_default_sequence());
+
+  // Coupled mode: g_mem >= 0.7 gate freezes expected_target updates identically for cp & mkb
+  RedQueenConfig ccfg;
+  ccfg.obs_dim = 4;
+  ccfg.action_dim = 2;
+  ccfg.target_dim = 2;
+  ccfg.vsa_dim = 64;
+  ccfg.enable_mkb_cognitive_coupling = true;
+  ccfg.seed = 888ULL;
+  RedQueenAgent coupled(ccfg);
+  const math::Vector o1 = make_vec({1.0, 0.0, 0.0, 0.0});
+  const math::Vector t1 = make_vec({0.85, 0.15});
+  DeliberationResult first;
+  for (int i = 0; i < 3; ++i) {
+    DeliberationInput di;
+    di.observation = o1;
+    di.target = t1;
+    di.enable_plasticity = true;
+    first = coupled.deliberate_step(di);
+  }
+  assert(first.active_mkb_concept_id != kInvalidMkbId);
+  const auto before_mc = coupled.mkb_store().find_concept(first.active_mkb_concept_id)->expected_target;
+  const auto before_cp = coupled.discovered_concepts()[first.active_concept_id].expected_target;
+
+  // Force FastAssociativeRecall (drives g_mem high >= 0.7) with adversarial flipped target:
+  // both cp and MKB expected_target must resist corruption when g_mem >= 0.7!
+  DeliberationInput high_mem_in;
+  high_mem_in.observation = o1;
+  high_mem_in.target = make_vec({-5.0, 5.0});
+  high_mem_in.enable_plasticity = true;
+  high_mem_in.force_strategy = true;
+  high_mem_in.forced_strategy = CognitiveStrategy::FastAssociativeRecall;
+  auto high_res = coupled.deliberate_step(high_mem_in);
+  assert(high_res.strategy_gains[0] >= 0.7);
+  const auto after_mc = coupled.mkb_store().find_concept(first.active_mkb_concept_id)->expected_target;
+  const auto after_cp = coupled.discovered_concepts()[first.active_concept_id].expected_target;
+  assert(after_mc == before_mc);
+  assert(std::abs(after_cp[0] - before_cp[0]) < 1e-12);
+}
+
+void test_phase1_1_vsa_mkb_bidirectional_conflict_sync() {
+  std::cout << "[TEST] Phase 1.1 Bidirectional Provenance-Locked VSA <-> MKB Conflict Sync...\n";
+  RedQueenConfig cfg;
+  cfg.obs_dim = 4;
+  cfg.action_dim = 2;
+  cfg.target_dim = 2;
+  cfg.vsa_dim = 256;
+  cfg.enable_mkb_cognitive_coupling = true;
+  cfg.seed = 999ULL;
+  RedQueenAgent agent(cfg);
+
+  auto w1 = agent.register_relation_checked("ANIMAL_1", "HABITAT", "FOREST", 0.9, "obs_a", false);
+  auto w2 = agent.register_relation_checked("ANIMAL_1", "HABITAT", "OCEAN", 0.85, "obs_b", false);
+  assert(w1.stored && w2.stored && w2.conflict_triggered);
+  assert(agent.vsa_conflict_count() == 2);
+  assert(agent.mkb_store().compute_stats().conflict_count >= 1);
+
+  // Unresolved conflicts must NOT be silently erased by remove_relation_triple
+  const auto* c_src = agent.mkb_store().find_by_vsa_hash(MkbConceptStore::hash_symbol_key("ANIMAL_1"));
+  const auto* c_for = agent.mkb_store().find_by_vsa_hash(MkbConceptStore::hash_symbol_key("FOREST"));
+  assert(c_src && c_for);
+  auto out_before = agent.mkb_store().outgoing_relations(c_src->concept_id, true);
+  assert(out_before.size() == 2);
+  assert(!agent.mkb_store().remove_relation_triple(
+      c_src->concept_id, out_before[0]->relation_type_id, c_for->concept_id, 0, false));
+
+  // Resolving in VSA must resolve MKB too while preserving historical provenance!
+  assert(agent.resolve_relation_conflict("ANIMAL_1", "HABITAT", "OCEAN", "field_verification"));
+  assert(agent.vsa_conflict_count() == 0);
+  assert(agent.mkb_store().compute_stats().conflict_count == 0);
+  auto out_active = agent.mkb_store().outgoing_relations(c_src->concept_id, true);
+  auto out_all = agent.mkb_store().outgoing_relations(c_src->concept_id, false);
+  assert(out_active.size() == 1);
+  assert(out_all.size() == 2);
+  assert(out_active[0]->resolved && !out_active[0]->has_conflict);
+}
+
+void test_phase1_1_long_horizon_memory_plateau() {
+  std::cout << "[TEST] Phase 1.1 Long-Horizon Memory Plateau (7.5k steps, MKB OFF vs ON)...\n";
+  auto off_rows = benchmark_mkb_long_horizon(false, 7500);
+  auto on_rows = benchmark_mkb_long_horizon(true, 7500);
+  assert(!off_rows.empty() && !on_rows.empty());
+  assert(off_rows.back().active_concepts == 0);
+  assert(off_rows.back().experience_count == 0);
+  // Bounded by <=48 observation prototypes + bounded VSA symbolic entities (<= 2*48) + retired buffer (<=16)
+  assert(on_rows.back().active_concepts <= 144);
+  assert(on_rows.back().retired_concepts <= 16);
+  assert(on_rows.size() >= 3 &&
+         on_rows.back().active_concepts == on_rows[on_rows.size() - 2].active_concepts);
+  assert(on_rows.back().experience_count > 0 && on_rows.back().experience_count <= 256);
+  assert(on_rows.back().vsa_fact_count <= 48);
+  assert(on_rows.back().tracked_bytes_per_step < on_rows.front().tracked_bytes_per_step);
 }
 
 }  // namespace
@@ -573,6 +723,9 @@ int main() {
   test_relations_multihop_and_composition();
   test_incremental_learning_and_red_queen_integration();
   test_efficiency_accounting();
-  std::cout << "ALL PHASE 1 MKB TESTS PASSED.\n";
+  test_phase1_1_legacy_isolation_and_gmem_gate();
+  test_phase1_1_vsa_mkb_bidirectional_conflict_sync();
+  test_phase1_1_long_horizon_memory_plateau();
+  std::cout << "ALL PHASE 1 / 1.1 MKB TESTS PASSED.\n";
   return 0;
 }

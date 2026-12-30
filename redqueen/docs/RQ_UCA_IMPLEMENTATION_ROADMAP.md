@@ -1,6 +1,6 @@
 # Red Queen Unified Cognitive Architecture (RQ-UCA) — Implementation Roadmap
 
-**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)**  
+**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)** → **Phase 1 / 1.1 (`COMPLETE` — `f81cfe23338946a55aec654ba245ccb26332823269ff022e530bea5428d516fc`)**  
 **Principle:** Strictly ordered bottom-up engineering. **No Perception, Language, or Autonomy daemon layers may bypass or wrap a broken Cognitive Core.**
 
 ---
@@ -25,13 +25,17 @@
 
 ---
 
-## Phase 1 — Encoded Concept Memory (MKB) Completion
+## Phase 1 / 1.1 — Complete Binary Concept Memory (MKB) (`COMPLETE` — see `PHASE_1_1_FINAL_REPORT.md`)
 
-1. **`P1.1` Unified Bidirectional `ConceptRecord` Table:** Map `concept_id ↔ ConceptPrototype centroid ↔ VsaSymbol ↔ vector<dam_record_id>`, replacing fixed `"CONSOLIDATED_AS"/"STABLE_ANCHOR"` literal tagging (`Finding E`).
-2. **`P1.2` Concept Decoder:** Implement `decode_concept(concept_id) -> ExpectedFeatureState + uncertainty` so symbolic reasoning outputs reconstruct testable numeric predictions.
-3. **`P1.3` Grounded Concept Composer:** Compose `(Concept_A, Relation, Concept_B) → Concept_C` through `VsaReasoningEngine` + `StructuralAdapter` + `ConceptDecoder` verification against empirical samples.
-4. **`P1.4` Unified MKB Boundary / Unknown Gate:** Share one calibrated distance + entropy + conflict score across `reason_about()`, `deliberate_step()`, and `evaluate_skill_gate()`.
-- *Acceptance Gate:* Round-trip decode MSE $< 0.05$, compositional generalization on unseen `(A, R, B)` pairs $\ge 0.80$, OOD rejection $\ge 0.95$.
+1. **`P1.1` Binary Codec, Identity & Provenance-Locked Store — `DONE` (`MKB_INTEGRATION_ISOLATION_REPORT.md`):**
+   - Built `src/mkb/*` (`mkb_bitstream`, `mkb_char_codec`, `mkb_number`, `mkb_concept_store`) with LEB128/CRC32C/SHA-256 framing, 4 reversible character encodings (`Fixed21`, `VariableVarint`, `PrefixFreeTiered`, `HierarchicalNamespace`), arbitrary-precision binary numbers, explicit `enable_mkb_cognitive_coupling = false` isolation flag, `g_mem < 0.7` gate parity, and bidirectional VSA ↔ MKB functional conflict sync (`10/10` isolation/sync audit checks `true`).
+2. **`P1.2` Text-Free `SemanticDecoder` & Reversible `LexicalDecoder` — `DONE` (`MKB_ABLATION_VALIDITY_REPORT.md`):**
+   - Decoupled semantic graph/attribute/experience decoding from surface character strings (`9_lex_decoder_off` keeps `1.000` semantic/compositional accuracy; `0.000` MSE).
+3. **`P1.3` Multi-Hop Composition Rules & Zero-Leakage Generalization — `DONE` (`MKB_COMPOSITIONAL_VALIDITY_REPORT.md`):**
+   - Fixed 2-hop composition rules `(R1, R2) -> R_comp` in `SemanticDecoder::reason_multi_hop()`; 5-seed zero-leakage `seen/unseen/combo/inherit/conflict/novel` all `1.000000`, `total_failures = 0`.
+4. **`P1.4` Unified MKB Boundary Gate & Long-Horizon Stability — `DONE` (`MKB_MEMORY_GROWTH_REPORT.md`, `MKB_MEMORY_EFFICIENCY_REPORT.md`):**
+   - `MkbUncertaintyGate` achieves `ood_rejection_rate = 1.000000`; `1k -> 50k` horizon plateaus strictly at `100` concepts / `52` relations / `256` experiences / `28,656 KB` `VmRSS`. Honest tradeoffs documented: beats raw text logs `1.97x`/`1.74x` (`1200c`), larger than stripped interned dict (`0.35x` serialized, `7.90 MB` RAM), and `scalar_stage6_1_hardening` `LRS-3` (`283,440 > 262,144`) deferred to `P2.2`.
+- *Acceptance Gate:* **PASSED** (`decode_mse = 0.000000 < 0.05`, `compositional_gen_acc = 1.000000 >= 0.80`, `ood_rejection_rate = 1.000000 >= 0.95`, `26/26` Release AVX2, `9/9` Debug, `16/16` ASan+UBSan+LSan).
 
 ---
 

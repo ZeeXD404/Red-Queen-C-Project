@@ -1,0 +1,16 @@
+{
+  "seeds": [101, 202, 303, 404, 505],
+  "zero_target_leakage": true,
+  "seen_pair_acc": 1.000000,
+  "seen_pair_std": 0.000000,
+  "unseen_pair_same_rel_acc": 1.000000,
+  "unseen_pair_same_rel_std": 0.000000,
+  "unseen_relation_combo_acc": 1.000000,
+  "unseen_relation_combo_std": 0.000000,
+  "compositional_attr_inherit_acc": 1.000000,
+  "compositional_target_mse_ok": 1.000000,
+  "conflict_abstention_acc": 1.000000,
+  "novel_vs_memorized_acc": 1.000000,
+  "total_abstentions": 20,
+  "total_failures": 0
+}

@@ -55,6 +55,7 @@ struct RedQueenConfig {
   reasoning::VsaCapacityConfig vsa_capacity{};
   learning::ContinualLearningConfig continual{};
   arch::CognitiveBudget budget{};
+  bool enable_mkb_cognitive_coupling = false;
   std::uint64_t seed = 202610ULL;
 };
 
@@ -1028,11 +1029,13 @@ class RedQueenAgent {
   bool wm_write_allowed_in_cycle_ = true;
   diag::DiagnosticSession* diag_ = nullptr;
 
-  // Phase 1: Binary Concept Memory (MKB) subsystems
+  // Phase 1/1.1: Binary Concept Memory (MKB) subsystems (isolated behind enable_mkb_cognitive_coupling)
+  void ensure_mkb_schemas_initialized();
   mkb::MkbConceptStore mkb_store_;
   mkb::SemanticDecoder mkb_semantic_decoder_{true};
   mkb::LexicalDecoder mkb_lexical_decoder_{true};
   mkb::MkbUncertaintyGate mkb_gate_;
+  bool mkb_schemas_initialized_ = false;
   mkb::BinaryRelationTypeId mkb_rel_transits_to_ = mkb::kInvalidMkbId;
   mkb::BinaryRelationTypeId mkb_rel_has_attr_ = mkb::kInvalidMkbId;
   mkb::BinaryRelationTypeId mkb_rel_is_a_ = mkb::kInvalidMkbId;

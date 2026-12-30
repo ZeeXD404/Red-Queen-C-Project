@@ -161,6 +161,7 @@ struct BinaryRelationType {
   bool is_symmetric = false;
   bool is_antisymmetric = true;
   bool is_reflexive = false;
+  bool is_functional_subject_rel = false;
   BinaryRelationTypeId inverse_rel_type = kInvalidMkbId;
   std::vector<BinaryRelationTypeId> incompatible_rel_types;
   std::vector<BinaryCompositionRule> compositions;
@@ -328,7 +329,8 @@ class MkbConceptStore {
   bool remove_relation_triple(BinaryConceptId src,
                               BinaryRelationTypeId rtid,
                               BinaryConceptId tgt,
-                              std::uint8_t provenance_kind = 0);
+                              std::uint8_t provenance_kind = 0,
+                              bool allow_evict_unresolved = false);
   BinaryConceptId erase_orphaned_vsa_concept(std::uint64_t vsa_symbol_hash);
   std::size_t cap_relations_by_type(BinaryRelationTypeId rtid, std::size_t max_edges);
   std::size_t compact_experiences(std::size_t max_experiences);
@@ -388,6 +390,10 @@ class MkbConceptStore {
                                               bool* out_conflict = nullptr);
 
   MkbStatus resolve_relation_conflict(BinaryRelationId chosen_rel_id, std::uint64_t step);
+  MkbStatus resolve_functional_relation_conflict(BinaryConceptId src,
+                                                   BinaryRelationTypeId rtid,
+                                                   BinaryConceptId chosen_tgt,
+                                                   std::uint64_t step);
 
   const BinaryRelationRecord* find_relation(BinaryRelationId rid) const noexcept;
   std::vector<const BinaryRelationRecord*> outgoing_relations(BinaryConceptId src,

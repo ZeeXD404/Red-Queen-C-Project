@@ -431,7 +431,8 @@ std::size_t MkbConceptStore::compact_retired_concepts(
 bool MkbConceptStore::remove_relation_triple(BinaryConceptId src,
                                              BinaryRelationTypeId rtid,
                                              BinaryConceptId tgt,
-                                             std::uint8_t provenance_kind) {
+                                             std::uint8_t provenance_kind,
+                                             bool allow_evict_unresolved) {
   src = resolve_canonical_id(src);
   tgt = resolve_canonical_id(tgt);
   auto out_it = out_rel_idx_.find(src);
@@ -443,6 +444,7 @@ bool MkbConceptStore::remove_relation_triple(BinaryConceptId src,
     const auto& r = rit->second;
     if (r.relation_type_id == rtid && r.target_concept_id == tgt &&
         r.provenance_kind == provenance_kind) {
+      if (!allow_evict_unresolved && r.has_conflict && !r.resolved) continue;
       victims.push_back(rid);
     }
   }
@@ -486,6 +488,7 @@ std::size_t MkbConceptStore::cap_relations_by_type(BinaryRelationTypeId rtid, st
   std::vector<std::tuple<double, std::uint64_t, BinaryRelationId>> candidates;
   for (const auto& [rid, r] : relations_) {
     if (r.relation_type_id == rtid) {
+      if (r.has_conflict && !r.resolved) continue;
       const double score = static_cast<double>(r.support_count) + r.confidence;
       candidates.emplace_back(score, r.created_step, rid);
     }
@@ -828,10 +831,9 @@ MkbResult<BinaryRelationId> MkbConceptStore::assert_relation(BinaryConceptId src
       auto rit = relations_.find(existing_id);
       if (rit == relations_.end()) continue;
       auto& rel = rit->second;
-      if (rel.target_concept_id != tgt) continue;
-      if (rel.relation_type_id == rtid && rel.version > max_ver) max_ver = rel.version;
       if (!rel.active) continue;
-      if (rel.relation_type_id == rtid && rel.polarity == polarity) {
+      if (rel.relation_type_id == rtid && rel.polarity == polarity &&
+          rel.target_concept_id == tgt) {
         ++rel.support_count;
         rel.confidence = std::clamp(1.0 - (1.0 - rel.confidence) * (1.0 - 0.5 * conf), 0.05, 0.995);
         rel.evidence_weight += 1.0;
@@ -840,12 +842,17 @@ MkbResult<BinaryRelationId> MkbConceptStore::assert_relation(BinaryConceptId src
         }
         return MkbResult<BinaryRelationId>::success(rel.relation_id);
       }
-      const bool same_rel_opposite = (rel.relation_type_id == rtid && rel.polarity != polarity);
-      const bool incomp =
-          (rel.polarity == Polarity::Affirmed && polarity == Polarity::Affirmed &&
-           std::find(rtype->incompatible_rel_types.begin(), rtype->incompatible_rel_types.end(),
-                     rel.relation_type_id) != rtype->incompatible_rel_types.end());
-      if (same_rel_opposite || incomp) {
+      if (rel.target_concept_id == tgt) {
+        const bool same_rel_opposite = (rel.relation_type_id == rtid && rel.polarity != polarity);
+        const bool incomp =
+            (rel.polarity == Polarity::Affirmed && polarity == Polarity::Affirmed &&
+             std::find(rtype->incompatible_rel_types.begin(), rtype->incompatible_rel_types.end(),
+                       rel.relation_type_id) != rtype->incompatible_rel_types.end());
+        if (same_rel_opposite || incomp) {
+          conflicts.push_back(rel.relation_id);
+        }
+      } else if (rtype->is_functional_subject_rel && rel.relation_type_id == rtid &&
+                 rel.polarity == Polarity::Affirmed && polarity == Polarity::Affirmed) {
         conflicts.push_back(rel.relation_id);
       }
     }
@@ -882,7 +889,14 @@ MkbResult<BinaryRelationId> MkbConceptStore::assert_relation(BinaryConceptId src
   if (exp_id != kInvalidMkbId) rec.experience_ids.push_back(exp_id);
 
   if (!conflicts.empty()) {
-    const std::uint64_t cg = make_tagged_id(MkbIdNamespace::ConflictGroup, next_conflict_group_++);
+    std::uint64_t cg = 0;
+    for (BinaryRelationId cid : conflicts) {
+      if (relations_[cid].conflict_group_id != 0) {
+        cg = relations_[cid].conflict_group_id;
+        break;
+      }
+    }
+    if (cg == 0) cg = make_tagged_id(MkbIdNamespace::ConflictGroup, next_conflict_group_++);
     rec.has_conflict = true;
     rec.resolved = false;
     rec.conflict_group_id = cg;
@@ -891,7 +905,7 @@ MkbResult<BinaryRelationId> MkbConceptStore::assert_relation(BinaryConceptId src
       auto& old = relations_[cid];
       old.has_conflict = true;
       old.resolved = false;
-      if (old.conflict_group_id == 0) old.conflict_group_id = cg;
+      old.conflict_group_id = cg;
       ++old.contradiction_count;
     }
     if (out_conflict) *out_conflict = true;
@@ -924,6 +938,45 @@ MkbStatus MkbConceptStore::resolve_relation_conflict(BinaryRelationId chosen_rel
       rel.active = false;
       rel.has_conflict = false;
       rel.resolved = true;
+    }
+  }
+  return MkbStatus::success();
+}
+
+MkbStatus MkbConceptStore::resolve_functional_relation_conflict(BinaryConceptId src,
+                                                                BinaryRelationTypeId rtid,
+                                                                BinaryConceptId chosen_tgt,
+                                                                std::uint64_t step) {
+  (void)step;
+  src = resolve_canonical_id(src);
+  chosen_tgt = resolve_canonical_id(chosen_tgt);
+  auto it = out_rel_idx_.find(src);
+  if (it == out_rel_idx_.end()) return MkbStatus::fail(MkbError::NotFound, "source relation not found");
+  BinaryRelationId chosen_id = kInvalidMkbId;
+  std::uint64_t best_ver = 0;
+  for (BinaryRelationId rid : it->second) {
+    auto rit = relations_.find(rid);
+    if (rit == relations_.end()) continue;
+    if (rit->second.relation_type_id == rtid && rit->second.target_concept_id == chosen_tgt &&
+        rit->second.version >= best_ver) {
+      best_ver = rit->second.version;
+      chosen_id = rid;
+    }
+  }
+  if (chosen_id == kInvalidMkbId) {
+    return MkbStatus::fail(MkbError::NotFound, "chosen functional relation target not found");
+  }
+  for (BinaryRelationId rid : it->second) {
+    auto rit = relations_.find(rid);
+    if (rit == relations_.end() || rit->second.relation_type_id != rtid) continue;
+    if (rid == chosen_id) {
+      rit->second.active = true;
+      rit->second.has_conflict = false;
+      rit->second.resolved = true;
+    } else {
+      rit->second.active = false;
+      rit->second.has_conflict = false;
+      rit->second.resolved = true;
     }
   }
   return MkbStatus::success();
@@ -1575,6 +1628,7 @@ std::vector<std::uint8_t> MkbConceptStore::serialize_binary(bool strip_token_pay
     w.write_bool(rt.is_symmetric);
     w.write_bool(rt.is_antisymmetric);
     w.write_bool(rt.is_reflexive);
+    w.write_bool(rt.is_functional_subject_rel);
     w.write_varuint(rt.inverse_rel_type);
     w.write_varuint(static_cast<std::uint64_t>(rt.incompatible_rel_types.size()));
     for (BinaryRelationTypeId inc : rt.incompatible_rel_types) w.write_varuint(inc);
@@ -1754,8 +1808,8 @@ MkbResult<MkbConceptStore> MkbConceptStore::deserialize_binary(const std::vector
     std::uint64_t n_inc = 0, n_comp = 0;
     if (!r.read_varuint(rt.rel_type_id) || !r.read_bool(rt.is_transitive) ||
         !r.read_bool(rt.is_symmetric) || !r.read_bool(rt.is_antisymmetric) ||
-        !r.read_bool(rt.is_reflexive) || !r.read_varuint(rt.inverse_rel_type) ||
-        !r.read_varuint(n_inc)) {
+        !r.read_bool(rt.is_reflexive) || !r.read_bool(rt.is_functional_subject_rel) ||
+        !r.read_varuint(rt.inverse_rel_type) || !r.read_varuint(n_inc)) {
       return MkbResult<MkbConceptStore>::fail(MkbError::CorruptedFraming, "rel_type");
     }
     rt.incompatible_rel_types.resize(static_cast<std::size_t>(n_inc));

@@ -2,10 +2,10 @@
   "suite": "test_stage6_3_2_closed_loop",
   "passed": 28,
   "failed": 0,
-  "cl01_reason_mse_sum": 0.314961,
-  "cl01_baseline_mse_sum": 0.361578,
-  "cl01_max_pred_delta_l2": 0.585855,
+  "cl01_reason_mse_sum": 0.315929,
+  "cl01_baseline_mse_sum": 0.364562,
+  "cl01_max_pred_delta_l2": 0.586881,
   "cl01_max_gain_delta_l2": 0.103446,
-  "cl04_shift_mse": 0.462931,
-  "cl04_adapted_mse": 0.119738
+  "cl04_shift_mse": 0.463435,
+  "cl04_adapted_mse": 0.128570
 }

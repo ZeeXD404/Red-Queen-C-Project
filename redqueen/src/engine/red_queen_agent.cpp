@@ -303,33 +303,40 @@ RedQueenAgent::RedQueenAgent(const RedQueenConfig& cfg)
     eprop_core_.set_ewc_lambda(cfg_.continual.ewc_lambda_eprop);
     world_model_.set_ewc_lambda(cfg_.continual.ewc_lambda_wm);
   }
-  {
-    mkb::BinaryRelationType rt_trans;
-    rt_trans.is_transitive = false;
-    rt_trans.is_antisymmetric = false;
-    mkb_rel_transits_to_ = mkb_store_.register_relation_type(rt_trans).value;
-    mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("TRANSITS_TO")] = mkb_rel_transits_to_;
-    (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_transits_to_, "TRANSITS_TO", "en", 1.0, true);
-
-    mkb::BinaryRelationType rt_attr;
-    rt_attr.is_transitive = false;
-    rt_attr.is_antisymmetric = true;
-    mkb_rel_has_attr_ = mkb_store_.register_relation_type(rt_attr).value;
-    mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("HAS_ATTRIBUTE")] = mkb_rel_has_attr_;
-    (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_has_attr_, "HAS_ATTRIBUTE", "en", 1.0, true);
-
-    mkb::BinaryRelationType rt_isa;
-    rt_isa.is_transitive = true;
-    rt_isa.is_antisymmetric = true;
-    mkb_rel_is_a_ = mkb_store_.register_relation_type(rt_isa).value;
-    mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("IS_A")] = mkb_rel_is_a_;
-    (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_is_a_, "IS_A", "en", 1.0, true);
-
-    mkb_attr_consolidated_stability_ =
-        mkb_store_.register_attribute_schema(mkb::AttributeValueKind::Boolean, true, -1, 0).value;
-    (void)mkb_lexical_decoder_.bind_lexical_form(
-        mkb_attr_consolidated_stability_, "consolidated_stability", "en", 1.0, true);
+  if (cfg_.enable_mkb_cognitive_coupling) {
+    ensure_mkb_schemas_initialized();
   }
+}
+
+void RedQueenAgent::ensure_mkb_schemas_initialized() {
+  if (mkb_schemas_initialized_) return;
+  mkb_schemas_initialized_ = true;
+
+  mkb::BinaryRelationType rt_trans;
+  rt_trans.is_transitive = false;
+  rt_trans.is_antisymmetric = false;
+  mkb_rel_transits_to_ = mkb_store_.register_relation_type(rt_trans).value;
+  mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("TRANSITS_TO")] = mkb_rel_transits_to_;
+  (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_transits_to_, "TRANSITS_TO", "en", 1.0, true);
+
+  mkb::BinaryRelationType rt_attr;
+  rt_attr.is_transitive = false;
+  rt_attr.is_antisymmetric = true;
+  mkb_rel_has_attr_ = mkb_store_.register_relation_type(rt_attr).value;
+  mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("HAS_ATTRIBUTE")] = mkb_rel_has_attr_;
+  (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_has_attr_, "HAS_ATTRIBUTE", "en", 1.0, true);
+
+  mkb::BinaryRelationType rt_isa;
+  rt_isa.is_transitive = true;
+  rt_isa.is_antisymmetric = true;
+  mkb_rel_is_a_ = mkb_store_.register_relation_type(rt_isa).value;
+  mkb_rel_name_map_[mkb::MkbConceptStore::hash_symbol_key("IS_A")] = mkb_rel_is_a_;
+  (void)mkb_lexical_decoder_.bind_lexical_form(mkb_rel_is_a_, "IS_A", "en", 1.0, true);
+
+  mkb_attr_consolidated_stability_ =
+      mkb_store_.register_attribute_schema(mkb::AttributeValueKind::Boolean, true, -1, 0).value;
+  (void)mkb_lexical_decoder_.bind_lexical_form(
+      mkb_attr_consolidated_stability_, "consolidated_stability", "en", 1.0, true);
 }
 
 void RedQueenAgent::reset_temporal_state() {
@@ -421,19 +428,21 @@ void RedQueenAgent::merge_or_prune_concepts() {
             std::max(concepts_[i].transition_novelty, concepts_[j].transition_novelty);
         concepts_[i].last_active_step = std::max(concepts_[i].last_active_step, concepts_[j].last_active_step);
         const std::string dead_sym = concepts_[j].symbol_name;
-        const auto* keep_mkb = mkb_store_.find_by_prototype(concepts_[i].id);
-        const auto* drop_mkb = mkb_store_.find_by_prototype(concepts_[j].id);
-        if (keep_mkb && drop_mkb) {
-          (void)mkb_store_.merge_concepts(keep_mkb->concept_id, drop_mkb->concept_id, step_count_, true);
-          std::vector<double> obs_v(concepts_[i].obs_centroid.data(),
-                                    concepts_[i].obs_centroid.data() + concepts_[i].obs_centroid.size());
-          std::vector<double> lat_v(concepts_[i].latent_centroid.data(),
-                                    concepts_[i].latent_centroid.data() + concepts_[i].latent_centroid.size());
-          std::vector<double> tgt_v(concepts_[i].expected_target.data(),
-                                    concepts_[i].expected_target.data() + concepts_[i].expected_target.size());
-          (void)mkb_store_.update_prototype_state(
-              keep_mkb->concept_id, obs_v, lat_v, tgt_v, concepts_[i].radius_ema,
-              concepts_[i].activation_count, step_count_);
+        if (cfg_.enable_mkb_cognitive_coupling) {
+          const auto* keep_mkb = mkb_store_.find_by_prototype(concepts_[i].id);
+          const auto* drop_mkb = mkb_store_.find_by_prototype(concepts_[j].id);
+          if (keep_mkb && drop_mkb) {
+            (void)mkb_store_.merge_concepts(keep_mkb->concept_id, drop_mkb->concept_id, step_count_, true);
+            std::vector<double> obs_v(concepts_[i].obs_centroid.data(),
+                                      concepts_[i].obs_centroid.data() + concepts_[i].obs_centroid.size());
+            std::vector<double> lat_v(concepts_[i].latent_centroid.data(),
+                                      concepts_[i].latent_centroid.data() + concepts_[i].latent_centroid.size());
+            std::vector<double> tgt_v(concepts_[i].expected_target.data(),
+                                      concepts_[i].expected_target.data() + concepts_[i].expected_target.size());
+            (void)mkb_store_.update_prototype_state(
+                keep_mkb->concept_id, obs_v, lat_v, tgt_v, concepts_[i].radius_ema,
+                concepts_[i].activation_count, step_count_);
+          }
         }
         if (has_prev_concept_) {
           if (prev_concept_id_ == j) {
@@ -467,8 +476,10 @@ void RedQueenAgent::merge_or_prune_concepts() {
       }
     }
     const std::string dead_sym = concepts_[worst_idx].symbol_name;
-    if (const auto* drop_mkb = mkb_store_.find_by_prototype(concepts_[worst_idx].id)) {
-      (void)mkb_store_.deprecate_concept(drop_mkb->concept_id, step_count_);
+    if (cfg_.enable_mkb_cognitive_coupling) {
+      if (const auto* drop_mkb = mkb_store_.find_by_prototype(concepts_[worst_idx].id)) {
+        (void)mkb_store_.deprecate_concept(drop_mkb->concept_id, step_count_);
+      }
     }
     if (has_prev_concept_) {
       if (prev_concept_id_ == worst_idx) {
@@ -484,10 +495,12 @@ void RedQueenAgent::merge_or_prune_concepts() {
       vsa_.erase_symbol(dead_sym);
     }
   }
-  std::vector<mkb::BinaryConceptId> removed_cids;
-  if (mkb_store_.compact_retired_concepts(16, &removed_cids) > 0) {
-    for (mkb::BinaryConceptId rcid : removed_cids) {
-      mkb_lexical_decoder_.unbind_target(rcid);
+  if (cfg_.enable_mkb_cognitive_coupling) {
+    std::vector<mkb::BinaryConceptId> removed_cids;
+    if (mkb_store_.compact_retired_concepts(16, &removed_cids) > 0) {
+      for (mkb::BinaryConceptId rcid : removed_cids) {
+        mkb_lexical_decoder_.unbind_target(rcid);
+      }
     }
   }
 }
@@ -544,20 +557,23 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
         cp.expected_target[d] += alpha * ((*target_opt)[d] - cp.expected_target[d]);
       }
     }
-    std::vector<double> obs_v(cp.obs_centroid.data(), cp.obs_centroid.data() + cp.obs_centroid.size());
-    std::vector<double> lat_v(cp.latent_centroid.data(),
-                              cp.latent_centroid.data() + cp.latent_centroid.size());
-    std::vector<double> tgt_v(cp.expected_target.data(),
-                              cp.expected_target.data() + cp.expected_target.size());
-    if (const auto* mc = mkb_store_.find_by_prototype(cp.id)) {
-      const std::vector<double> keep_tgt =
-          (target_opt != nullptr || mc->expected_target.empty()) ? tgt_v : mc->expected_target;
-      (void)mkb_store_.update_prototype_state(
-          mc->concept_id, obs_v, lat_v, keep_tgt, cp.radius_ema, cp.activation_count, step_count_);
-    } else {
-      (void)mkb_store_.create_or_link_prototype(
-          cp.id, mkb::MkbConceptStore::hash_symbol_key(cp.symbol_name), obs_v, lat_v, tgt_v,
-          cp.radius_ema, step_count_, 0);
+    if (cfg_.enable_mkb_cognitive_coupling) {
+      ensure_mkb_schemas_initialized();
+      std::vector<double> obs_v(cp.obs_centroid.data(), cp.obs_centroid.data() + cp.obs_centroid.size());
+      std::vector<double> lat_v(cp.latent_centroid.data(),
+                                cp.latent_centroid.data() + cp.latent_centroid.size());
+      std::vector<double> tgt_v(cp.expected_target.data(),
+                                cp.expected_target.data() + cp.expected_target.size());
+      if (const auto* mc = mkb_store_.find_by_prototype(cp.id)) {
+        const std::vector<double> keep_tgt =
+            (target_opt != nullptr || mc->expected_target.empty()) ? tgt_v : mc->expected_target;
+        (void)mkb_store_.update_prototype_state(
+            mc->concept_id, obs_v, lat_v, keep_tgt, cp.radius_ema, cp.activation_count, step_count_);
+      } else {
+        (void)mkb_store_.create_or_link_prototype(
+            cp.id, mkb::MkbConceptStore::hash_symbol_key(cp.symbol_name), obs_v, lat_v, tgt_v,
+            cp.radius_ema, step_count_, 0);
+      }
     }
   } else if (allow_mint) {
     ConceptPrototype cp;
@@ -580,19 +596,22 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
     out_sim = 1.0;
     out_minted = true;
 
-    const auto& minted_cp = concepts_[active_pos];
-    std::vector<double> obs_v(minted_cp.obs_centroid.data(),
-                              minted_cp.obs_centroid.data() + minted_cp.obs_centroid.size());
-    std::vector<double> lat_v(minted_cp.latent_centroid.data(),
-                              minted_cp.latent_centroid.data() + minted_cp.latent_centroid.size());
-    std::vector<double> tgt_v(minted_cp.expected_target.data(),
-                              minted_cp.expected_target.data() + minted_cp.expected_target.size());
-    auto mkb_res = mkb_store_.create_or_link_prototype(
-        minted_cp.id, mkb::MkbConceptStore::hash_symbol_key(minted_cp.symbol_name), obs_v, lat_v,
-        tgt_v, minted_cp.radius_ema, step_count_, 0);
-    if (mkb_res.ok() && mkb_lexical_decoder_.is_enabled()) {
-      (void)mkb_lexical_decoder_.bind_lexical_form(mkb_res.value, minted_cp.symbol_name, "und", 1.0,
-                                                   false);
+    if (cfg_.enable_mkb_cognitive_coupling) {
+      ensure_mkb_schemas_initialized();
+      const auto& minted_cp = concepts_[active_pos];
+      std::vector<double> obs_v(minted_cp.obs_centroid.data(),
+                                minted_cp.obs_centroid.data() + minted_cp.obs_centroid.size());
+      std::vector<double> lat_v(minted_cp.latent_centroid.data(),
+                                minted_cp.latent_centroid.data() + minted_cp.latent_centroid.size());
+      std::vector<double> tgt_v(minted_cp.expected_target.data(),
+                                minted_cp.expected_target.data() + minted_cp.expected_target.size());
+      auto mkb_res = mkb_store_.create_or_link_prototype(
+          minted_cp.id, mkb::MkbConceptStore::hash_symbol_key(minted_cp.symbol_name), obs_v, lat_v,
+          tgt_v, minted_cp.radius_ema, step_count_, 0);
+      if (mkb_res.ok() && mkb_lexical_decoder_.is_enabled()) {
+        (void)mkb_lexical_decoder_.bind_lexical_form(mkb_res.value, minted_cp.symbol_name, "und", 1.0,
+                                                     false);
+      }
     }
 
     const math::Vector vsa_sig = project_vector_to_vsa(obs);
@@ -620,13 +639,16 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
         concepts_[prev_concept_id_].symbol_name, "TRANSITS_TO", concepts_[active_pos].symbol_name);
     add_vsa_nonfact_binding(tr, 1.0);
     out_vsa_bound = true;
-    const auto* src_mkb = mkb_store_.find_by_prototype(concepts_[prev_concept_id_].id);
-    const auto* tgt_mkb = mkb_store_.find_by_prototype(concepts_[active_pos].id);
-    if (src_mkb && tgt_mkb && mkb_rel_transits_to_ != mkb::kInvalidMkbId) {
-      (void)mkb_store_.assert_relation(src_mkb->concept_id, mkb_rel_transits_to_,
-                                       tgt_mkb->concept_id, 0.75, step_count_, 1);
-      if ((step_count_ & 63ULL) == 0ULL && mkb_store_.relations().size() > 512) {
-        (void)mkb_store_.cap_relations_by_type(mkb_rel_transits_to_, 256);
+    if (cfg_.enable_mkb_cognitive_coupling) {
+      ensure_mkb_schemas_initialized();
+      const auto* src_mkb = mkb_store_.find_by_prototype(concepts_[prev_concept_id_].id);
+      const auto* tgt_mkb = mkb_store_.find_by_prototype(concepts_[active_pos].id);
+      if (src_mkb && tgt_mkb && mkb_rel_transits_to_ != mkb::kInvalidMkbId) {
+        (void)mkb_store_.assert_relation(src_mkb->concept_id, mkb_rel_transits_to_,
+                                         tgt_mkb->concept_id, 0.75, step_count_, 1);
+        if ((step_count_ & 63ULL) == 0ULL && mkb_store_.relations().size() > 512) {
+          (void)mkb_store_.cap_relations_by_type(mkb_rel_transits_to_, 256);
+        }
       }
     }
   }
@@ -1738,12 +1760,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
   out.concept_minted = concept_minted;
   out.concept_similarity = concept_sim;
   out.used_vsa_binding = vsa_bound;
-  if (out.has_active_concept && out.active_concept_id < concepts_.size()) {
-    if (const auto* mc = mkb_store_.find_by_prototype(concepts_[out.active_concept_id].id)) {
-      out.active_mkb_concept_id = mc->concept_id;
+  if (cfg_.enable_mkb_cognitive_coupling) {
+    if (out.has_active_concept && out.active_concept_id < concepts_.size()) {
+      if (const auto* mc = mkb_store_.find_by_prototype(concepts_[out.active_concept_id].id)) {
+        out.active_mkb_concept_id = mc->concept_id;
+      }
     }
-  }
-  {
     const std::vector<double> obs_vec_q(input.observation.data(),
                                         input.observation.data() + input.observation.size());
     const auto mg = mkb_gate_.evaluate_observation(mkb_store_, obs_vec_q, 0, false);
@@ -2496,7 +2518,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     out.used_fast_recall = true;
     math::Vector decoded_mkb_target;
     bool used_mkb_decode = false;
-    if (!dam_usable && out.active_mkb_concept_id != mkb::kInvalidMkbId &&
+    if (cfg_.enable_mkb_cognitive_coupling && !dam_usable &&
+        out.active_mkb_concept_id != mkb::kInvalidMkbId &&
         mkb_semantic_decoder_.is_enabled()) {
       const auto sf = mkb_semantic_decoder_.decode_concept_features(mkb_store_, out.active_mkb_concept_id);
       if (sf.found && sf.expected_target.size() == cfg_.target_dim) {
@@ -3168,7 +3191,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     sctx.epistemic_uncertainty =
         (allow_hyp_plan && out.reasoning_invoked) ? out.reasoning_epistemic_uncertainty
                                                   : out.epistemic_uncertainty;
-    if (out.mkb_gate_used && out.mkb_epistemic_state == mkb::EpistemicState::Contradictory) {
+    if (cfg_.enable_mkb_cognitive_coupling && out.mkb_gate_used &&
+        out.mkb_epistemic_state == mkb::EpistemicState::Contradictory) {
       sctx.epistemic_uncertainty = std::max(sctx.epistemic_uncertainty, out.mkb_unified_uncertainty);
     }
     sctx.has_transfer_candidate = allow_tr_plan && has_active_transfer_cand_;
@@ -3556,7 +3580,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         cp.expected_target[d] += alpha * (input.target[d] - cp.expected_target[d]);
       }
     }
-    if (input.enable_plasticity && out.active_mkb_concept_id != mkb::kInvalidMkbId) {
+    if (cfg_.enable_mkb_cognitive_coupling && input.enable_plasticity &&
+        g_mem < 0.7 && out.active_mkb_concept_id != mkb::kInvalidMkbId) {
       if (auto* mc = mkb_store_.find_concept_mut(out.active_mkb_concept_id)) {
         const std::size_t n_act = (out.has_active_concept && out.active_concept_id < concepts_.size())
                                       ? std::max<std::size_t>(1, concepts_[out.active_concept_id].activation_count)
@@ -3663,7 +3688,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     std::uint64_t written_dam_id = 0;
     cls_.learn_experience_ex(input.observation, input.target, eff_lr, cls_rep, step_count_,
                              input.allow_dam_write, &written_dam_id);
-    if (written_dam_id != 0 && out.active_mkb_concept_id != mkb::kInvalidMkbId) {
+    if (cfg_.enable_mkb_cognitive_coupling && written_dam_id != 0 &&
+        out.active_mkb_concept_id != mkb::kInvalidMkbId) {
       (void)mkb_store_.link_dam_record(out.active_mkb_concept_id, written_dam_id);
     }
 
@@ -4577,9 +4603,10 @@ double RedQueenAgent::consolidate_budgeted(std::size_t max_replays, double lr, d
             rec_copy.reward, rec_copy.dt, lr * 0.25);
         ++wm_replayed;
       }
-      if (!rec_copy.vsa_promoted && rec_copy.has_concept &&
+      if (cfg_.enable_mkb_cognitive_coupling && !rec_copy.vsa_promoted && rec_copy.has_concept &&
           rec_copy.concept_id < concepts_.size() && rec_copy.support_count >= 3 &&
           rec_copy.confidence >= 0.75 && rec_copy.stability_score >= 0.65) {
+        ensure_mkb_schemas_initialized();
         const auto& cp = concepts_[rec_copy.concept_id];
         mkb::BinaryConceptId mkb_cid = mkb::kInvalidMkbId;
         if (const auto* mc = mkb_store_.find_by_prototype(cp.id)) {
@@ -4617,7 +4644,7 @@ double RedQueenAgent::consolidate_budgeted(std::size_t max_replays, double lr, d
         }
       }
     }
-    if (mkb_store_.experiences().size() > 256) {
+    if (cfg_.enable_mkb_cognitive_coupling && mkb_store_.experiences().size() > 256) {
       (void)mkb_store_.compact_experiences(256);
     }
 
@@ -4903,10 +4930,12 @@ void RedQueenAgent::release_fact_symbol_refs(const reasoning::VsaFactRecord& f,
         const bool pinned = (vsa_pinned_syms_.find(*sp) != vsa_pinned_syms_.end());
         if (!needed_incoming && !pinned && symbol_effects_.find(*sp) == symbol_effects_.end()) {
           vsa_.erase_symbol(*sp);
-          const auto removed_cid =
-              mkb_store_.erase_orphaned_vsa_concept(mkb::MkbConceptStore::hash_symbol_key(*sp));
-          if (removed_cid != mkb::kInvalidMkbId) {
-            mkb_lexical_decoder_.unbind_target(removed_cid);
+          if (cfg_.enable_mkb_cognitive_coupling) {
+            const auto removed_cid =
+                mkb_store_.erase_orphaned_vsa_concept(mkb::MkbConceptStore::hash_symbol_key(*sp));
+            if (removed_cid != mkb::kInvalidMkbId) {
+              mkb_lexical_decoder_.unbind_target(removed_cid);
+            }
           }
         }
       }
@@ -5138,7 +5167,7 @@ reasoning::VsaWriteResult RedQueenAgent::register_relation_checked(
           break;
         }
       }
-      if (!same_triple_kept) {
+      if (cfg_.enable_mkb_cognitive_coupling && !same_triple_kept) {
         const auto* src_m =
             mkb_store_.find_by_vsa_hash(mkb::MkbConceptStore::hash_symbol_key(victim.subject));
         const auto* obj_m =
@@ -5146,7 +5175,7 @@ reasoning::VsaWriteResult RedQueenAgent::register_relation_checked(
         auto rtit = mkb_rel_name_map_.find(mkb::MkbConceptStore::hash_symbol_key(victim.relation));
         if (src_m && obj_m && rtit != mkb_rel_name_map_.end()) {
           (void)mkb_store_.remove_relation_triple(src_m->concept_id, rtit->second, obj_m->concept_id,
-                                                  0);
+                                                  0, false);
         }
       }
       release_fact_symbol_refs(victim, subj, rel, obj);
@@ -5241,7 +5270,8 @@ reasoning::VsaWriteResult RedQueenAgent::register_relation_checked(
   res.reason = conflict_triggered ? "stored_with_conflict" : "stored";
 
   // Mirror validated relational assertions into binary MKB Concept/Relation structures (zero text in core).
-  {
+  if (cfg_.enable_mkb_cognitive_coupling) {
+    ensure_mkb_schemas_initialized();
     auto resolve_or_mint_sym_concept = [&](const std::string& s) -> mkb::BinaryConceptId {
       const std::uint64_t h = mkb::MkbConceptStore::hash_symbol_key(s);
       const bool existed = (mkb_store_.find_by_vsa_hash(h) != nullptr);
@@ -5262,6 +5292,7 @@ reasoning::VsaWriteResult RedQueenAgent::register_relation_checked(
     } else {
       mkb::BinaryRelationType spec;
       spec.is_antisymmetric = false;
+      spec.is_functional_subject_rel = true;
       auto rtr = mkb_store_.register_relation_type(spec);
       if (rtr.ok()) {
         rtid = rtr.value;
@@ -5332,6 +5363,17 @@ bool RedQueenAgent::resolve_relation_conflict(const std::string& subj, const std
     rebuild_vsa_kb_from_facts();
   } else {
     sync_vsa_kb_view();
+  }
+  if (cfg_.enable_mkb_cognitive_coupling) {
+    const auto* src_m =
+        mkb_store_.find_by_vsa_hash(mkb::MkbConceptStore::hash_symbol_key(subj));
+    const auto* obj_m =
+        mkb_store_.find_by_vsa_hash(mkb::MkbConceptStore::hash_symbol_key(chosen_obj));
+    auto rtit = mkb_rel_name_map_.find(mkb::MkbConceptStore::hash_symbol_key(rel));
+    if (src_m && obj_m && rtit != mkb_rel_name_map_.end()) {
+      (void)mkb_store_.resolve_functional_relation_conflict(
+          src_m->concept_id, rtit->second, obj_m->concept_id, step_count_);
+    }
   }
   if (diag_ && diag_->is_enabled(diag::Subsystem::Reasoning, diag::DiagLevel::INFO,
                                  diag::EventCategory::MemoryOp)) {
@@ -6022,7 +6064,8 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
     reasoning::ReasoningResult res = hyp_engine_.reason(q);
 
     // Phase 1 (MKB): Reflect explicit binary MKB attribute/relation contradictions into HypothesisEngine abstention
-    if (observation.size() == cfg_.obs_dim && observation.is_finite() &&
+    if (cfg_.enable_mkb_cognitive_coupling &&
+        observation.size() == cfg_.obs_dim && observation.is_finite() &&
         !mkb_store_.concepts().empty()) {
       const std::vector<double> obs_vec_q(observation.data(), observation.data() + observation.size());
       const auto mg = mkb_gate_.evaluate_observation(mkb_store_, obs_vec_q, 0, false);

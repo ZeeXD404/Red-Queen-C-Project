@@ -147,6 +147,8 @@ std::vector<SemanticRelationPath> SemanticDecoder::reason_multi_hop(
   struct State {
     SemanticRelationPath path;
     BinaryRelationTypeId last_rel_type = kInvalidMkbId;
+    bool has_pending_comp = false;
+    BinaryRelationTypeId pending_first_rel = kInvalidMkbId;
   };
   std::queue<State> q;
   State init;
@@ -166,24 +168,45 @@ std::vector<SemanticRelationPath> SemanticDecoder::reason_multi_hop(
 
     for (const auto* rel : store.outgoing_relations(u, true)) {
       if (rel->polarity != Polarity::Affirmed) continue;
-      if (required_rel_type != kInvalidMkbId && rel->relation_type_id != required_rel_type) {
-        const auto* rt_req = store.find_relation_type(required_rel_type);
-        const auto* rt_cur = store.find_relation_type(rel->relation_type_id);
-        if (!rt_req || !rt_cur) continue;
-        // Allow only matching or explicitly composable relation types when restricted.
-        bool allowed = (rel->relation_type_id == required_rel_type);
-        if (!allowed && cur.last_rel_type != kInvalidMkbId) {
-          if (const auto* prev_rt = store.find_relation_type(cur.last_rel_type)) {
+      bool next_pending_comp = false;
+      BinaryRelationTypeId next_first_rel = kInvalidMkbId;
+      double extra_comp_decay = 1.0;
+
+      if (required_rel_type != kInvalidMkbId) {
+        if (!cur.has_pending_comp && rel->relation_type_id == required_rel_type) {
+          next_pending_comp = false;
+          next_first_rel = kInvalidMkbId;
+        } else if (cur.has_pending_comp) {
+          const auto* prev_rt = store.find_relation_type(cur.pending_first_rel);
+          bool comp_matched = false;
+          if (prev_rt) {
             for (const auto& cr : prev_rt->compositions) {
               if (cr.second_rel_type == rel->relation_type_id &&
                   cr.composed_rel_type == required_rel_type) {
-                allowed = true;
+                comp_matched = true;
+                extra_comp_decay = cr.confidence_decay;
                 break;
               }
             }
           }
+          if (!comp_matched) continue;
+          next_pending_comp = false;
+          next_first_rel = kInvalidMkbId;
+        } else {
+          const auto* cur_rt = store.find_relation_type(rel->relation_type_id);
+          bool starts_comp = false;
+          if (cur_rt) {
+            for (const auto& cr : cur_rt->compositions) {
+              if (cr.composed_rel_type == required_rel_type) {
+                starts_comp = true;
+                break;
+              }
+            }
+          }
+          if (!starts_comp) continue;
+          next_pending_comp = true;
+          next_first_rel = rel->relation_type_id;
         }
-        if (!allowed) continue;
       }
 
       const BinaryConceptId v = store.resolve_canonical_id(rel->target_concept_id);
@@ -191,11 +214,12 @@ std::vector<SemanticRelationPath> SemanticDecoder::reason_multi_hop(
         continue;  // Strict cycle prevention
       }
 
-      // Check transitivity constraint when stepping along repeated relation type > 1 hop.
-      if (!cur.path.relation_types.empty() && cur.path.relation_types.back() == rel->relation_type_id) {
+      // Check transitivity constraint when stepping along repeated relation type > 1 hop
+      // (unless completing an explicit composition rule (R1, R1) -> R_comp).
+      if (!cur.has_pending_comp && !cur.path.relation_types.empty() &&
+          cur.path.relation_types.back() == rel->relation_type_id) {
         const auto* rt = store.find_relation_type(rel->relation_type_id);
         if (rt && !rt->is_transitive) {
-          // Non-transitive repeated relation cannot be chained automatically as same edge type!
           continue;
         }
       }
@@ -205,14 +229,18 @@ std::vector<SemanticRelationPath> SemanticDecoder::reason_multi_hop(
       next.path.nodes.push_back(v);
       next.path.relation_ids.push_back(rel->relation_id);
       next.path.relation_types.push_back(rel->relation_type_id);
-      next.path.cumulative_confidence *= rel->confidence;
+      next.path.cumulative_confidence *= rel->confidence * extra_comp_decay;
       if (rel->has_conflict && !rel->resolved) next.path.has_conflict = true;
       next.last_rel_type = rel->relation_type_id;
+      next.has_pending_comp = next_pending_comp;
+      next.pending_first_rel = next_first_rel;
 
       if (v == target) {
-        next.path.reached_target = true;
-        solutions.push_back(std::move(next.path));
-        if (solutions.size() >= max_paths) break;
+        if (!next.has_pending_comp) {
+          next.path.reached_target = true;
+          solutions.push_back(std::move(next.path));
+          if (solutions.size() >= max_paths) break;
+        }
       } else {
         q.push(std::move(next));
       }

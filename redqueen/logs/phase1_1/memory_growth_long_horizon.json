@@ -1,0 +1,136 @@
+{
+  "mkb_off": [
+    {
+      "step": 1000,
+      "mkb_coupled": false,
+      "active_concepts": 0,
+      "retired_concepts": 0,
+      "relation_count": 0,
+      "experience_count": 0,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 13600,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 3079808,
+      "tracked_bytes_per_step": 13.6000
+    },
+    {
+      "step": 5000,
+      "mkb_coupled": false,
+      "active_concepts": 0,
+      "retired_concepts": 0,
+      "relation_count": 0,
+      "experience_count": 0,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 13600,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6091936,
+      "tracked_bytes_per_step": 2.7200
+    },
+    {
+      "step": 10000,
+      "mkb_coupled": false,
+      "active_concepts": 0,
+      "retired_concepts": 0,
+      "relation_count": 0,
+      "experience_count": 0,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 13600,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6050704,
+      "tracked_bytes_per_step": 1.3600
+    },
+    {
+      "step": 25000,
+      "mkb_coupled": false,
+      "active_concepts": 0,
+      "retired_concepts": 0,
+      "relation_count": 0,
+      "experience_count": 0,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 13600,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6041168,
+      "tracked_bytes_per_step": 0.5440
+    },
+    {
+      "step": 50000,
+      "mkb_coupled": false,
+      "active_concepts": 0,
+      "retired_concepts": 0,
+      "relation_count": 0,
+      "experience_count": 0,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 13600,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6027664,
+      "tracked_bytes_per_step": 0.2720
+    }
+  ],
+  "mkb_on": [
+    {
+      "step": 1000,
+      "mkb_coupled": true,
+      "active_concepts": 100,
+      "retired_concepts": 0,
+      "relation_count": 52,
+      "experience_count": 40,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 120462,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 3198352,
+      "tracked_bytes_per_step": 120.4620
+    },
+    {
+      "step": 5000,
+      "mkb_coupled": true,
+      "active_concepts": 100,
+      "retired_concepts": 0,
+      "relation_count": 52,
+      "experience_count": 200,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 165322,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6261792,
+      "tracked_bytes_per_step": 33.0644
+    },
+    {
+      "step": 10000,
+      "mkb_coupled": true,
+      "active_concepts": 100,
+      "retired_concepts": 0,
+      "relation_count": 52,
+      "experience_count": 256,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 180972,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6287456,
+      "tracked_bytes_per_step": 18.0972
+    },
+    {
+      "step": 25000,
+      "mkb_coupled": true,
+      "active_concepts": 100,
+      "retired_concepts": 0,
+      "relation_count": 52,
+      "experience_count": 256,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 180942,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6280176,
+      "tracked_bytes_per_step": 7.2377
+    },
+    {
+      "step": 50000,
+      "mkb_coupled": true,
+      "active_concepts": 100,
+      "retired_concepts": 0,
+      "relation_count": 52,
+      "experience_count": 256,
+      "vsa_fact_count": 48,
+      "mkb_tracked_ram_bytes": 180952,
+      "vm_rss_kb": 28656,
+      "uordblks_bytes": 6296080,
+      "tracked_bytes_per_step": 3.6190
+    }
+  ]
+}
