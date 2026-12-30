@@ -202,7 +202,8 @@ EXP_NAMES := \
 	stage6_4_2_1_emergence_validity_lab \
 	stage6_5_cognitive_validation_lab \
 	phase0_validation_lab \
-	phase1_mkb_validation_lab
+	phase1_mkb_validation_lab \
+	phase1_1_1_causal_lab
 
 # Object lists
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(REL_OBJ_DIR)/%.o,$(STAGE1_CORE_SRCS))

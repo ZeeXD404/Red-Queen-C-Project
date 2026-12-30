@@ -1,0 +1,9 @@
+{
+  "phase": "0",
+  "P0_1_domain_id_heldout": {"retention_acc": 0.998916, "interference": 0.000000},
+  "P0_2_cold_episodic_calibration": {"pass_rate": 1.000000, "cases_passed": 50, "cases_total": 50},
+  "P0_4_parametric_only_CL": {
+    "SelectivePriority": {"retention": 0.685488, "forgetting": 0.173379},
+    "NoReplay": {"retention": 0.574349, "forgetting": 0.246461}
+  }
+}

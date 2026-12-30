@@ -1,0 +1,76 @@
+{
+  "phase": "1.1.1",
+  "description": "End-to-end 6-stage information-flow trace on live RedQueenAgent::deliberate_step() across all causal interventions (seed 1101, concept 0, zero target leakage)",
+  "traces": [
+      {
+        "intervention": "on_intact_mkb",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.164843},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": true, "expected_target": [0.8500, -0.3500, 0.0000, 0.0000]},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": true, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [0.8243, -0.3240, -0.0043, 0.0010]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.000338, "l2_delta_vs_intact": 0.000000}
+      },
+      {
+        "intervention": "off_legacy_no_mkb",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": false, "concept_id": 0, "epistemic_state": "Unknown", "uncertainty": 1.000000},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": false, "expected_target": []},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": false, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [0.3701, -0.1370, -0.0043, 0.0010]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.068922, "l2_delta_vs_intact": 0.245609}
+      },
+      {
+        "intervention": "neutral_substitution",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.152612},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": true, "expected_target": [0.0000, 0.0000, 0.0000, 0.0000]},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": true, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [0.0170, 0.0134, -0.0066, 0.0005]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.206480, "l2_delta_vs_intact": 0.437483}
+      },
+      {
+        "intervention": "wrong_substitution",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.142754},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": true, "expected_target": [-0.8500, 0.3500, -0.0000, -0.0000]},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": true, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [-0.7931, 0.3427, -0.0021, 0.0044]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.794906, "l2_delta_vs_intact": 0.874727}
+      },
+      {
+        "intervention": "sever_mkb_to_reasoning_decoder_off",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.134589},
+        "stage_2_reconstructed": {"decoder_enabled": false, "found": false, "expected_target": []},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": false, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [0.3678, -0.1389, -0.0037, 0.0096]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.069296, "l2_delta_vs_intact": 0.246353}
+      },
+      {
+        "intervention": "sever_mkb_to_deliberation_dam_pred_cut",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.127681},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": true, "expected_target": [-0.8500, 0.3500, -0.0000, -0.0000]},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": false, "dam_to_pred_edge_enabled": false},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": false},
+        "stage_5_prediction_or_action": {"output_prediction": [0.3239, 0.2533, -0.1272, 0.0738]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.165601, "l2_delta_vs_intact": 0.388640}
+      },
+      {
+        "intervention": "restore_mkb",
+        "seed": 1101,
+        "stage_1_mkb_retrieval": {"mkb_gate_used": true, "concept_id": 2305843009213693953, "epistemic_state": "Known", "uncertainty": 0.121739},
+        "stage_2_reconstructed": {"decoder_enabled": true, "found": true, "expected_target": [0.8500, -0.3500, 0.0000, 0.0000]},
+        "stage_3_reasoning_input": {"mkb_decoded_prediction_used": true, "dam_to_pred_edge_enabled": true},
+        "stage_4_deliberation_state": {"chosen_strategy": 0, "g_mem": 0.950000, "used_fast_recall": true},
+        "stage_5_prediction_or_action": {"output_prediction": [0.8214, -0.3235, -0.0024, 0.0062]},
+        "stage_6_outcome_eval": {"true_target_eval_only": [0.8500, -0.3500, 0.0000, 0.0000], "mse": 0.000391, "l2_delta_vs_intact": 0.003116}
+      }
+  ]
+}

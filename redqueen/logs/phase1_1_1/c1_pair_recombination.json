@@ -1,0 +1,17 @@
+{
+  "task": "C1_heldout_concept_pair_recombination",
+  "rule_pre_registered": true,
+  "zero_target_leakage_at_inference": true,
+  "seeds": [2101, 2202, 2303, 2404, 2505],
+  "memorization_baseline": {"seen_pair_acc": 1.000000, "heldout_unseen_pair_acc": 0.000000},
+  "mkb_pre_registered_rule": {
+    "seen_pair_acc": 1.000000,
+    "heldout_unseen_pair_novel_acc": 1.000000,
+    "heldout_pair_target_mse_lt_0_01_acc": 1.000000,
+    "two_hop_rule_application_acc": 1.000000,
+    "incomplete_one_hop_rejected_acc": 1.000000,
+    "reversed_direction_rejected_acc": 1.000000,
+    "contradictory_modifier_abstention_acc": 1.000000
+  },
+  "honest_scope_note": "C1 validates recombination and application of a PRE-REGISTERED rule on strictly held-out entity pairs. It does NOT measure discovery of unknown composition rules (see C2)."
+}

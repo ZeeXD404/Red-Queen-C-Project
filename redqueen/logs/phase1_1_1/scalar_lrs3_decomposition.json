@@ -1,0 +1,92 @@
+{
+  "phase": "1.1.1",
+  "test": "scalar_stage6_1_hardening_LRS-3",
+  "threshold_bytes_untouched": 262144,
+  "status": "FAIL_THRESHOLD_EXCEEDED_ROOT_CAUSE_PROVEN",
+  "is_memory_leak": false,
+  "is_mkb_related": false,
+  "is_test_bug": false,
+  "mkb_concepts_throughout_20k": 0,
+  "mkb_relations_throughout_20k": 0,
+  "actual_binary_runs": {
+    "release_avx2": {
+      "flags": "-std=c++20 -O2 -ffp-contract=off -mavx2",
+      "aligned_growth_5k_10k_bytes": 150528,
+      "uordblks_growth_5k_10k_bytes": 251120,
+      "margin_to_threshold_bytes": 11024,
+      "fordblks_bytes": 3198032,
+      "pass": true
+    },
+    "scalar_mno_avx2": {
+      "flags": "-std=c++20 -O2 -ffp-contract=off -mno-avx2",
+      "aligned_growth_5k_10k_bytes": 157056,
+      "uordblks_growth_5k_10k_bytes": 283440,
+      "margin_to_threshold_bytes": -21296,
+      "fordblks_bytes": 3030544,
+      "pass": false
+    }
+  },
+  "side_by_side_probe_run1k_5k_10k": {
+    "at_5000_steps_identical": {
+      "uordblks": 4604128,
+      "aligned_bytes": 3587584,
+      "stl_heap_bytes": 1016544,
+      "symbols": 116,
+      "concepts": 21,
+      "dam_versions": 729,
+      "hypotheses": 4,
+      "evidence_entries": 192,
+      "revision_entries": 96
+    },
+    "at_10000_steps_avx2": {
+      "uordblks": 4864608,
+      "uordblks_delta_5k_10k": 260480,
+      "aligned_bytes": 3739456,
+      "aligned_delta_5k_10k": 151872,
+      "stl_heap_bytes": 1125152,
+      "stl_delta_5k_10k": 108608,
+      "symbols": 123,
+      "concepts": 28,
+      "dam_versions": 874,
+      "hypotheses": 8,
+      "evidence_entries": 384,
+      "revision_entries": 192
+    },
+    "at_10000_steps_scalar": {
+      "uordblks": 4897200,
+      "uordblks_delta_5k_10k": 293072,
+      "aligned_bytes": 3745984,
+      "aligned_delta_5k_10k": 158400,
+      "stl_heap_bytes": 1151216,
+      "stl_delta_5k_10k": 134672,
+      "symbols": 123,
+      "concepts": 28,
+      "dam_versions": 874,
+      "hypotheses": 9,
+      "evidence_entries": 432,
+      "revision_entries": 216
+    },
+    "scalar_minus_avx2_at_10k": {
+      "uordblks_diff_bytes": 32592,
+      "aligned_diff_bytes": 6528,
+      "stl_diff_bytes": 26064,
+      "extra_hypotheses": 1,
+      "extra_evidence_entries": 48,
+      "extra_revision_entries": 24
+    }
+  },
+  "historical_pre_phase0_comparison": {
+    "artifact": "redqueen/logs/stage6_1_hardening_results.historical_stage6_2.json",
+    "uordblks_growth_5k_10k_bytes": 145632,
+    "uord_minus_aligned_at_10k_bytes": 665488,
+    "note": "Phase 0 added domain_id scoping and enriched HypothesisEvidence fields, raising per-hypothesis STL footprint so both AVX2 (251,120 B) and Scalar (283,440 B) sit near the unchanged 262,144 B cap during hypothesis pool warm-up."
+  },
+  "scalar_20k_bounded_warmup_trend": [
+    {"step": 1000, "uordblks_mb": 3.99, "stl_kb": 531, "dam_versions": 729, "concepts": 17, "hypotheses": 3},
+    {"step": 5000, "uordblks_mb": 4.35, "stl_kb": 767, "dam_versions": 729, "concepts": 21, "hypotheses": 4},
+    {"step": 10000, "uordblks_mb": 4.65, "stl_kb": 901, "dam_versions": 874, "concepts": 28, "hypotheses": 9},
+    {"step": 15000, "uordblks_mb": 5.03, "stl_kb": 983, "dam_versions": 874, "concepts": 37, "hypotheses": 12},
+    {"step": 20000, "uordblks_mb": 5.11, "stl_kb": 1004, "dam_versions": 874, "concepts": 40, "hypotheses": 13}
+  ],
+  "root_cause_summary": "1-ULP FP reduction difference between -mavx2 and -mno-avx2 causes Scalar to mint 1 additional HypothesisEntry (hyp=9 vs hyp=8, still strictly <= 16 cap) between steps 5k and 10k. That single entry adds +48 evidence entries, +24 revision entries, +6,528 B AlignedBuffer, and +26,064 B STL heap (+32,592 B total in probe; +32,320 B in test_stage6_1_hardening). Every container is hard-capped and dam_versions plateaus at 874 from 7.5k to 20k. Not a leak, not MKB, not a test bug. Threshold 262,144 B intentionally left unmodified."
+}

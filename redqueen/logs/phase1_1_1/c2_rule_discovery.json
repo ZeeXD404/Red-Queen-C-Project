@@ -1,0 +1,25 @@
+{
+  "task": "C2_heldout_composition_rule_discovery",
+  "rule_pre_registered": false,
+  "zero_target_leakage": true,
+  "seeds": [2101, 2202, 2303, 2404, 2505],
+  "native_mkb_without_preregistered_rule": {
+    "status": "FAIL_NOT_IMPLEMENTED",
+    "heldout_2hop_recall": 0.000000,
+    "note": "MkbConceptStore and SemanticDecoder only apply pre-registered BinaryCompositionRule entries; native rule discovery is NOT implemented in Phase 1.1."
+  },
+  "direct_only_baseline": {"heldout_f1": 0.000000},
+  "external_2hop_cooccurrence_induction_harness": {
+    "status": "PARTIAL_HARNESS_ONLY",
+    "discovered_rules_mean": 2.00,
+    "true_2hop_rule_recovered_rate": 1.000000,
+    "spurious_rules_induced_mean": 0.00,
+    "discovered_rules_sample": [{"r1": 4611686018427387905, "r2": 4611686018427387906, "r_tgt": 4611686018427387907, "support": 8, "denom": 9, "precision": 0.8889, "kind": "target_2hop"}, {"r1": 4611686018427387907, "r2": 4611686018427387911, "r_tgt": 4611686018427387910, "support": 8, "denom": 8, "precision": 1.0000, "kind": "latent_shortcut_2hop_using_r_tgt"}],
+    "heldout_2hop_precision": 1.000000,
+    "heldout_2hop_recall": 1.000000,
+    "heldout_2hop_f1": 1.000000,
+    "decoy_false_positive_rate": 0.000000,
+    "heldout_3hop_rule_recall": 0.000000,
+    "honest_limitation": "External frequency/precision 2-hop rule induction recovers clean 2-hop rules on held-out entities and rejects low-precision decoys (3/7=0.429 < 0.75), but FAILS completely on 3-hop rules (recall=0.000) and is NOT yet integrated inside MkbConceptStore/SemanticDecoder."
+  }
+}

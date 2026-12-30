@@ -1,6 +1,6 @@
 # Red Queen Unified Cognitive Architecture (RQ-UCA) — Implementation Roadmap
 
-**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)** → **Phase 1 / 1.1 (`COMPLETE` — `f81cfe23338946a55aec654ba245ccb26332823269ff022e530bea5428d516fc`)**  
+**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)** → **Phase 1 / 1.1 (`PARTIAL` under Phase 1.1.1 audit — `f81cfe23338946a55aec654ba245ccb26332823269ff022e530bea5428d516fc`; Phase 1.1.1 lab FP `10136369f0d329d5edcf4771520688452c0cb204f20154457102487efb965902`)**  
 **Principle:** Strictly ordered bottom-up engineering. **No Perception, Language, or Autonomy daemon layers may bypass or wrap a broken Cognitive Core.**
 
 ---
@@ -25,17 +25,20 @@
 
 ---
 
-## Phase 1 / 1.1 — Complete Binary Concept Memory (MKB) (`COMPLETE` — see `PHASE_1_1_FINAL_REPORT.md`)
+## Phase 1 / 1.1 / 1.1.1 — Complete Binary Concept Memory (MKB) (`PARTIAL` — see `docs/phase1_1_1/README.md`)
 
-1. **`P1.1` Binary Codec, Identity & Provenance-Locked Store — `DONE` (`MKB_INTEGRATION_ISOLATION_REPORT.md`):**
-   - Built `src/mkb/*` (`mkb_bitstream`, `mkb_char_codec`, `mkb_number`, `mkb_concept_store`) with LEB128/CRC32C/SHA-256 framing, 4 reversible character encodings (`Fixed21`, `VariableVarint`, `PrefixFreeTiered`, `HierarchicalNamespace`), arbitrary-precision binary numbers, explicit `enable_mkb_cognitive_coupling = false` isolation flag, `g_mem < 0.7` gate parity, and bidirectional VSA ↔ MKB functional conflict sync (`10/10` isolation/sync audit checks `true`).
-2. **`P1.2` Text-Free `SemanticDecoder` & Reversible `LexicalDecoder` — `DONE` (`MKB_ABLATION_VALIDITY_REPORT.md`):**
-   - Decoupled semantic graph/attribute/experience decoding from surface character strings (`9_lex_decoder_off` keeps `1.000` semantic/compositional accuracy; `0.000` MSE).
-3. **`P1.3` Multi-Hop Composition Rules & Zero-Leakage Generalization — `DONE` (`MKB_COMPOSITIONAL_VALIDITY_REPORT.md`):**
-   - Fixed 2-hop composition rules `(R1, R2) -> R_comp` in `SemanticDecoder::reason_multi_hop()`; 5-seed zero-leakage `seen/unseen/combo/inherit/conflict/novel` all `1.000000`, `total_failures = 0`.
-4. **`P1.4` Unified MKB Boundary Gate & Long-Horizon Stability — `DONE` (`MKB_MEMORY_GROWTH_REPORT.md`, `MKB_MEMORY_EFFICIENCY_REPORT.md`):**
-   - `MkbUncertaintyGate` achieves `ood_rejection_rate = 1.000000`; `1k -> 50k` horizon plateaus strictly at `100` concepts / `52` relations / `256` experiences / `28,656 KB` `VmRSS`. Honest tradeoffs documented: beats raw text logs `1.97x`/`1.74x` (`1200c`), larger than stripped interned dict (`0.35x` serialized, `7.90 MB` RAM), and `scalar_stage6_1_hardening` `LRS-3` (`283,440 > 262,144`) deferred to `P2.2`.
-- *Acceptance Gate:* **PASSED** (`decode_mse = 0.000000 < 0.05`, `compositional_gen_acc = 1.000000 >= 0.80`, `ood_rejection_rate = 1.000000 >= 0.95`, `26/26` Release AVX2, `9/9` Debug, `16/16` ASan+UBSan+LSan).
+1. **`P1.1` Binary Codec, Identity & Provenance-Locked Store — `PARTIAL` (`MKB_INTEGRATION_ISOLATION_REPORT.md`, `docs/phase1_1_1/phase0_vs_phase1_1_off_parity_report.md`):**
+   - Built `src/mkb/*` with LEB128/CRC32C/SHA-256 framing, 4 reversible character encodings, arbitrary-precision binary numbers, explicit `enable_mkb_cognitive_coupling = false` flag, `g_mem < 0.7` gate parity, and bidirectional VSA ↔ MKB conflict sync (`0` collisions across 2,000 tagged IDs).
+   - **Phase 1.1.1 Audit Findings:** Archived Phase 0 source/binary parity is **`BLOCKED`**; `red_queen_agent.cpp:4606` unintentionally silences `cl_bank_.record_symbolic_promotion(idx)` in OFF mode (`P0_4.SelectivePriority` `0.684499/0.163405` → `0.685488/0.173379`); MKB OFF is **not** zero-allocation (`>= 1,025 B` embedded member `sizeof`, `648 B` empty store RAM); `update_prototype_state()` lacks `std::isfinite` (`NaN`) validation.
+2. **`P1.2` Text-Free `SemanticDecoder` & Reversible `LexicalDecoder` — `DONE` (API scope):**
+   - Decoupled semantic decoding from surface strings (`lexical_off_semantic_intact = true`).
+3. **`P1.3` Multi-Hop Composition Rules & Zero-Leakage Generalization — `PARTIAL` (`docs/phase1_1_1/compositional_generalization_report.md`):**
+   - `C1` (pre-registered rule, unseen concept pairs): `1.000` acc vs `0.000` memorization baseline.
+   - `C2` (unregistered composition-rule discovery): **native MKB `FAIL / NOT IMPLEMENTED` (`0.000` recall)**; external 2-hop induction harness achieves `F1=1.000` on 2-hop (`0.000` decoy FP) but `0.000` recall on 3-hop.
+4. **`P1.4` Unified MKB Boundary Gate & Causal Coupling — `PARTIAL` (`docs/phase1_1_1/mkb_causal_reasoning_validation.md`, `scalar_hardening_investigation.md`):**
+   - Native `deliberate_step()` MKB fallback is causally proven (`mse`: intact `0.000406` vs neutral `0.207302` vs wrong `0.795478`, `d=367.32`); `reason_about()` MKB contradiction abstention passes `5/5`.
+   - **Open defects:** `MKB Contradictory -> skill_gate` blocks `0/5` (`mg.unified_uncertainty=0.635 < 0.72` threshold); attributes/relations/multi-hop/composition are not yet natively wired inside `deliberate_step()`; `scalar_stage6_1_hardening` `LRS-3` remains `FAIL` (`283,440 > 262,144 B`, proven 1-ULP extra `HypothesisEntry` `9` vs `8`, zero leak, threshold untouched).
+- *Historical Phase 1.1 Report:* `PHASE_1_1_FINAL_REPORT.md` preserved unmodified; **authoritative status under Phase 1.1.1 Definition of Done is `PARTIAL`**.
 
 ---
 

@@ -1,0 +1,49 @@
+{
+  "phase": "1.1.1",
+  "seeds": [1101, 1202, 1303, 1404, 1505],
+  "zero_target_leakage": true,
+  "native_coupling_scope_note": "RedQueenAgent::deliberate_step() natively couples MKB expected_target fallback (when !dam_usable && concept_resonant) and MKB Contradictory abstention/skill-gate uncertainty. Multi-hop, attribute query, and composition are evaluated via explicit MKB public APIs (not yet natively wired inside deliberate_step()).",
+  "b1_native_agent_interventions": [
+    {"intervention": "off_legacy_no_mkb", "mse_mean": 0.062825, "mse_sd": 0.008170, "l2_delta_vs_intact_mean": 0.227291, "mkb_decoded_used_rate": 0.000000, "latency_us_mean": 59.373},
+    {"intervention": "on_intact_mkb", "mse_mean": 0.000406, "mse_sd": 0.000036, "l2_delta_vs_intact_mean": 0.000000, "mkb_decoded_used_rate": 1.000000, "latency_us_mean": 69.881},
+    {"intervention": "neutral_substitution", "mse_mean": 0.207302, "mse_sd": 0.000733, "l2_delta_vs_intact_mean": 0.436400, "mkb_decoded_used_rate": 1.000000, "latency_us_mean": 55.702},
+    {"intervention": "wrong_substitution", "mse_mean": 0.795478, "mse_sd": 0.002199, "l2_delta_vs_intact_mean": 0.873012, "mkb_decoded_used_rate": 1.000000, "latency_us_mean": 54.503},
+    {"intervention": "sever_mkb_to_reasoning_decoder_off", "mse_mean": 0.062662, "mse_sd": 0.008234, "l2_delta_vs_intact_mean": 0.226955, "mkb_decoded_used_rate": 0.000000, "latency_us_mean": 59.009},
+    {"intervention": "sever_mkb_to_deliberation_dam_pred_cut", "mse_mean": 0.157191, "mse_sd": 0.017522, "l2_delta_vs_intact_mean": 0.370781, "mkb_decoded_used_rate": 0.000000, "latency_us_mean": 61.068},
+    {"intervention": "restore_mkb", "mse_mean": 0.000397, "mse_sd": 0.000038, "l2_delta_vs_intact_mean": 0.002679, "mkb_decoded_used_rate": 1.000000, "latency_us_mean": 56.430}
+  ],
+  "b1_paired_cohen_d_wrong_vs_intact_mse": 367.318726,
+  "b2_native_contradiction_to_reasoning_and_skill_gate": {
+    "trials": 5,
+    "off_abstain_count": 0,
+    "on_clean_abstain_count": 0,
+    "on_conflict_abstain_count": 5,
+    "on_resolved_abstain_count": 0,
+    "on_clean_skill_exec_count": 5,
+    "on_conflict_skill_blocked_count": 0,
+    "on_resolved_skill_exec_count": 5,
+    "sample_trace": {
+      "clean": {"reason_decision": "InsufficientEvidence", "confidence": 0.683552, "uncertainty": 0.553995, "skill_gate": "Approve"},
+      "mkb_contradiction_injected": {"reason_decision": "ContradictoryEvidence", "rationale": "mkb_binary_concept_conflict", "confidence": 0.200000, "uncertainty": 0.635000, "mkb_epistemic_state": "Contradictory", "skill_gate": "Approve", "skill_reason": "all_six_skill_gate_checks_passed"},
+      "mkb_contradiction_resolved": {"reason_decision": "InsufficientEvidence", "confidence": 0.683552, "uncertainty": 0.553995, "skill_gate": "Approve"}
+    }
+  },
+  "b3_four_arm_comparison": [
+    {"arm": "A_legacy_no_mkb", "accuracy": 0.000000, "recon_mse": 0.211875, "retrieval_precision": 0.000000, "retrieval_recall": 0.000000, "reasoning_success": 0.000000, "deliberation_outcome_acc": 0.000000, "brier_score": 0.250000, "ece": 0.500000, "abstention_rate": 0.000000, "latency_us_per_query": 0.241, "mkb_ram_bytes": 0.0},
+    {"arm": "B_mkb_active_retrieval_unapplied", "accuracy": 0.000000, "recon_mse": 0.211875, "retrieval_precision": 1.000000, "retrieval_recall": 1.000000, "reasoning_success": 0.000000, "deliberation_outcome_acc": 0.000000, "brier_score": 0.250000, "ece": 0.500000, "abstention_rate": 0.000000, "latency_us_per_query": 1.064, "mkb_ram_bytes": 20144.0},
+    {"arm": "C_mkb_retrieval_to_reasoning", "accuracy": 1.000000, "recon_mse": 0.000000, "retrieval_precision": 1.000000, "retrieval_recall": 1.000000, "reasoning_success": 1.000000, "deliberation_outcome_acc": 0.500000, "brier_score": 0.045403, "ece": 0.161250, "abstention_rate": 0.500000, "latency_us_per_query": 2.856, "mkb_ram_bytes": 20144.0},
+    {"arm": "D_mkb_retrieval_to_reasoning_and_deliberation", "accuracy": 1.000000, "recon_mse": 0.000000, "retrieval_precision": 1.000000, "retrieval_recall": 1.000000, "reasoning_success": 1.000000, "deliberation_outcome_acc": 1.000000, "brier_score": 0.045403, "ece": 0.161250, "abstention_rate": 0.500000, "latency_us_per_query": 2.183, "mkb_ram_bytes": 20144.0}
+  ],
+  "ten_capability_matrix": [
+    {"capability": "1_concept_retrieval", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "native_and_api"},
+    {"capability": "2_attribute_reconstruction", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "api_only_not_native_delib"},
+    {"capability": "3_relation_retrieval", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "api_only_not_native_delib"},
+    {"capability": "4_multi_relation_traversal", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "api_only_not_native_delib"},
+    {"capability": "5_concept_composition", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "api_only_not_native_delib"},
+    {"capability": "6_semantic_reconstruction", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "native_fallback_and_api"},
+    {"capability": "7_reasoning_from_mkb_retrieval", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "native_conflict_and_api"},
+    {"capability": "8_deliberation_influenced_by_mkb", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "native_skill_gate_conflict_and_api"},
+    {"capability": "9_prediction_and_outcome_eval", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "native_fallback_and_api"},
+    {"capability": "10_error_driven_correction", "passed_seeds": 5, "total_seeds": 5, "integration_scope": "api_resolve_and_native_recovery"}
+  ]
+}

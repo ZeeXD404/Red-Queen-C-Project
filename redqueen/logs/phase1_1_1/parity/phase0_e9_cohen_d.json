@@ -1,0 +1,41 @@
+{
+  "phase": "0",
+  "main_seeds": 20,
+  "heldout_seeds": 10,
+  "zero_target_leakage": true,
+  "arms": {
+    "Full_Default": {"success": 0.450000, "dist_gain_mean": 0.265074, "dist_gain_sd": 0.700247, "outcome_improvement_mean": 0.077000, "outcome_improvement_sd": 0.079164, "strategy_switches_mean": 13.300000},
+    "Full_RewardWired": {"success": 0.450000, "dist_gain_mean": 0.265074, "dist_gain_sd": 0.700247, "outcome_improvement_mean": 0.077000, "outcome_improvement_sd": 0.079164, "strategy_switches_mean": 13.000000},
+    "NoFeedback": {"success": 0.500000, "dist_gain_mean": -0.019670, "dist_gain_sd": 2.168761, "outcome_improvement_mean": -0.087056, "outcome_improvement_sd": 0.176812, "strategy_switches_mean": 14.550000},
+    "NoCrossComponentInteraction": {"success": 0.500000, "dist_gain_mean": -0.005100, "dist_gain_sd": 2.535481, "outcome_improvement_mean": -0.128827, "outcome_improvement_sd": 0.182887, "strategy_switches_mean": 9.400000},
+    "SimpleBaseline": {"success": 0.000000, "dist_gain_mean": -5.248716, "dist_gain_sd": 0.000000, "outcome_improvement_mean": -0.299109, "outcome_improvement_sd": 0.000000, "strategy_switches_mean": 0.000000}
+  },
+  "paired_cohen_d": {
+    "dist_gain_Full_vs_NoFeedback": 0.126798,
+    "dist_gain_Full_vs_NoCrossComponentInteraction": 0.106488,
+    "outcome_improvement_Full_vs_NoFeedback": 0.948833,
+    "outcome_improvement_Full_vs_NoCrossComponentInteraction": 1.079063,
+    "dist_gain_Full_vs_SimpleBaseline": 7.874066,
+    "heldout_rotated_dist_gain_Full_vs_NoFeedback": 0.156675,
+    "heldout_rotated_dist_gain_Full_vs_NoCrossComponentInteraction": 0.094192
+  },
+  "stage65_e9_paired_cohen_d": {
+    "zero_target_leakage": true,
+    "main_dist_gain_Full_mean": 1.401010,
+    "main_dist_gain_NoFeedback_mean": -0.168904,
+    "main_dist_gain_NoCross_mean": -0.168904,
+    "main_dist_gain_SimpleBaseline_mean": -1.145700,
+    "main_d_dg_Full_vs_NoFeedback": 0.988059,
+    "main_d_dg_Full_vs_NoCross": 0.988059,
+    "main_d_dg_Full_vs_SimpleBaseline": 3.621785,
+    "main_d_oi_Full_vs_NoFeedback": 1.348904,
+    "main_d_oi_Full_vs_NoCross": 1.348904,
+    "heldout_dist_gain_Full_mean": 1.152143,
+    "heldout_dist_gain_NoFeedback_mean": -0.138493,
+    "heldout_dist_gain_NoCross_mean": -0.138493,
+    "heldout_d_dg_Full_vs_NoFeedback": 1.243818,
+    "heldout_d_dg_Full_vs_NoCross": 1.243818,
+    "heldout_d_oi_Full_vs_NoFeedback": 1.452912,
+    "heldout_d_oi_Full_vs_NoCross": 1.452912
+  }
+}

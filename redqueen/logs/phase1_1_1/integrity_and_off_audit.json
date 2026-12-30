@@ -1,0 +1,38 @@
+{
+  "phase": "1.1.1",
+  "embedded_member_sizeof_bytes": {
+    "RedQueenAgent": 17840,
+    "MkbConceptStore": 648,
+    "SemanticDecoder": 1,
+    "LexicalDecoder": 280,
+    "MkbUncertaintyGate": 40,
+    "mkb_rel_name_map": 56,
+    "sum_direct_mkb_members_min": 1025
+  },
+  "zero_allocation_claim_refuted": true,
+  "four_state_mkb_allocation_audit": [
+    {"state": "OFF_default_no_coupling", "coupling_enabled": false, "heap_uordblks_delta_bytes": 448992, "mkb_concepts": 0, "mkb_relations": 0, "mkb_experiences": 0, "mkb_tracked_ram_bytes": 648, "mkb_gate_used": false, "mkb_decoded_prediction_used": false},
+    {"state": "ON_empty_no_records", "coupling_enabled": true, "heap_uordblks_delta_bytes": 410128, "mkb_concepts": 0, "mkb_relations": 0, "mkb_experiences": 0, "mkb_tracked_ram_bytes": 1112, "mkb_gate_used": false, "mkb_decoded_prediction_used": false},
+    {"state": "ON_populated_retrieval_unapplied", "coupling_enabled": true, "heap_uordblks_delta_bytes": 459872, "mkb_concepts": 6, "mkb_relations": 4, "mkb_experiences": 0, "mkb_tracked_ram_bytes": 5800, "mkb_gate_used": true, "mkb_decoded_prediction_used": false},
+    {"state": "ON_active_coupled", "coupling_enabled": true, "heap_uordblks_delta_bytes": 459200, "mkb_concepts": 6, "mkb_relations": 4, "mkb_experiences": 0, "mkb_tracked_ram_bytes": 5800, "mkb_gate_used": true, "mkb_decoded_prediction_used": true}
+  ],
+  "integrity_checks": {
+    "id_collision_count_across_2000_tagged_ids": 0,
+    "bad_id_lookup_rejected": true,
+    "truncated_blob_rejected": true,
+    "corrupted_blob_rejected": true,
+    "unknown_attr_rejected": true,
+    "nan_prototype_rejected_or_sanitized": false,
+    "provenance_roundtrip_ok": true,
+    "lexical_off_semantic_intact": true,
+    "vsa_mkb_bidirectional_conflict_sync": true,
+    "gmem_ge_0_7_expected_target_protected": true
+  },
+  "bounded_growth_5k_coupled": {
+    "max_concept_prototypes_cap": 16,
+    "active_concepts_1k": 16,
+    "active_concepts_5k": 16,
+    "experiences_5k": 0,
+    "mkb_tracked_ram_bytes_5k": 77936
+  }
+}
