@@ -37,6 +37,19 @@ const char* epistemic_state_name(EpistemicState st) noexcept {
   return "Unknown";
 }
 
+const char* contradiction_status_name(ContradictionStatus st) noexcept {
+  switch (st) {
+    case ContradictionStatus::None: return "None";
+    case ContradictionStatus::Weak: return "Weak";
+    case ContradictionStatus::Direct: return "Direct";
+    case ContradictionStatus::MultiSource: return "MultiSource";
+    case ContradictionStatus::Unresolved: return "Unresolved";
+    case ContradictionStatus::InsufficientEvidence: return "InsufficientEvidence";
+    case ContradictionStatus::InvalidEvidence: return "InvalidEvidence";
+  }
+  return "InvalidEvidence";
+}
+
 const char* attribute_essentiality_name(AttributeEssentiality e) noexcept {
   switch (e) {
     case AttributeEssentiality::Unverified: return "Unverified";
@@ -70,6 +83,7 @@ bool AttributeValue::equals_semantic(const AttributeValue& other, double vec_tol
     case AttributeValueKind::NumericVector:
       if (vec_val.size() != other.vec_val.size()) return false;
       for (std::size_t i = 0; i < vec_val.size(); ++i) {
+        if (!std::isfinite(vec_val[i]) || !std::isfinite(other.vec_val[i])) return false;
         if (std::fabs(vec_val[i] - other.vec_val[i]) > vec_tol) return false;
       }
       return true;
@@ -165,27 +179,75 @@ std::size_t AttributeValue::estimated_ram_bytes() const noexcept {
 }
 
 namespace {
+bool is_finite_vec(const std::vector<double>& v) noexcept {
+  for (double x : v) {
+    if (!std::isfinite(x)) return false;
+  }
+  return true;
+}
+
+bool is_valid_unit_scalar(double x) noexcept {
+  return std::isfinite(x) && x >= 0.0 && x <= 1.0;
+}
+
+bool is_valid_positive_finite(double x) noexcept {
+  return std::isfinite(x) && x > 0.0;
+}
+
+bool is_valid_attribute_value(const AttributeValue& v) noexcept {
+  if (v.kind == AttributeValueKind::NumericVector) {
+    return is_finite_vec(v.vec_val);
+  }
+  if (v.kind == AttributeValueKind::BinaryNumber) {
+    if (v.num_val.kind == NumericKind::Rational) {
+      return v.num_val.denominator.compare(BigInt(0)) > 0;
+    }
+  }
+  return true;
+}
+
 double vec_cosine(const std::vector<double>& a, const std::vector<double>& b) noexcept {
   const std::size_t n = std::min(a.size(), b.size());
   if (n == 0) return 0.0;
+  double max_a = 0.0;
+  double max_b = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return std::numeric_limits<double>::quiet_NaN();
+    max_a = std::max(max_a, std::fabs(a[i]));
+    max_b = std::max(max_b, std::fabs(b[i]));
+  }
+  if (max_a <= 1e-300 || max_b <= 1e-300) return 0.0;
   double dot = 0.0, na = 0.0, nb = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
+    const double sa = a[i] / max_a;
+    const double sb = b[i] / max_b;
+    dot += sa * sb;
+    na += sa * sa;
+    nb += sb * sb;
   }
-  const double den = std::sqrt(na * nb);
-  return (den > 1e-12) ? (dot / den) : 0.0;
+  const double den = std::sqrt(na) * std::sqrt(nb);
+  if (!std::isfinite(den) || den <= 1e-15) return 0.0;
+  return std::clamp(dot / den, -1.0, 1.0);
 }
 
 double vec_l2(const std::vector<double>& a, const std::vector<double>& b) noexcept {
   const std::size_t n = std::min(a.size(), b.size());
+  if (n == 0) return 0.0;
+  double max_d = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(a[i]) || !std::isfinite(b[i])) return std::numeric_limits<double>::quiet_NaN();
+    const double d = std::fabs(a[i] - b[i]);
+    if (!std::isfinite(d)) return std::numeric_limits<double>::infinity();
+    max_d = std::max(max_d, d);
+  }
+  if (max_d == 0.0) return 0.0;
   double s = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
-    const double d = a[i] - b[i];
-    s += d * d;
+    const double q = (a[i] - b[i]) / max_d;
+    s += q * q;
   }
-  return std::sqrt(s);
+  const double out = max_d * std::sqrt(s);
+  return std::isfinite(out) ? out : std::numeric_limits<double>::infinity();
 }
 
 constexpr std::size_t kMaxLocalExpLinks = 32;
@@ -252,11 +314,21 @@ MkbResult<BinaryConceptId> MkbConceptStore::create_or_link_prototype(
     double radius_ema,
     std::uint64_t step,
     std::uint32_t domain_code) {
+  if (!is_finite_vec(obs_centroid) || !is_finite_vec(latent_centroid) ||
+      !is_finite_vec(expected_target)) {
+    return MkbResult<BinaryConceptId>::fail(MkbError::InvalidArgument,
+                                            "non-finite centroid/target in create_or_link_prototype");
+  }
+  if (!is_valid_positive_finite(radius_ema)) {
+    return MkbResult<BinaryConceptId>::fail(MkbError::InvalidArgument,
+                                            "invalid radius_ema in create_or_link_prototype");
+  }
   auto pit = proto_to_concept_.find(prototype_id);
   if (pit != proto_to_concept_.end()) {
     const BinaryConceptId existing = resolve_canonical_id(pit->second);
-    (void)update_prototype_state(existing, obs_centroid, latent_centroid, expected_target,
-                                 radius_ema, 0, step);
+    const MkbStatus st = update_prototype_state(existing, obs_centroid, latent_centroid,
+                                                expected_target, radius_ema, 0, step);
+    if (!st.ok()) return MkbResult<BinaryConceptId>::fail(st.error, st.message);
     return MkbResult<BinaryConceptId>::success(existing);
   }
   auto cr = create_concept(step, domain_code);
@@ -309,6 +381,24 @@ MkbStatus MkbConceptStore::update_prototype_state(BinaryConceptId cid,
                                                   std::uint64_t step) {
   ConceptRecord* rec = find_concept_mut(cid);
   if (!rec) return MkbStatus::fail(MkbError::NotFound, "concept not found");
+  if (!is_finite_vec(obs_centroid) || !is_finite_vec(latent_centroid) ||
+      !is_finite_vec(expected_target)) {
+    return MkbStatus::fail(MkbError::InvalidArgument,
+                           "non-finite centroid/target rejected; previous state preserved");
+  }
+  if (!is_valid_positive_finite(radius_ema)) {
+    return MkbStatus::fail(MkbError::InvalidArgument,
+                           "invalid radius_ema rejected; previous state preserved");
+  }
+  if ((!rec->obs_centroid.empty() && !obs_centroid.empty() &&
+       rec->obs_centroid.size() != obs_centroid.size()) ||
+      (!rec->latent_centroid.empty() && !latent_centroid.empty() &&
+       rec->latent_centroid.size() != latent_centroid.size()) ||
+      (!rec->expected_target.empty() && !expected_target.empty() &&
+       rec->expected_target.size() != expected_target.size())) {
+    return MkbStatus::fail(MkbError::InvalidArgument,
+                           "dimension mismatch rejected; previous state preserved");
+  }
   rec->obs_centroid = obs_centroid;
   rec->latent_centroid = latent_centroid;
   rec->expected_target = expected_target;
@@ -319,7 +409,10 @@ MkbStatus MkbConceptStore::update_prototype_state(BinaryConceptId cid,
   ++rec->version;
   // Uncertainty decreases gradually with repeated grounded observations, floor above 0.05.
   const double n = static_cast<double>(std::max<std::uint64_t>(1, rec->activation_count));
-  rec->epistemic_uncertainty = std::clamp(0.85 / std::sqrt(n), 0.05, 1.0);
+  const double new_unc = 0.85 / std::sqrt(n);
+  if (std::isfinite(new_unc)) {
+    rec->epistemic_uncertainty = std::clamp(new_unc, 0.05, 1.0);
+  }
   return MkbStatus::success();
 }
 
@@ -626,6 +719,14 @@ MkbStatus MkbConceptStore::assert_attribute(BinaryConceptId cid,
   if (schema->expected_kind != value.kind && value.kind != AttributeValueKind::PresenceOnly) {
     return MkbStatus::fail(MkbError::TypeMismatch, "attribute value kind mismatch");
   }
+  if (!is_valid_unit_scalar(confidence)) {
+    return MkbStatus::fail(MkbError::InvalidArgument,
+                           "invalid confidence (must be finite in [0,1]); previous state preserved");
+  }
+  if (!is_valid_attribute_value(value)) {
+    return MkbStatus::fail(MkbError::InvalidArgument,
+                           "non-finite attribute value rejected; previous state preserved");
+  }
   const double clamped_conf = std::clamp(confidence, 0.0, 1.0);
   std::uint64_t max_ver = 0;
   std::size_t active_same_idx = std::numeric_limits<std::size_t>::max();
@@ -819,6 +920,10 @@ MkbResult<BinaryRelationId> MkbConceptStore::assert_relation(BinaryConceptId src
   const BinaryRelationType* rtype = find_relation_type(rtid);
   if (!rtype) {
     return MkbResult<BinaryRelationId>::fail(MkbError::NotFound, "relation type not found");
+  }
+  if (!is_valid_unit_scalar(confidence)) {
+    return MkbResult<BinaryRelationId>::fail(MkbError::InvalidArgument,
+                                             "invalid relation confidence (must be finite in [0,1])");
   }
   const double conf = std::clamp(confidence, 0.0, 1.0);
 
@@ -1074,6 +1179,32 @@ LearningUpdateSummary MkbConceptStore::ingest_experience(
     double auto_match_threshold) {
   LearningUpdateSummary sum;
 
+  if (!is_finite_vec(obs_vec) || !is_finite_vec(target_vec)) {
+    sum.ok = false;
+    sum.error = MkbError::InvalidArgument;
+    sum.error_message = "non-finite obs_vec or target_vec rejected";
+    sum.epistemic_state = EpistemicState::Unknown;
+    return sum;
+  }
+  if (!is_valid_positive_finite(evidence_weight) || !is_valid_unit_scalar(confidence) ||
+      !std::isfinite(auto_match_threshold)) {
+    sum.ok = false;
+    sum.error = MkbError::InvalidArgument;
+    sum.error_message = "invalid evidence_weight, confidence, or auto_match_threshold rejected";
+    sum.epistemic_state = EpistemicState::Unknown;
+    return sum;
+  }
+  for (const auto& [aid, vp] : attrs) {
+    (void)aid;
+    if (!is_valid_attribute_value(vp.first)) {
+      sum.ok = false;
+      sum.error = MkbError::InvalidArgument;
+      sum.error_message = "non-finite attribute value in ingest_experience rejected";
+      sum.epistemic_state = EpistemicState::Unknown;
+      return sum;
+    }
+  }
+
   BinaryExperienceRecord exp;
   exp.timestamp_step = step;
   exp.source_code = source_code;
@@ -1084,7 +1215,12 @@ LearningUpdateSummary MkbConceptStore::ingest_experience(
     exp.observed_attributes.emplace_back(aid, vp.first);
   }
   auto er = record_experience(std::move(exp));
-  if (!er.ok()) return sum;
+  if (!er.ok()) {
+    sum.ok = false;
+    sum.error = er.status.error;
+    sum.error_message = er.status.message;
+    return sum;
+  }
   sum.experience_id = er.value;
 
   BinaryConceptId cid = target_concept_or_zero;
@@ -1293,10 +1429,33 @@ CompositionResult MkbConceptStore::compose_concepts(
   }
 
   // Predict numeric feature state by combining component centroids (grounded numeric prediction).
+  const bool obs_a_fin = is_finite_vec(ca->obs_centroid);
+  const bool obs_b_fin = is_finite_vec(cb->obs_centroid);
+  if (!obs_a_fin || !obs_b_fin) {
+    res.status = MkbStatus::fail(MkbError::InvalidState,
+                                 "non-finite component obs_centroid in compose_concepts");
+    res.epistemic_state = EpistemicState::Unknown;
+    return res;
+  }
+  const bool tgt_a_fin = is_finite_vec(ca->expected_target);
+  const bool tgt_b_fin = is_finite_vec(cb->expected_target);
+  if (!tgt_a_fin || !tgt_b_fin) {
+    res.status = MkbStatus::fail(MkbError::InvalidState,
+                                 "non-finite component expected_target in compose_concepts");
+    res.epistemic_state = EpistemicState::Unknown;
+    return res;
+  }
   if (!ca->obs_centroid.empty() && ca->obs_centroid.size() == cb->obs_centroid.size()) {
     res.expected_obs_state.resize(ca->obs_centroid.size(), 0.0);
     for (std::size_t i = 0; i < ca->obs_centroid.size(); ++i) {
-      res.expected_obs_state[i] = 0.6 * ca->obs_centroid[i] + 0.4 * cb->obs_centroid[i];
+      const double v = 0.6 * ca->obs_centroid[i] + 0.4 * cb->obs_centroid[i];
+      if (!std::isfinite(v)) {
+        res.status = MkbStatus::fail(MkbError::InvalidState,
+                                     "overflow in composed expected_obs_state");
+        res.epistemic_state = EpistemicState::Unknown;
+        return res;
+      }
+      res.expected_obs_state[i] = v;
     }
   } else if (!ca->obs_centroid.empty()) {
     res.expected_obs_state = ca->obs_centroid;
@@ -1306,7 +1465,14 @@ CompositionResult MkbConceptStore::compose_concepts(
   if (!ca->expected_target.empty() && ca->expected_target.size() == cb->expected_target.size()) {
     res.expected_target_state.resize(ca->expected_target.size(), 0.0);
     for (std::size_t i = 0; i < ca->expected_target.size(); ++i) {
-      res.expected_target_state[i] = 0.6 * ca->expected_target[i] + 0.4 * cb->expected_target[i];
+      const double v = 0.6 * ca->expected_target[i] + 0.4 * cb->expected_target[i];
+      if (!std::isfinite(v)) {
+        res.status = MkbStatus::fail(MkbError::InvalidState,
+                                     "overflow in composed expected_target_state");
+        res.epistemic_state = EpistemicState::Unknown;
+        return res;
+      }
+      res.expected_target_state[i] = v;
     }
   } else if (!ca->expected_target.empty()) {
     res.expected_target_state = ca->expected_target;
@@ -1316,28 +1482,30 @@ CompositionResult MkbConceptStore::compose_concepts(
 
   // Empirical verification if ground-truth observation/target provided.
   if (!empirical_obs_opt.empty() && empirical_obs_opt.size() == res.expected_obs_state.size()) {
-    double se = 0.0;
-    for (std::size_t i = 0; i < empirical_obs_opt.size(); ++i) {
-      const double d = empirical_obs_opt[i] - res.expected_obs_state[i];
-      se += d * d;
+    if (is_finite_vec(empirical_obs_opt)) {
+      const double dist = vec_l2(empirical_obs_opt, res.expected_obs_state);
+      if (std::isfinite(dist)) {
+        res.empirical_mse = (dist * dist) / static_cast<double>(empirical_obs_opt.size());
+        res.empirically_verified = std::isfinite(res.empirical_mse) && (res.empirical_mse <= 0.15);
+      }
     }
-    res.empirical_mse = se / static_cast<double>(empirical_obs_opt.size());
-    res.empirically_verified = (res.empirical_mse <= 0.15);
   } else if (!empirical_target_opt.empty() && empirical_target_opt.size() == res.expected_target_state.size()) {
-    double se = 0.0;
-    for (std::size_t i = 0; i < empirical_target_opt.size(); ++i) {
-      const double d = empirical_target_opt[i] - res.expected_target_state[i];
-      se += d * d;
+    if (is_finite_vec(empirical_target_opt)) {
+      const double dist = vec_l2(empirical_target_opt, res.expected_target_state);
+      if (std::isfinite(dist)) {
+        res.empirical_mse = (dist * dist) / static_cast<double>(empirical_target_opt.size());
+        res.empirically_verified = std::isfinite(res.empirical_mse) && (res.empirical_mse <= 0.15);
+      }
     }
-    res.empirical_mse = se / static_cast<double>(empirical_target_opt.size());
-    res.empirically_verified = (res.empirical_mse <= 0.15);
   }
 
   bool any_conflict = false;
   for (const auto& ab : res.inherited_attributes) {
     if (ab.has_conflict) any_conflict = true;
   }
-  const double base_unc = std::clamp(0.5 * (ca->epistemic_uncertainty + cb->epistemic_uncertainty) +
+  const double ua = std::isfinite(ca->epistemic_uncertainty) ? ca->epistemic_uncertainty : 1.0;
+  const double ub = std::isfinite(cb->epistemic_uncertainty) ? cb->epistemic_uncertainty : 1.0;
+  const double base_unc = std::clamp(0.5 * (ua + ub) +
                                          (res.is_novel ? 0.12 : 0.0) +
                                          (any_conflict ? 0.25 : 0.0),
                                      0.05, 1.0);
@@ -1379,6 +1547,190 @@ CompositionResult MkbConceptStore::compose_concepts(
   return res;
 }
 
+ContradictionSummary MkbConceptStore::evaluate_contradiction_status(BinaryConceptId cid) const {
+  ContradictionSummary sum;
+  const auto* c = find_concept(resolve_canonical_id(cid));
+  if (!c) {
+    sum.status = ContradictionStatus::InvalidEvidence;
+    sum.conflict_severity = 1.0;
+    return sum;
+  }
+  if (!is_finite_vec(c->obs_centroid) || !is_finite_vec(c->latent_centroid) ||
+      !is_finite_vec(c->expected_target) || !std::isfinite(c->radius_ema) ||
+      !std::isfinite(c->epistemic_uncertainty)) {
+    sum.status = ContradictionStatus::InvalidEvidence;
+    sum.conflict_severity = 1.0;
+    return sum;
+  }
+
+  auto push_unique = [](std::vector<std::uint64_t>& vec, std::uint64_t v) {
+    if (v != 0 && std::find(vec.begin(), vec.end(), v) == vec.end()) {
+      vec.push_back(v);
+    }
+  };
+
+  std::size_t active_attrs = 0;
+  std::size_t active_rels = 0;
+  bool any_invalid = false;
+  bool any_weak_conflict = false;
+  bool any_direct_conflict = false;
+  bool any_unresolved_conflict = false;
+  std::vector<std::uint32_t> source_codes;
+  std::vector<std::uint64_t> group_attr_counts;
+
+  struct GroupStats {
+    std::uint64_t gid = 0;
+    double max_conf = 0.0;
+    double second_conf = 0.0;
+    std::uint32_t max_sup = 0;
+    std::uint32_t min_sup = std::numeric_limits<std::uint32_t>::max();
+    std::size_t members = 0;
+    bool has_direct_polarity = false;
+    bool has_unresolved_rel = false;
+    std::vector<std::uint64_t> eids;
+  };
+  std::vector<GroupStats> groups;
+  auto get_group = [&](std::uint64_t gid) -> GroupStats& {
+    for (auto& g : groups) {
+      if (g.gid == gid) return g;
+    }
+    GroupStats ng;
+    ng.gid = gid;
+    groups.push_back(std::move(ng));
+    return groups.back();
+  };
+
+  for (const auto& ab : c->attributes) {
+    if (!ab.active) continue;
+    ++active_attrs;
+    if (!std::isfinite(ab.confidence) || !std::isfinite(ab.uncertainty) ||
+        !is_valid_attribute_value(ab.value)) {
+      any_invalid = true;
+      continue;
+    }
+    if (ab.has_conflict) {
+      ++sum.conflicting_attributes;
+      const std::uint64_t gid = (ab.conflict_group_id != 0) ? ab.conflict_group_id : ab.attr_id;
+      push_unique(sum.conflict_group_ids, gid);
+      auto& g = get_group(gid);
+      ++g.members;
+      if (ab.confidence >= g.max_conf) {
+        g.second_conf = g.max_conf;
+        g.max_conf = ab.confidence;
+      } else if (ab.confidence > g.second_conf) {
+        g.second_conf = ab.confidence;
+      }
+      g.max_sup = std::max(g.max_sup, ab.support_count);
+      g.min_sup = std::min(g.min_sup, ab.support_count);
+      if (ab.polarity == Polarity::Negated) g.has_direct_polarity = true;
+      for (BinaryExperienceId eid : ab.experience_ids) {
+        push_unique(sum.provenance_experience_ids, eid);
+        push_unique(g.eids, eid);
+        if (const auto* exp = find_experience(eid)) {
+          if (std::find(source_codes.begin(), source_codes.end(), exp->source_code) ==
+              source_codes.end()) {
+            source_codes.push_back(exp->source_code);
+          }
+        }
+      }
+    }
+  }
+
+  for (const auto* r : outgoing_relations(c->concept_id, true)) {
+    ++active_rels;
+    if (!std::isfinite(r->confidence) || !std::isfinite(r->evidence_weight)) {
+      any_invalid = true;
+      continue;
+    }
+    if (r->has_conflict && !r->resolved) {
+      ++sum.conflicting_relations;
+      const std::uint64_t gid = (r->conflict_group_id != 0) ? r->conflict_group_id : r->relation_id;
+      push_unique(sum.conflict_group_ids, gid);
+      auto& g = get_group(gid);
+      ++g.members;
+      g.has_unresolved_rel = true;
+      if (r->confidence >= g.max_conf) {
+        g.second_conf = g.max_conf;
+        g.max_conf = r->confidence;
+      } else if (r->confidence > g.second_conf) {
+        g.second_conf = r->confidence;
+      }
+      g.max_sup = std::max(g.max_sup, r->support_count);
+      g.min_sup = std::min(g.min_sup, r->support_count);
+      if (r->polarity == Polarity::Negated) g.has_direct_polarity = true;
+      for (BinaryExperienceId eid : r->experience_ids) {
+        push_unique(sum.provenance_experience_ids, eid);
+        push_unique(g.eids, eid);
+        if (const auto* exp = find_experience(eid)) {
+          if (std::find(source_codes.begin(), source_codes.end(), exp->source_code) ==
+              source_codes.end()) {
+            source_codes.push_back(exp->source_code);
+          }
+        }
+      }
+      const std::uint32_t pk_tag = 0x80000000U | static_cast<std::uint32_t>(r->provenance_kind);
+      if (std::find(source_codes.begin(), source_codes.end(), pk_tag) == source_codes.end()) {
+        source_codes.push_back(pk_tag);
+      }
+    }
+  }
+
+  if (any_invalid) {
+    sum.status = ContradictionStatus::InvalidEvidence;
+    sum.conflict_severity = 1.0;
+    return sum;
+  }
+
+  sum.unresolved_groups = groups.size();
+  sum.distinct_sources = std::max(source_codes.size(), sum.provenance_experience_ids.size());
+
+  double max_sev = 0.0;
+  for (const auto& g : groups) {
+    const double dissent_conf = (g.members >= 2) ? g.second_conf : g.max_conf;
+    const double dominant_conf = g.max_conf;
+    const double sup_ratio = (g.max_sup > 0 && g.min_sup != std::numeric_limits<std::uint32_t>::max())
+                                 ? static_cast<double>(g.min_sup) / static_cast<double>(g.max_sup)
+                                 : 1.0;
+    const bool is_weak_dissent =
+        (g.members >= 2 && dissent_conf < 0.35 && dominant_conf >= 0.70 &&
+         g.max_sup >= 2 * std::max<std::uint32_t>(1, g.min_sup));
+    if (is_weak_dissent) {
+      any_weak_conflict = true;
+      max_sev = std::max(max_sev, std::clamp(0.30 * dissent_conf / std::max(0.05, dominant_conf), 0.05, 0.35));
+    } else if (g.members >= 2 && (dissent_conf >= 0.45 || g.has_direct_polarity || g.has_unresolved_rel)) {
+      any_direct_conflict = true;
+      const double sev = std::clamp(0.55 + 0.45 * std::min(1.0, dissent_conf / std::max(0.05, dominant_conf)) *
+                                               std::max(0.35, sup_ratio),
+                                    0.55, 1.0);
+      max_sev = std::max(max_sev, sev);
+    } else if (g.members > 0) {
+      any_unresolved_conflict = true;
+      max_sev = std::max(max_sev, 0.50);
+    }
+  }
+  sum.conflict_severity = max_sev;
+
+  if (groups.empty()) {
+    if (c->activation_count == 0 && active_attrs == 0 && active_rels == 0) {
+      sum.status = ContradictionStatus::InsufficientEvidence;
+    } else {
+      sum.status = ContradictionStatus::None;
+    }
+  } else if (source_codes.size() >= 2 && (any_direct_conflict || any_unresolved_conflict)) {
+    sum.status = ContradictionStatus::MultiSource;
+  } else if (groups.size() >= 2 && (any_direct_conflict || any_unresolved_conflict)) {
+    sum.status = ContradictionStatus::MultiSource;
+  } else if (any_direct_conflict) {
+    sum.status = ContradictionStatus::Direct;
+  } else if (any_unresolved_conflict) {
+    sum.status = ContradictionStatus::Unresolved;
+  } else if (any_weak_conflict) {
+    sum.status = ContradictionStatus::Weak;
+  }
+  (void)group_attr_counts;
+  return sum;
+}
+
 EpistemicState MkbConceptStore::evaluate_epistemic_state(BinaryConceptId cid,
                                                          double* out_uncertainty) const {
   const auto* c = find_concept(resolve_canonical_id(cid));
@@ -1386,26 +1738,33 @@ EpistemicState MkbConceptStore::evaluate_epistemic_state(BinaryConceptId cid,
     if (out_uncertainty) *out_uncertainty = 1.0;
     return EpistemicState::Unknown;
   }
-  bool any_conflict = false;
+  const ContradictionSummary cs = evaluate_contradiction_status(c->concept_id);
+  if (cs.status == ContradictionStatus::InvalidEvidence) {
+    if (out_uncertainty) *out_uncertainty = 1.0;
+    return EpistemicState::Unknown;
+  }
+  if (is_blocking_contradiction(cs.status)) {
+    if (out_uncertainty) {
+      const double base_u = std::isfinite(c->epistemic_uncertainty) ? c->epistemic_uncertainty : 0.65;
+      *out_uncertainty = std::clamp(std::max(0.60, std::max(base_u, cs.conflict_severity)), 0.0, 1.0);
+    }
+    return EpistemicState::Contradictory;
+  }
   std::size_t active_attrs = 0;
   double conf_sum = 0.0;
   for (const auto& ab : c->attributes) {
     if (!ab.active) continue;
     ++active_attrs;
     conf_sum += ab.confidence;
-    if (ab.has_conflict) any_conflict = true;
-  }
-  for (const auto* r : outgoing_relations(c->concept_id, true)) {
-    if (r->has_conflict && !r->resolved) any_conflict = true;
-  }
-  if (any_conflict) {
-    if (out_uncertainty) *out_uncertainty = std::max(0.60, c->epistemic_uncertainty);
-    return EpistemicState::Contradictory;
   }
   const double mean_attr_conf = (active_attrs > 0) ? (conf_sum / static_cast<double>(active_attrs)) : 0.0;
-  const double unc = (active_attrs > 0)
-                         ? std::clamp(0.5 * c->epistemic_uncertainty + 0.5 * (1.0 - mean_attr_conf), 0.05, 1.0)
-                         : c->epistemic_uncertainty;
+  const double base_u = std::isfinite(c->epistemic_uncertainty) ? c->epistemic_uncertainty : 1.0;
+  double unc = (active_attrs > 0)
+                   ? std::clamp(0.5 * base_u + 0.5 * (1.0 - mean_attr_conf), 0.05, 1.0)
+                   : std::clamp(base_u, 0.05, 1.0);
+  if (cs.status == ContradictionStatus::Weak) {
+    unc = std::clamp(unc + 0.10, 0.05, 1.0);
+  }
   if (out_uncertainty) *out_uncertainty = unc;
   if (c->activation_count == 0 && active_attrs == 0) return EpistemicState::InsufficientInfo;
   if (unc <= 0.45 && (c->activation_count >= 2 || active_attrs >= 2)) return EpistemicState::Known;
@@ -1419,16 +1778,18 @@ MkbConceptStore::NearestConcept MkbConceptStore::find_nearest_concept(
     std::uint32_t domain_code,
     bool filter_domain) const {
   NearestConcept out;
-  if (obs_query.empty()) return out;
-  double best_cos = -2.0, second_cos = -2.0, best_l2 = 1e9;
+  if (obs_query.empty() || !is_finite_vec(obs_query) || !std::isfinite(min_cosine)) return out;
+  double best_cos = -2.0, second_cos = -2.0, best_l2 = std::numeric_limits<double>::infinity();
   BinaryConceptId best_id = kInvalidMkbId;
   for (const auto& [cid, rec] : concepts_) {
     if (rec.lifecycle != ConceptLifecycle::Active) continue;
     if (filter_domain && rec.domain_code != domain_code) continue;
     if (rec.obs_centroid.size() != obs_query.size()) continue;
+    if (!is_finite_vec(rec.obs_centroid)) continue;
     const double cos = vec_cosine(obs_query, rec.obs_centroid);
     const double l2 = vec_l2(obs_query, rec.obs_centroid);
-    if (cos > best_cos) {
+    if (!std::isfinite(cos) || !std::isfinite(l2)) continue;
+    if (cos > best_cos || (cos == best_cos && cid < best_id)) {
       second_cos = best_cos;
       best_cos = cos;
       best_l2 = l2;

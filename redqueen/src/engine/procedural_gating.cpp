@@ -203,12 +203,44 @@ SkillGateDecision evaluate_skill_gate(const ProceduralSkill& skill,
     }
   }
 
+  // 7. Explicit Contradiction Safety Check (Phase 1.1.2)
+  // Direct, MultiSource, Unresolved, and InvalidEvidence contradictions NEVER slip through
+  // just because scalar epistemic_uncertainty < max_allowed_uncertainty.
+  // Weak contradiction adds caution without auto-hard-blocking.
+  // InsufficientEvidence is kept distinct from contradiction.
+  bool weak_contradiction_caution = false;
+  if (ctx.contradiction_relevant) {
+    if (mkb::is_blocking_contradiction(ctx.contradiction_status)) {
+      dec.checks.contradiction_ok = false;
+      dec.checks.uncertainty_and_transfer_ok = false;
+      if (dec.checks.failure_detail.empty()) {
+        dec.checks.failure_detail =
+            ctx.contradiction_detail.empty()
+                ? (std::string("contradiction_blocked:") +
+                   mkb::contradiction_status_name(ctx.contradiction_status))
+                : ctx.contradiction_detail;
+      }
+    } else if (ctx.contradiction_status == mkb::ContradictionStatus::Weak) {
+      weak_contradiction_caution = true;
+    }
+  }
+
   // Decision Arbitration (strict safety-first order)
   if (!dec.checks.constraints_ok || !dec.checks.validation_history_ok) {
     dec.outcome = SkillGateOutcome::Reject;
     dec.executable = false;
     dec.reason = dec.checks.failure_detail;
     dec.score = 0.0;
+    return dec;
+  }
+
+  if (!dec.checks.contradiction_ok) {
+    dec.outcome = (ctx.contradiction_status == mkb::ContradictionStatus::Unresolved)
+                      ? SkillGateOutcome::Defer
+                      : SkillGateOutcome::RequestMoreInformation;
+    dec.executable = false;
+    dec.reason = dec.checks.failure_detail;
+    dec.score = 0.05 * skill.validation_ema;
     return dec;
   }
 
@@ -237,6 +269,8 @@ SkillGateDecision evaluate_skill_gate(const ProceduralSkill& skill,
     return dec;
   }
 
+  const double caution_scale = weak_contradiction_caution ? 0.85 : 1.0;
+
   if (transfer_adapt_needed ||
       (dec.checks.preconditions_ok && !dec.checks.context_match_ok && goal_align >= ctx.min_goal_alignment)) {
     dec.outcome = SkillGateOutcome::Adapt;
@@ -250,19 +284,24 @@ SkillGateDecision evaluate_skill_gate(const ProceduralSkill& skill,
             0.70 * dec.adapted_rel_subgoal[i] + 0.30 * (ctx.goal_obs[i] - ctx.current_obs[i]);
       }
     }
-    dec.reason = transfer_adapt_needed ? "adapted_via_structural_transfer" : "adapted_to_context";
+    dec.reason = weak_contradiction_caution
+                     ? "adapted_with_weak_contradiction_caution"
+                     : (transfer_adapt_needed ? "adapted_via_structural_transfer" : "adapted_to_context");
     dec.score = std::clamp(
         skill.confidence * skill.validation_ema * std::max(0.2, goal_align) *
-            dec.checks.transfer_confidence,
+            dec.checks.transfer_confidence * caution_scale,
         0.0, 1.0);
     return dec;
   }
 
   dec.outcome = SkillGateOutcome::Approve;
   dec.executable = true;
-  dec.reason = "all_six_skill_gate_checks_passed";
-  dec.score = std::clamp(skill.confidence * skill.validation_ema * std::max(0.3, goal_align),
-                         0.0, 1.0);
+  dec.reason = weak_contradiction_caution
+                   ? "approved_with_weak_contradiction_caution"
+                   : "all_six_skill_gate_checks_passed";
+  dec.score = std::clamp(
+      skill.confidence * skill.validation_ema * std::max(0.3, goal_align) * caution_scale,
+      0.0, 1.0);
   return dec;
 }
 

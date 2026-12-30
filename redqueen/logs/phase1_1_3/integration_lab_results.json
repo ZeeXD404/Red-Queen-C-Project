@@ -1,0 +1,44 @@
+{
+  "phase": "1.1.3",
+  "unified_view": {
+    "found": true,
+    "lexical_form": "node_alpha",
+    "active_attrs": 2,
+    "outgoing_rels": 2,
+    "missing_attrs_detected": 1,
+    "incoming_rels_detected": 1
+  },
+  "multihop": {
+    "hop1_found": true, "hop1_conf": 0.893000,
+    "hop2_found": true, "hop2_conf": 0.739404,
+    "hop3_found": true, "hop3_conf": 0.578214,
+    "distractors_pruned": 1,
+    "incomplete_rejected": true,
+    "conflict_detected": true,
+    "cycle_detected_safely": true,
+    "uncertain_chain_flagged": true, "uncertain_conf": 0.171853
+  },
+  "ablation_4arm": [
+    {"arm": "A_MKB_OFF", "runs": 3, "mean_mse": 0.179015, "multihop_ok": 0, "conflict_blocked": 0, "flow_complete": 0},
+    {"arm": "B_Retrieval_Only", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 0, "conflict_blocked": 3, "flow_complete": 0},
+    {"arm": "C_Retrieval_Multihop", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 0},
+    {"arm": "D_Full_Native_MKB", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 3}
+  ],
+  "substitutions": {
+    "mse_true": 0.163670,
+    "mse_neutral": 0.241069,
+    "mse_wrong": 0.247661,
+    "mse_missing": 0.174245,
+    "contradiction_direct_blocked": true,
+    "contradiction_cleared_approved": true
+  },
+  "continual_learning": {
+    "a_before": 0.000672,
+    "a_after_b": 0.009204,
+    "a_after_replay": 0.015681,
+    "b_after": 0.000000,
+    "conflicts_detected": 2,
+    "history_versions_preserved": 3,
+    "shift_adapted": true
+  }
+}

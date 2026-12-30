@@ -67,6 +67,39 @@ enum class EpistemicState : std::uint8_t {
 
 const char* epistemic_state_name(EpistemicState st) noexcept;
 
+// Phase 1.1.2: Explicit contradiction semantics shared across MKB, HypothesisEngine,
+// SkillGate, and Deliberation. Prevents conflating weak dissent, insufficient evidence,
+// invalid numeric evidence, and blocking direct/multi-source contradictions.
+enum class ContradictionStatus : std::uint8_t {
+  None = 0,
+  Weak = 1,
+  Direct = 2,
+  MultiSource = 3,
+  Unresolved = 4,
+  InsufficientEvidence = 5,
+  InvalidEvidence = 6
+};
+
+const char* contradiction_status_name(ContradictionStatus st) noexcept;
+
+constexpr bool is_blocking_contradiction(ContradictionStatus st) noexcept {
+  return st == ContradictionStatus::Direct ||
+         st == ContradictionStatus::MultiSource ||
+         st == ContradictionStatus::Unresolved ||
+         st == ContradictionStatus::InvalidEvidence;
+}
+
+struct ContradictionSummary {
+  ContradictionStatus status = ContradictionStatus::None;
+  std::size_t conflicting_attributes = 0;
+  std::size_t conflicting_relations = 0;
+  std::size_t distinct_sources = 0;
+  std::size_t unresolved_groups = 0;
+  double conflict_severity = 0.0;
+  std::vector<std::uint64_t> conflict_group_ids;
+  std::vector<BinaryExperienceId> provenance_experience_ids;
+};
+
 enum class ConceptLifecycle : std::uint8_t {
   Active = 0,
   Deprecated = 1,
@@ -259,6 +292,9 @@ struct CompositionResult {
 };
 
 struct LearningUpdateSummary {
+  bool ok = true;
+  MkbError error = MkbError::Ok;
+  std::string error_message;
   BinaryExperienceId experience_id = kInvalidMkbId;
   BinaryConceptId concept_id = kInvalidMkbId;
   bool concept_created = false;
@@ -442,6 +478,7 @@ class MkbConceptStore {
 
   // Computes concept-level epistemic state directly from binary attributes, conflicts, and evidence.
   EpistemicState evaluate_epistemic_state(BinaryConceptId cid, double* out_uncertainty = nullptr) const;
+  ContradictionSummary evaluate_contradiction_status(BinaryConceptId cid) const;
 
   // Deterministic binary similarity search across stored concept centroids (supporting helper).
   struct NearestConcept {

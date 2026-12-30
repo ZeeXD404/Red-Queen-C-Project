@@ -8,6 +8,8 @@
 #include "redqueen/memory/associative_memory.hpp"
 #include "redqueen/memory/working_memory.hpp"
 #include "redqueen/mkb/mkb_bridge.hpp"
+#include "redqueen/mkb/mkb_cognitive_engine.hpp"
+#include "redqueen/mkb/mkb_rule_discovery.hpp"
 #include "redqueen/mkb/mkb_concept_store.hpp"
 #include "redqueen/mkb/mkb_decoders.hpp"
 #include "redqueen/neural/cfc_cell.hpp"
@@ -307,6 +309,20 @@ struct DeliberationInput {
   bool override_transfer_subgoal = false;
   math::Vector substituted_transfer_subgoal;
   std::string substituted_transfer_tag;
+
+  // Phase 1.1.3: Native MKB cognitive integration controls & causal substitution hooks
+  bool allow_mkb_attribute_retrieval = true;
+  bool allow_mkb_relation_retrieval = true;
+  bool allow_mkb_multihop_reasoning = true;
+  bool allow_mkb_online_update = true;
+  std::vector<mkb::BinaryAttributeId> mkb_query_attr_ids;
+  mkb::BinaryConceptId mkb_query_target_concept = mkb::kInvalidMkbId;
+  mkb::BinaryRelationTypeId mkb_query_relation_type = mkb::kInvalidMkbId;
+  std::size_t mkb_multihop_max_depth = 3;
+  bool override_mkb_target = false;
+  math::Vector substituted_mkb_target;
+  bool override_mkb_contradiction = false;
+  mkb::ContradictionStatus substituted_mkb_contradiction = mkb::ContradictionStatus::None;
 };
 
 struct InformationFlowRecord {
@@ -628,9 +644,18 @@ struct DeliberationResult {
   // Phase 1 (MKB): Unified Binary Concept Memory & Unknown Gate Telemetry
   mkb::BinaryConceptId active_mkb_concept_id = mkb::kInvalidMkbId;
   mkb::EpistemicState mkb_epistemic_state = mkb::EpistemicState::Unknown;
+  mkb::ContradictionStatus mkb_contradiction_status = mkb::ContradictionStatus::None;
+  std::size_t mkb_conflict_groups = 0;
+  std::size_t mkb_conflict_sources = 0;
+  std::vector<std::uint64_t> mkb_conflict_provenance_ids;
   double mkb_unified_uncertainty = 1.0;
   bool mkb_gate_used = false;
   bool mkb_decoded_prediction_used = false;
+  // Phase 1.1.3: Native MKB attribute/relation/multi-hop retrieval & end-to-end flow trace
+  mkb::MkbAttributeQueryResult mkb_attr_result;
+  mkb::MkbRelationQueryResult mkb_rel_result;
+  mkb::MkbMultiHopResult mkb_multihop_result;
+  mkb::MkbInformationFlowTrace mkb_flow_trace;
 };
 
 // Reengineered Open-Ended Non-Transformer Cognitive Architecture:
@@ -821,6 +846,23 @@ class RedQueenAgent {
   mkb::MkbGateEvaluation evaluate_mkb_gate(const math::Vector& obs) const;
   mkb::MkbResult<mkb::BinaryConceptId> ingest_perception_concept(
       const mkb::PerceptionConceptInput& inp);
+  // Phase 1.1.3: Explicit native MKB retrieval & reasoning API (safe standalone or coupled)
+  mkb::UnifiedMkbConceptView inspect_mkb_concept(mkb::BinaryConceptId cid) const;
+  mkb::MkbAttributeQueryResult query_mkb_attributes(
+      mkb::BinaryConceptId cid,
+      const std::vector<mkb::BinaryAttributeId>& attr_ids = {}) const;
+  mkb::MkbRelationQueryResult query_mkb_relations(
+      mkb::BinaryConceptId cid,
+      mkb::BinaryRelationTypeId rel_type = mkb::kInvalidMkbId,
+      bool include_incoming = true) const;
+  mkb::MkbMultiHopResult reason_mkb_multihop(
+      mkb::BinaryConceptId start_concept,
+      mkb::BinaryConceptId goal_concept = mkb::kInvalidMkbId,
+      mkb::BinaryRelationTypeId target_rel_type = mkb::kInvalidMkbId,
+      std::size_t max_depth = 3) const;
+  // Phase 1.1.4: Native experience-based composition rule discovery engine
+  mkb::MkbRuleDiscoveryEngine& mkb_rule_discovery() noexcept { return mkb_rule_discovery_; }
+  const mkb::MkbRuleDiscoveryEngine& mkb_rule_discovery() const noexcept { return mkb_rule_discovery_; }
 
   // Optional non-owning diagnostic session (zero behavior/RNG impact when null or OFF).
   void attach_diagnostics(diag::DiagnosticSession* diag) noexcept { diag_ = diag; }
@@ -1032,6 +1074,7 @@ class RedQueenAgent {
   // Phase 1/1.1: Binary Concept Memory (MKB) subsystems (isolated behind enable_mkb_cognitive_coupling)
   void ensure_mkb_schemas_initialized();
   mkb::MkbConceptStore mkb_store_;
+  mkb::MkbRuleDiscoveryEngine mkb_rule_discovery_;
   mkb::SemanticDecoder mkb_semantic_decoder_{true};
   mkb::LexicalDecoder mkb_lexical_decoder_{true};
   mkb::MkbUncertaintyGate mkb_gate_;

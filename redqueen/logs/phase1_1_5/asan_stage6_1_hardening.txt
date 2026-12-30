@@ -1,0 +1,32 @@
+
+=== Stage 6.1 Hardening A1: DAM Version Retention (DAM-R1..DAM-R10) ===
+[PASS] DAM-R1 duplicate observation reinforces without version bloat
+[PASS] DAM-R2 distinct roles Current / ConflictCandidate / Historical track resolution cleanly
+[PASS] DAM-R3 >16 unresolved conflicts reject excess explicitly without silent erasure :: retained=16 rejected=8
+[PASS] DAM-R4 evicts oldest unprotected Historical version before rejecting new conflict
+[PASS] DAM-R5 UpdateIfHigherSurprise updates Current while keeping prior version protected
+[PASS] DAM-R6 CompactLowestPriorityCandidate evicts lowest-priority candidate cleanly
+[PASS] DAM-R7 pattern eviction protects unresolved conflicts and rejects when pattern cap full
+[PASS] DAM-R8 conservation law (retained+evicted+rejected==seen) holds across 2000 updates
+[PASS] DAM-R9 resolved multi-thousand update stream bounds history cleanly via Historical pruning
+[PASS] DAM-R10 deterministic version retention and conflict state across identical runs :: 3:18:50:2:30:3|6:11:0:CONFLICT_UNRESOLVED|6:9:2:CONFLICT_UNRESOLVED|6:10:0:CONFLICT_UNRESOLVED
+
+=== Stage 6.1 Hardening A2: VSA Capacity & Incremental KB (VSA-C1..VSA-C10) ===
+[PASS] VSA-C1 max_facts=16 strictly enforced across 100 writes
+[PASS] VSA-C2 max_memory_bytes=1MB bounds facts and orphaned symbol vectors :: bytes=1013592 facts=19 vocab=39
+[PASS] VSA-C3 2,500 writes stay bounded at 256 facts via O(D) incremental updates :: facts=256 inc_ops=4744
+[PASS] VSA-C4 frequently-retrieved verified older fact survives eviction of newer low-conf distractors
+[PASS] VSA-C5 protected unresolved conflicts & critical facts never auto-evicted; overflow rejected
+[PASS] VSA-C6 pure O(D) incremental KB matches full rebuild within <1e-10 L2 :: l2_err=0.000000
+[PASS] VSA-C7 reinforcement succeeds at strict max_facts=2 while new fact rejects cleanly
+[PASS] VSA-C8 diagnostic events vsa.fact_evicted & vsa.capacity_rejected emitted
+[PASS] VSA-C9 6/6 protected surviving facts Clear while evicted temp_0 returns NoMatch
+[PASS] VSA-C10 exact determinism between OFF and TRACE modes :: 10:19:6:15:121432|-0.00176777|-0.0353553|-0.0388909|0.0494975|-0.0159099|-0.111369|-0.022981|0.0636396
+
+=== Stage 6.1 Hardening A3: Long-Running Memory Stability (1k / 5k / 10k steps) ===
+[PASS] LRS-1 1,000-step horizon stable, bounded, finite, 100% anchor retrieval
+[PASS] LRS-2 5,000-step horizon stable, bounded, finite, 100% anchor retrieval
+[PASS] LRS-3 10,000-step multi-seed horizon shows bounded AlignedBuffer+STL uordblks & zero norm explosion :: aligned_delta_5k_10k=150528 heap_uordblks_delta=0 fordblks=0
+[PASS] LRS-4 10,000-step horizon bit-identical across same-seed replays :: 64:64:874:3214:605:6.30678
+
+Summary: 24 passed, 0 failed.

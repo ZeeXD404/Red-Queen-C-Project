@@ -1,0 +1,13 @@
+{
+  "backend_tag": "avx2",
+  "linalg_digest": "0x787aebc6dd9f5b12",
+  "agent_mkb_off_digest": "0x36b6219fb8f1be67",
+  "agent_mkb_on_digest": "0x36b6219fb8f1be67",
+  "discovery_digest": "0x214c3e4b746547c4",
+  "memory_workloads": [
+    {"name": "mkb_repeated_update_200", "uord_mid": 258608, "uord_end": 258608, "delta_mid_to_end": 0},
+    {"name": "mkb_conflict_update_1200", "uord_mid": 259904, "uord_end": 259904, "delta_mid_to_end": 0},
+    {"name": "agent_mkb_on_600", "uord_mid": 2012640, "uord_end": 2511072, "delta_mid_to_end": 498432},
+    {"name": "agent_high_hyp_conflict_1200", "uord_mid": 2658928, "uord_end": 2967840, "delta_mid_to_end": 308912}
+  ]
+}

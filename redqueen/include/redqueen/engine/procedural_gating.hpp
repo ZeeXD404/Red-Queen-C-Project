@@ -1,6 +1,7 @@
 #pragma once
 
 #include "redqueen/math/tensor.hpp"
+#include "redqueen/mkb/mkb_concept_store.hpp"
 #include "redqueen/reasoning/structural_transfer.hpp"
 
 #include <cstddef>
@@ -59,6 +60,7 @@ struct SkillGateCheckSummary {
   bool constraints_ok = true;
   bool validation_history_ok = true;
   bool uncertainty_and_transfer_ok = true;
+  bool contradiction_ok = true;
   double goal_alignment_cosine = 1.0;
   double transfer_confidence = 1.0;
   std::string failure_detail;
@@ -77,6 +79,11 @@ struct SkillGateContext {
   double min_goal_alignment = 0.25;
   bool has_transfer_candidate = false;
   reasoning::TransferCandidate transfer_candidate{};
+  // Phase 1.1.2: Explicit contradiction status propagation (independent of scalar uncertainty threshold)
+  mkb::ContradictionStatus contradiction_status = mkb::ContradictionStatus::None;
+  bool contradiction_relevant = true;
+  double contradiction_severity = 0.0;
+  std::string contradiction_detail;
 };
 
 struct SkillGateDecision {

@@ -49,7 +49,22 @@ double dot(std::span<const double> a, std::span<const double> b) {
   }
   return sum;
 #else
-  return dot_scalar(a, b);
+  const std::size_t n = a.size();
+  const double* pa = a.data();
+  const double* pb = b.data();
+  double acc[4] = {0.0, 0.0, 0.0, 0.0};
+  std::size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    acc[0] += pa[i] * pb[i];
+    acc[1] += pa[i + 1] * pb[i + 1];
+    acc[2] += pa[i + 2] * pb[i + 2];
+    acc[3] += pa[i + 3] * pb[i + 3];
+  }
+  double sum = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+  for (; i < n; ++i) {
+    sum += pa[i] * pb[i];
+  }
+  return sum;
 #endif
 }
 
@@ -86,7 +101,16 @@ double l2_norm(std::span<const double> v) {
     sum_sq_fast += pv[i] * pv[i];
   }
 #else
-  for (std::size_t i = 0; i < n; ++i) {
+  double acc[4] = {0.0, 0.0, 0.0, 0.0};
+  std::size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    acc[0] += pv[i] * pv[i];
+    acc[1] += pv[i + 1] * pv[i + 1];
+    acc[2] += pv[i + 2] * pv[i + 2];
+    acc[3] += pv[i + 3] * pv[i + 3];
+  }
+  sum_sq_fast = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+  for (; i < n; ++i) {
     sum_sq_fast += pv[i] * pv[i];
   }
 #endif
@@ -170,7 +194,23 @@ double cosine_similarity(std::span<const double> a, std::span<const double> b, d
     sum_bb_fast += vb * vb;
   }
 #else
-  for (std::size_t i = 0; i < n; ++i) {
+  double tab[4] = {0.0, 0.0, 0.0, 0.0};
+  double taa[4] = {0.0, 0.0, 0.0, 0.0};
+  double tbb[4] = {0.0, 0.0, 0.0, 0.0};
+  std::size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    const double va0 = pa[i], vb0 = pb[i];
+    const double va1 = pa[i + 1], vb1 = pb[i + 1];
+    const double va2 = pa[i + 2], vb2 = pb[i + 2];
+    const double va3 = pa[i + 3], vb3 = pb[i + 3];
+    tab[0] += va0 * vb0; tab[1] += va1 * vb1; tab[2] += va2 * vb2; tab[3] += va3 * vb3;
+    taa[0] += va0 * va0; taa[1] += va1 * va1; taa[2] += va2 * va2; taa[3] += va3 * va3;
+    tbb[0] += vb0 * vb0; tbb[1] += vb1 * vb1; tbb[2] += vb2 * vb2; tbb[3] += vb3 * vb3;
+  }
+  sum_ab_fast = (tab[0] + tab[1]) + (tab[2] + tab[3]);
+  sum_aa_fast = (taa[0] + taa[1]) + (taa[2] + taa[3]);
+  sum_bb_fast = (tbb[0] + tbb[1]) + (tbb[2] + tbb[3]);
+  for (; i < n; ++i) {
     const double va = pa[i];
     const double vb = pb[i];
     sum_ab_fast += va * vb;

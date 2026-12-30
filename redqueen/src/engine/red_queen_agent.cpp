@@ -1771,7 +1771,74 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     const auto mg = mkb_gate_.evaluate_observation(mkb_store_, obs_vec_q, 0, false);
     out.mkb_gate_used = true;
     out.mkb_epistemic_state = mg.state;
+    out.mkb_contradiction_status = mg.contradiction_status;
+    out.mkb_conflict_groups = mg.contradiction.conflict_group_ids.size();
+    out.mkb_conflict_sources = mg.contradiction.distinct_sources;
+    out.mkb_conflict_provenance_ids = mg.contradiction.provenance_experience_ids;
     out.mkb_unified_uncertainty = mg.unified_uncertainty;
+
+    const mkb::BinaryConceptId query_cid =
+        (out.active_mkb_concept_id != mkb::kInvalidMkbId) ? out.active_mkb_concept_id
+                                                          : mg.concept_id;
+    if (out.active_mkb_concept_id == mkb::kInvalidMkbId && mg.matched) {
+      out.active_mkb_concept_id = mg.concept_id;
+    }
+
+    out.mkb_flow_trace.mkb_lookup_performed = true;
+    out.mkb_flow_trace.concept_id = query_cid;
+
+    if (query_cid != mkb::kInvalidMkbId) {
+      if (input.allow_mkb_attribute_retrieval) {
+        out.mkb_attr_result = mkb::MkbCognitiveEngine::query_attributes(
+            mkb_store_, query_cid, input.mkb_query_attr_ids);
+        out.mkb_flow_trace.attributes_retrieved = out.mkb_attr_result.matched_attributes.size();
+        out.mkb_flow_trace.attributes_missing = out.mkb_attr_result.missing_attribute_ids.size();
+        if (mkb::is_blocking_contradiction(out.mkb_attr_result.contradiction_status)) {
+          out.mkb_contradiction_status = out.mkb_attr_result.contradiction_status;
+          out.mkb_epistemic_state = mkb::EpistemicState::Contradictory;
+        }
+      }
+      if (input.allow_mkb_relation_retrieval) {
+        out.mkb_rel_result = mkb::MkbCognitiveEngine::query_relations(
+            mkb_store_, query_cid, input.mkb_query_relation_type, true);
+        out.mkb_flow_trace.relations_retrieved =
+            out.mkb_rel_result.outgoing.size() + out.mkb_rel_result.incoming.size();
+        if (mkb::is_blocking_contradiction(out.mkb_rel_result.contradiction_status) &&
+            !mkb::is_blocking_contradiction(out.mkb_contradiction_status)) {
+          out.mkb_contradiction_status = out.mkb_rel_result.contradiction_status;
+          out.mkb_epistemic_state = mkb::EpistemicState::Contradictory;
+        }
+      }
+      if (input.allow_mkb_multihop_reasoning &&
+          (input.mkb_query_target_concept != mkb::kInvalidMkbId ||
+           input.mkb_query_relation_type != mkb::kInvalidMkbId ||
+           !out.mkb_rel_result.outgoing.empty())) {
+        out.mkb_multihop_result = mkb::MkbCognitiveEngine::reason_multihop(
+            mkb_store_, query_cid, input.mkb_query_target_concept,
+            input.mkb_query_relation_type, input.mkb_multihop_max_depth, 64, 0.25);
+        out.mkb_flow_trace.multihop_paths_explored = out.mkb_multihop_result.expansions_used;
+        out.mkb_flow_trace.multihop_hops_used = out.mkb_multihop_result.hops_used;
+        out.mkb_flow_trace.multihop_path_found = out.mkb_multihop_result.path_found;
+        out.mkb_flow_trace.multihop_cycle_detected = out.mkb_multihop_result.cycle_detected;
+        if (out.mkb_multihop_result.conflict_detected) {
+          out.mkb_contradiction_status = out.mkb_multihop_result.contradiction_status;
+          out.mkb_epistemic_state = mkb::EpistemicState::Contradictory;
+          out.mkb_unified_uncertainty =
+              std::max(out.mkb_unified_uncertainty, out.mkb_multihop_result.epistemic_uncertainty);
+        }
+      }
+    }
+
+    if (input.override_mkb_contradiction) {
+      out.mkb_contradiction_status = input.substituted_mkb_contradiction;
+      if (mkb::is_blocking_contradiction(input.substituted_mkb_contradiction)) {
+        out.mkb_epistemic_state = mkb::EpistemicState::Contradictory;
+      } else if (input.substituted_mkb_contradiction == mkb::ContradictionStatus::None &&
+                 out.mkb_epistemic_state == mkb::EpistemicState::Contradictory) {
+        out.mkb_epistemic_state = mkb::EpistemicState::Known;
+      }
+    }
+    out.mkb_flow_trace.contradiction_status = out.mkb_contradiction_status;
   }
 
   if (diag_ && diag_->is_enabled(diag::Subsystem::Memory, diag::DiagLevel::TRACE,
@@ -2521,14 +2588,24 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     if (cfg_.enable_mkb_cognitive_coupling && !dam_usable &&
         out.active_mkb_concept_id != mkb::kInvalidMkbId &&
         mkb_semantic_decoder_.is_enabled()) {
-      const auto sf = mkb_semantic_decoder_.decode_concept_features(mkb_store_, out.active_mkb_concept_id);
-      if (sf.found && sf.expected_target.size() == cfg_.target_dim) {
-        decoded_mkb_target = math::Vector(sf.expected_target.size(), 0.0);
-        for (std::size_t d = 0; d < sf.expected_target.size(); ++d) {
-          decoded_mkb_target[d] = sf.expected_target[d];
-        }
+      if (input.override_mkb_target && input.substituted_mkb_target.size() == cfg_.target_dim) {
+        decoded_mkb_target = input.substituted_mkb_target;
         used_mkb_decode = true;
         out.mkb_decoded_prediction_used = true;
+        out.mkb_flow_trace.reconstruction_used = true;
+        out.mkb_flow_trace.reconstruction_source = "substituted";
+      } else {
+        const auto sf = mkb_semantic_decoder_.decode_concept_features(mkb_store_, out.active_mkb_concept_id);
+        if (sf.found && sf.expected_target.size() == cfg_.target_dim) {
+          decoded_mkb_target = math::Vector(sf.expected_target.size(), 0.0);
+          for (std::size_t d = 0; d < sf.expected_target.size(); ++d) {
+            decoded_mkb_target[d] = sf.expected_target[d];
+          }
+          used_mkb_decode = true;
+          out.mkb_decoded_prediction_used = true;
+          out.mkb_flow_trace.reconstruction_used = true;
+          out.mkb_flow_trace.reconstruction_source = "mkb_semantic_decode";
+        }
       }
     }
     const math::Vector& mem_target =
@@ -3191,9 +3268,19 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     sctx.epistemic_uncertainty =
         (allow_hyp_plan && out.reasoning_invoked) ? out.reasoning_epistemic_uncertainty
                                                   : out.epistemic_uncertainty;
-    if (cfg_.enable_mkb_cognitive_coupling && out.mkb_gate_used &&
-        out.mkb_epistemic_state == mkb::EpistemicState::Contradictory) {
-      sctx.epistemic_uncertainty = std::max(sctx.epistemic_uncertainty, out.mkb_unified_uncertainty);
+    if (cfg_.enable_mkb_cognitive_coupling && out.mkb_gate_used) {
+      sctx.contradiction_status = out.mkb_contradiction_status;
+      sctx.contradiction_relevant = true;
+      out.mkb_flow_trace.deliberation_influenced = true;
+      if (mkb::is_blocking_contradiction(out.mkb_contradiction_status) ||
+          out.mkb_epistemic_state == mkb::EpistemicState::Contradictory) {
+        sctx.epistemic_uncertainty = std::max(sctx.epistemic_uncertainty, out.mkb_unified_uncertainty);
+        sctx.contradiction_detail =
+            std::string("mkb_contradiction:") +
+            mkb::contradiction_status_name(out.mkb_contradiction_status);
+      } else if (out.mkb_contradiction_status == mkb::ContradictionStatus::Weak) {
+        sctx.contradiction_detail = "mkb_weak_contradiction";
+      }
     }
     sctx.has_transfer_candidate = allow_tr_plan && has_active_transfer_cand_;
     if (sctx.has_transfer_candidate) {
@@ -3282,6 +3369,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             chosen_dec.adapted_first_action.size() == cfg_.action_dim) {
           const bool has_conflict_sig = out.dam_conflict_detected || out.wm_retrieval_conflict ||
                                         out.vsa_retrieval_conflict ||
+                                        mkb::is_blocking_contradiction(out.mkb_contradiction_status) ||
                                         (rres_valid && rres.conflict_detected);
           const bool wm_reliable = world_model_.act_dyn_ready() &&
                                    (world_model_.act_dyn_mse_ema() < 0.025) &&
@@ -3688,9 +3776,31 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     std::uint64_t written_dam_id = 0;
     cls_.learn_experience_ex(input.observation, input.target, eff_lr, cls_rep, step_count_,
                              input.allow_dam_write, &written_dam_id);
-    if (cfg_.enable_mkb_cognitive_coupling && written_dam_id != 0 &&
-        out.active_mkb_concept_id != mkb::kInvalidMkbId) {
-      (void)mkb_store_.link_dam_record(out.active_mkb_concept_id, written_dam_id);
+    if (cfg_.enable_mkb_cognitive_coupling) {
+      out.mkb_flow_trace.outcome_evaluated = true;
+      out.mkb_flow_trace.outcome_mse = pre_mse;
+      out.mkb_flow_trace.reasoning_invoked = out.reasoning_invoked;
+      out.mkb_flow_trace.reasoning_decision =
+          reasoning::abstention_decision_name(out.reasoning_decision);
+      out.mkb_flow_trace.hypothesis_eval_performed = out.reasoning_invoked;
+      out.mkb_flow_trace.hypothesis_confidence = out.reasoning_confidence;
+      if (written_dam_id != 0 && out.active_mkb_concept_id != mkb::kInvalidMkbId) {
+        (void)mkb_store_.link_dam_record(out.active_mkb_concept_id, written_dam_id);
+      }
+      if (input.allow_mkb_online_update && g_mem < 0.7 &&
+          out.active_mkb_concept_id != mkb::kInvalidMkbId &&
+          input.observation.is_finite() && input.target.is_finite()) {
+        std::vector<double> ov(input.observation.data(), input.observation.data() + input.observation.size());
+        std::vector<double> tv(input.target.data(), input.target.data() + input.target.size());
+        const auto ups = mkb::MkbCognitiveEngine::apply_online_update(
+            mkb_store_, out.active_mkb_concept_id, step_count_, 0x5001U, ov, tv, {}, {},
+            std::clamp(std::exp(-1.5 * std::max(0.0, pre_mse)), 0.1, 0.99), 1.0);
+        if (ups.ok) {
+          out.mkb_flow_trace.learning_update_performed = true;
+          out.mkb_flow_trace.learning_deltas =
+              ups.attributes_added + ups.relations_added + (ups.concept_updated ? 1 : 0);
+        }
+      }
     }
 
     // Stage 6.2/6.5: Ingest validated experience into ConsolidationBank with exact DAM/WM/Concept provenance
@@ -4603,44 +4713,51 @@ double RedQueenAgent::consolidate_budgeted(std::size_t max_replays, double lr, d
             rec_copy.reward, rec_copy.dt, lr * 0.25);
         ++wm_replayed;
       }
-      if (cfg_.enable_mkb_cognitive_coupling && !rec_copy.vsa_promoted && rec_copy.has_concept &&
+      if (!rec_copy.vsa_promoted && rec_copy.has_concept &&
           rec_copy.concept_id < concepts_.size() && rec_copy.support_count >= 3 &&
           rec_copy.confidence >= 0.75 && rec_copy.stability_score >= 0.65) {
-        ensure_mkb_schemas_initialized();
-        const auto& cp = concepts_[rec_copy.concept_id];
-        mkb::BinaryConceptId mkb_cid = mkb::kInvalidMkbId;
-        if (const auto* mc = mkb_store_.find_by_prototype(cp.id)) {
-          mkb_cid = mc->concept_id;
-        } else {
-          std::vector<double> obs_v(cp.obs_centroid.data(), cp.obs_centroid.data() + cp.obs_centroid.size());
-          std::vector<double> lat_v(cp.latent_centroid.data(),
-                                    cp.latent_centroid.data() + cp.latent_centroid.size());
-          std::vector<double> tgt_v(cp.expected_target.data(),
-                                    cp.expected_target.data() + cp.expected_target.size());
-          auto cr = mkb_store_.create_or_link_prototype(
-              cp.id, mkb::MkbConceptStore::hash_symbol_key(cp.symbol_name), obs_v, lat_v, tgt_v,
-              cp.radius_ema, step_count_, 0);
-          if (cr.ok()) mkb_cid = cr.value;
-        }
-        if (mkb_cid != mkb::kInvalidMkbId) {
-          std::vector<std::uint64_t> dam_ids;
-          if (rec_copy.dam_record_id != 0) dam_ids.push_back(rec_copy.dam_record_id);
-          if (mkb_store_.record_consolidation_anchor(mkb_cid, rec_copy.confidence,
-                                                     rec_copy.support_count,
-                                                     rec_copy.stability_score, step_count_,
-                                                     dam_ids)
-                  .ok()) {
-            if (mkb_attr_consolidated_stability_ != mkb::kInvalidMkbId) {
-              mkb::AttributeValue av;
-              av.kind = mkb::AttributeValueKind::Boolean;
-              av.bool_val = true;
-              (void)mkb_store_.assert_attribute(mkb_cid, mkb_attr_consolidated_stability_, av,
-                                                mkb::Polarity::Affirmed, rec_copy.confidence,
-                                                step_count_);
-            }
-            cl_bank_.record_symbolic_promotion(idx);
-            ++vsa_promoted;
+        if (cfg_.enable_mkb_cognitive_coupling) {
+          ensure_mkb_schemas_initialized();
+          const auto& cp = concepts_[rec_copy.concept_id];
+          mkb::BinaryConceptId mkb_cid = mkb::kInvalidMkbId;
+          if (const auto* mc = mkb_store_.find_by_prototype(cp.id)) {
+            mkb_cid = mc->concept_id;
+          } else {
+            std::vector<double> obs_v(cp.obs_centroid.data(), cp.obs_centroid.data() + cp.obs_centroid.size());
+            std::vector<double> lat_v(cp.latent_centroid.data(),
+                                      cp.latent_centroid.data() + cp.latent_centroid.size());
+            std::vector<double> tgt_v(cp.expected_target.data(),
+                                      cp.expected_target.data() + cp.expected_target.size());
+            auto cr = mkb_store_.create_or_link_prototype(
+                cp.id, mkb::MkbConceptStore::hash_symbol_key(cp.symbol_name), obs_v, lat_v, tgt_v,
+                cp.radius_ema, step_count_, 0);
+            if (cr.ok()) mkb_cid = cr.value;
           }
+          if (mkb_cid != mkb::kInvalidMkbId) {
+            std::vector<std::uint64_t> dam_ids;
+            if (rec_copy.dam_record_id != 0) dam_ids.push_back(rec_copy.dam_record_id);
+            if (mkb_store_.record_consolidation_anchor(mkb_cid, rec_copy.confidence,
+                                                       rec_copy.support_count,
+                                                       rec_copy.stability_score, step_count_,
+                                                       dam_ids)
+                    .ok()) {
+              if (mkb_attr_consolidated_stability_ != mkb::kInvalidMkbId) {
+                mkb::AttributeValue av;
+                av.kind = mkb::AttributeValueKind::Boolean;
+                av.bool_val = true;
+                (void)mkb_store_.assert_attribute(mkb_cid, mkb_attr_consolidated_stability_, av,
+                                                  mkb::Polarity::Affirmed, rec_copy.confidence,
+                                                  step_count_);
+              }
+              cl_bank_.record_symbolic_promotion(idx);
+              ++vsa_promoted;
+            }
+          }
+        } else {
+          // Phase 1.1.2 (Task A): Restore legacy symbolic promotion when MKB coupling is OFF
+          // without mutating or coupling the MKB store.
+          cl_bank_.record_symbolic_promotion(idx);
+          ++vsa_promoted;
         }
       }
     }
@@ -6061,22 +6178,62 @@ reasoning::ReasoningResult RedQueenAgent::reason_about(
       q.world_model_ref = "world_model_step_" + std::to_string(step_count_);
     }
 
-    reasoning::ReasoningResult res = hyp_engine_.reason(q);
-
-    // Phase 1 (MKB): Reflect explicit binary MKB attribute/relation contradictions into HypothesisEngine abstention
+    // Phase 1.1.3 (MKB): Feed native MKB directed relations into HypothesisEngine query
     if (cfg_.enable_mkb_cognitive_coupling &&
         observation.size() == cfg_.obs_dim && observation.is_finite() &&
         !mkb_store_.concepts().empty()) {
       const std::vector<double> obs_vec_q(observation.data(), observation.data() + observation.size());
       const auto mg = mkb_gate_.evaluate_observation(mkb_store_, obs_vec_q, 0, false);
-      if (mg.matched && mg.state == mkb::EpistemicState::Contradictory &&
-          hyp_engine_.config().enable_abstention) {
+      if (mg.matched) {
+        const auto relq = mkb::MkbCognitiveEngine::query_relations(
+            mkb_store_, mg.concept_id, mkb::kInvalidMkbId, false);
+        for (const auto& rr : relq.outgoing) {
+          reasoning::RelationalLink lnk;
+          lnk.subject = mkb::format_binary_identity(rr.source_concept_id);
+          lnk.relation = mkb::format_binary_identity(rr.relation_type_id);
+          lnk.object = mkb::format_binary_identity(rr.target_concept_id);
+          lnk.confidence = rr.confidence;
+          lnk.source_id = "mkb_rel_" + std::to_string(rr.relation_id);
+          lnk.has_conflict = rr.has_conflict && !rr.resolved;
+          q.relational_links.push_back(std::move(lnk));
+        }
+      }
+    }
+
+    reasoning::ReasoningResult res = hyp_engine_.reason(q);
+
+    // Phase 1/1.1.2 (MKB): Reflect explicit binary MKB contradiction status into HypothesisEngine abstention
+    if (cfg_.enable_mkb_cognitive_coupling &&
+        observation.size() == cfg_.obs_dim && observation.is_finite() &&
+        !mkb_store_.concepts().empty()) {
+      const std::vector<double> obs_vec_q(observation.data(), observation.data() + observation.size());
+      const auto mg = mkb_gate_.evaluate_observation(mkb_store_, obs_vec_q, 0, false);
+      res.contradiction_status_code = static_cast<std::uint8_t>(mg.contradiction_status);
+      if (mg.invalid_input || mg.contradiction_status == mkb::ContradictionStatus::InvalidEvidence) {
+        res.invalid_evidence_detected = true;
+        if (hyp_engine_.config().enable_abstention) {
+          res.decision = reasoning::AbstentionDecision::Abstain;
+          res.rationale = "mkb_invalid_evidence";
+          res.uncertainty.knowledge_state = "InvalidEvidence";
+          res.calibrated_confidence = std::min(res.calibrated_confidence, 0.10);
+          res.epistemic_uncertainty = 1.0;
+          res.uncertainty.epistemic_uncertainty = 1.0;
+        }
+      } else if (mg.matched &&
+                 (mkb::is_blocking_contradiction(mg.contradiction_status) ||
+                  mg.state == mkb::EpistemicState::Contradictory) &&
+                 hyp_engine_.config().enable_abstention) {
         res.decision = reasoning::AbstentionDecision::ContradictoryEvidence;
         res.conflict_detected = true;
-        res.rationale = "mkb_binary_concept_conflict";
+        res.rationale = std::string("mkb_binary_concept_conflict:") +
+                        mkb::contradiction_status_name(mg.contradiction_status);
         res.uncertainty.knowledge_state = "ContradictoryEvidence";
         res.calibrated_confidence = std::min(res.calibrated_confidence, 0.20);
         res.uncertainty.hypothesis_confidence = res.calibrated_confidence;
+        res.epistemic_uncertainty = std::max(res.epistemic_uncertainty, mg.unified_uncertainty);
+        res.uncertainty.epistemic_uncertainty = res.epistemic_uncertainty;
+      } else if (mg.matched && mg.contradiction_status == mkb::ContradictionStatus::Weak) {
+        // Weak dissent raises uncertainty mildly without forcing hard contradiction abstention.
         res.epistemic_uncertainty = std::max(res.epistemic_uncertainty, mg.unified_uncertainty);
         res.uncertainty.epistemic_uncertainty = res.epistemic_uncertainty;
       }
@@ -6239,6 +6396,32 @@ mkb::MkbResult<mkb::BinaryConceptId> RedQueenAgent::ingest_perception_concept(
                                                      "failed to ingest perception concept");
   }
   return mkb::MkbResult<mkb::BinaryConceptId>::success(sum.concept_id);
+}
+
+mkb::UnifiedMkbConceptView RedQueenAgent::inspect_mkb_concept(mkb::BinaryConceptId cid) const {
+  return mkb::MkbCognitiveEngine::build_unified_view(mkb_store_, &mkb_lexical_decoder_, cid);
+}
+
+mkb::MkbAttributeQueryResult RedQueenAgent::query_mkb_attributes(
+    mkb::BinaryConceptId cid,
+    const std::vector<mkb::BinaryAttributeId>& attr_ids) const {
+  return mkb::MkbCognitiveEngine::query_attributes(mkb_store_, cid, attr_ids);
+}
+
+mkb::MkbRelationQueryResult RedQueenAgent::query_mkb_relations(
+    mkb::BinaryConceptId cid,
+    mkb::BinaryRelationTypeId rel_type,
+    bool include_incoming) const {
+  return mkb::MkbCognitiveEngine::query_relations(mkb_store_, cid, rel_type, include_incoming);
+}
+
+mkb::MkbMultiHopResult RedQueenAgent::reason_mkb_multihop(
+    mkb::BinaryConceptId start_concept,
+    mkb::BinaryConceptId goal_concept,
+    mkb::BinaryRelationTypeId target_rel_type,
+    std::size_t max_depth) const {
+  return mkb::MkbCognitiveEngine::reason_multihop(
+      mkb_store_, start_concept, goal_concept, target_rel_type, max_depth, 64, 0.25);
 }
 
 }  // namespace redqueen::engine

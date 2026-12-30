@@ -310,6 +310,8 @@ struct ReasoningResult {
 
   bool ambiguity_detected = false;
   bool conflict_detected = false;
+  bool invalid_evidence_detected = false;
+  std::uint8_t contradiction_status_code = 0;
   bool noise_suspected = false;
   bool insufficient_evidence = true;
   bool ood_detected = false;

@@ -1,6 +1,6 @@
 # Red Queen Unified Cognitive Architecture (RQ-UCA) — Implementation Roadmap
 
-**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)** → **Phase 1 / 1.1 (`PARTIAL` under Phase 1.1.1 audit — `f81cfe23338946a55aec654ba245ccb26332823269ff022e530bea5428d516fc`; Phase 1.1.1 lab FP `10136369f0d329d5edcf4771520688452c0cb204f20154457102487efb965902`)**  
+**Baseline History:** Stage 6.5 (`PARTIAL` — `9ea698c3c45ec35ecd5688765adda0ba9753c3b8f1cc4d6ad975e30f01d1121f`) → **Phase 0 (`COMPLETE` — `7eb49d393975723b7de00c01cb472bb4170e8eeacc08ce2ce8659349b276d9c9`)** → **Phase 1 / 1.1 / 1.1.1 (`PARTIAL` — `f81cfe23...`)** → **Phase 1.1.2–1.1.5 (`7af4c825b1e714678c4af03bb0dd9cca0abc550f84ad0285617354cfd22cfb35`, `124` files; Phases 1.1.2–1.1.5 `COMPLETE`, overall Phase 0 archived binary parity `BLOCKED`)**  
 **Principle:** Strictly ordered bottom-up engineering. **No Perception, Language, or Autonomy daemon layers may bypass or wrap a broken Cognitive Core.**
 
 ---
@@ -21,24 +21,23 @@
    - *Result:* Stage 6.5 `E-9`: `Full=0.950` main (`d_dg=+0.988059`), `0.900` held-out (`d_dg=+1.243818`) vs `NoCross/NoFB 0.600 / 0.200`. *(Carry-over note: 1-step actuator delay and secondary 44-step fixed-goal stress test `dist_gain` remain open research items.)*
 4. **`P0.4` Improve `N-5` Held-Out Self-Correction & Continual Retention (`CL-6.5`) — `DONE` (`P0_4_CONTINUAL_LEARNING_STABILITY.md`):**
    - *Target:* `red_queen_agent.cpp` (EMA freeze gating, `hyp_d_start` multi-dim unmasking, scope separation, contradiction-aware LR/replay gating)
-   - *Result:* `N-5 E2` (`main=1.000`, `abl=0.100`, `heldout=0.833677`); `CL-6.5` mean `forgetting=0.018576` (`6/6` `SelectivePriority > NoReplay`), `provenance_exact_match_rate=1.000000`; parametric-only CL `0.684 vs 0.574` (`fgt 0.163 vs 0.246`).
+   - *Result:* `N-5 E2` (`main=1.000`, `abl=0.100`, `heldout=0.833677`); `CL-6.5` mean `forgetting=0.018576` (`6/6` `SelectivePriority > NoReplay`), `provenance_exact_match_rate=1.000000`; parametric-only CL `0.684499 vs 0.574349` (`fgt 0.163405 vs 0.246461`).
 
 ---
 
-## Phase 1 / 1.1 / 1.1.1 — Complete Binary Concept Memory (MKB) (`PARTIAL` — see `docs/phase1_1_1/README.md`)
+## Phase 1 / 1.1 / 1.1.2–1.1.5 — Complete Binary Concept Memory (MKB) (`PARTIAL` due to missing archived Phase 0 binaries; Phases 1.1.2–1.1.5 `COMPLETE`)
 
-1. **`P1.1` Binary Codec, Identity & Provenance-Locked Store — `PARTIAL` (`MKB_INTEGRATION_ISOLATION_REPORT.md`, `docs/phase1_1_1/phase0_vs_phase1_1_off_parity_report.md`):**
-   - Built `src/mkb/*` with LEB128/CRC32C/SHA-256 framing, 4 reversible character encodings, arbitrary-precision binary numbers, explicit `enable_mkb_cognitive_coupling = false` flag, `g_mem < 0.7` gate parity, and bidirectional VSA ↔ MKB conflict sync (`0` collisions across 2,000 tagged IDs).
-   - **Phase 1.1.1 Audit Findings:** Archived Phase 0 source/binary parity is **`BLOCKED`**; `red_queen_agent.cpp:4606` unintentionally silences `cl_bank_.record_symbolic_promotion(idx)` in OFF mode (`P0_4.SelectivePriority` `0.684499/0.163405` → `0.685488/0.173379`); MKB OFF is **not** zero-allocation (`>= 1,025 B` embedded member `sizeof`, `648 B` empty store RAM); `update_prototype_state()` lacks `std::isfinite` (`NaN`) validation.
-2. **`P1.2` Text-Free `SemanticDecoder` & Reversible `LexicalDecoder` — `DONE` (API scope):**
-   - Decoupled semantic decoding from surface strings (`lexical_off_semantic_intact = true`).
-3. **`P1.3` Multi-Hop Composition Rules & Zero-Leakage Generalization — `PARTIAL` (`docs/phase1_1_1/compositional_generalization_report.md`):**
-   - `C1` (pre-registered rule, unseen concept pairs): `1.000` acc vs `0.000` memorization baseline.
-   - `C2` (unregistered composition-rule discovery): **native MKB `FAIL / NOT IMPLEMENTED` (`0.000` recall)**; external 2-hop induction harness achieves `F1=1.000` on 2-hop (`0.000` decoy FP) but `0.000` recall on 3-hop.
-4. **`P1.4` Unified MKB Boundary Gate & Causal Coupling — `PARTIAL` (`docs/phase1_1_1/mkb_causal_reasoning_validation.md`, `scalar_hardening_investigation.md`):**
-   - Native `deliberate_step()` MKB fallback is causally proven (`mse`: intact `0.000406` vs neutral `0.207302` vs wrong `0.795478`, `d=367.32`); `reason_about()` MKB contradiction abstention passes `5/5`.
-   - **Open defects:** `MKB Contradictory -> skill_gate` blocks `0/5` (`mg.unified_uncertainty=0.635 < 0.72` threshold); attributes/relations/multi-hop/composition are not yet natively wired inside `deliberate_step()`; `scalar_stage6_1_hardening` `LRS-3` remains `FAIL` (`283,440 > 262,144 B`, proven 1-ULP extra `HypothesisEntry` `9` vs `8`, zero leak, threshold untouched).
-- *Historical Phase 1.1 Report:* `PHASE_1_1_FINAL_REPORT.md` preserved unmodified; **authoritative status under Phase 1.1.1 Definition of Done is `PARTIAL`**.
+1. **`P1.1.2` Legacy Behavior, Contradiction Safety & Numerical Integrity — `DONE` (`docs/phase1_1_2/`):**
+   - Restored `cl_bank_.record_symbolic_promotion(idx)` in OFF mode (`phase0_validation_lab` exact 6-digit match `0.684499 / 0.163405`), added explicit `ContradictionStatus` gating across MKB/`SkillGate`/`HypothesisEngine`/`deliberate_step()`, and added `std::isfinite`/overflow-safe/underflow-safe validation (`test_phase1_1_2_safety`: `55/55 PASS`, AVX2/ASan/UBSan/LSan).
+   - *Open blocker:* Direct rebuilt-vs-archived Phase 0 binary bit comparison remains `BLOCKED` (no git repo or archived Phase 0 source/binaries on disk).
+2. **`P1.1.3` Native MKB Cognitive Integration — `DONE` (`docs/phase1_1_3/`):**
+   - Added `MkbCognitiveEngine` (`UnifiedMkbConceptView`, attribute/relation retrieval, bounded multi-hop with cycle/conflict/uncertainty handling, `MkbInformationFlowTrace`) natively wired into `deliberate_step()` with `g_mem < 0.7` plateau guard (`phase1_1_3_integration_lab`: `Arm D flow=3/3 blk=3/3 mh=3/3`, causal substitutions `true=0.163670` vs `wrong=0.247661`).
+3. **`P1.1.4` Native Composition Rule Discovery (`C1` vs `C2`) — `DONE` (`docs/phase1_1_4/`):**
+   - Added `MkbRuleDiscoveryEngine` (`src/mkb/mkb_rule_discovery.cpp`) with evidence hierarchy (`Correlation` → `Association` → `Temporal` → `CausalEvidence` → `Compositional`), lifecycle/revision audit, provenance, lift/base-rate spurious control, and shift-epoch segmentation (`phase1_1_4_discovery_lab`: `C1=1.0`, `C2_pair=1.0`, `C2_rel=1.0`, `C2_xdom=1.0`, `recall=1.0`, `d1–d4=1.0`, `shift=YES`, negative control `FDR=0.0000` (`0/56`)).
+4. **`P1.1.5` Cross-Backend Stability (`LRS-3` Fix & Parity) — `DONE` (`docs/phase1_1_5/`):**
+   - Aligned Scalar `#else` reduction tree in `src/math/linalg.cpp` (`dot`, `l2_norm`, `cosine_similarity`) to the exact 4-lane AVX2 reduction tree (threshold `262,144 B` untouched).
+   - `test_stage6_1_hardening`: AVX2 `24/24 PASS` (`251,120 B`) == Scalar `24/24 PASS` (`251,120 B`), `diff` = `0 bytes`, ASan `24/24 PASS`. `phase1_1_5_backend_parity_lab` bitwise identical across AVX2, Scalar, and Debug.
+- *Historical reports (`PHASE_1_1_FINAL_REPORT.md`, `docs/phase1_1_1/*`) preserved unmodified.*
 
 ---
 

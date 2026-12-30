@@ -1,0 +1,5 @@
+[P0.3 E-9 Stage6.5] Main d_dg(Full,NoFB)=0.988059 d_dg(Full,NoCross)=0.988059 d_oi(Full,NoCross)=1.348904 | HeldOut d_dg(Full,NoCross)=1.243818 d_oi(Full,NoCross)=1.452912
+[P0.3 E-9 Stress44] Main d(Full,NoFeedback)=0.126798 d(Full,NoCross)=0.106488 imp_d(Full,NoCross)=1.079063 HeldOut d(Full,NoCross)=0.094192
+[P0.4 Parametric-Only CL] Selective ret=0.684499 fgt=0.163405 | NoReplay ret=0.574349 fgt=0.246461
+[X4] dA_acc=0.982032 dB_acc=0.914470
+Phase 0 validation lab finished in 228832.929097 ms (outputs in redqueen/logs/phase0)

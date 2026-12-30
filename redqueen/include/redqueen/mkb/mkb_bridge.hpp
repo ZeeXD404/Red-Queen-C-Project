@@ -24,6 +24,9 @@ struct MkbGateEvaluation {
   bool should_abstain = true;
   bool requires_more_info = false;
   bool has_conflict = false;
+  bool invalid_input = false;
+  ContradictionStatus contradiction_status = ContradictionStatus::None;
+  ContradictionSummary contradiction{};
 };
 
 struct MkbGateConfig {

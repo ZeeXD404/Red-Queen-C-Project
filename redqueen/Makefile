@@ -115,12 +115,15 @@ CORE_SRCS := \
 	src/mkb/mkb_concept_store.cpp \
 	src/mkb/mkb_decoders.cpp \
 	src/mkb/mkb_bridge.cpp \
+	src/mkb/mkb_cognitive_engine.cpp \
+	src/mkb/mkb_rule_discovery.cpp \
 	src/mkb/mkb_efficiency.cpp \
 	src/math/linalg.cpp
 
 STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 SAN_TEST_SRCS := \
+	tests/test_phase1_1_2_safety.cpp \
 	tests/test_phase1_mkb.cpp \
 	tests/test_phase0_p0_closure.cpp \
 	tests/test_stage6_5_validation.cpp \
@@ -155,7 +158,8 @@ SCALAR_TEST_NAMES := \
 	test_stage6_4_2_1_validity \
 	test_stage6_5_validation \
 	test_phase0_p0_closure \
-	test_phase1_mkb
+	test_phase1_mkb \
+	test_phase1_1_2_safety
 
 REL_TEST_NAMES := \
 	test_stage1_math \
@@ -183,7 +187,8 @@ REL_TEST_NAMES := \
 	test_stage6_4_2_1_validity \
 	test_stage6_5_validation \
 	test_phase0_p0_closure \
-	test_phase1_mkb
+	test_phase1_mkb \
+	test_phase1_1_2_safety
 
 EXP_NAMES := \
 	red_queen_lab \
@@ -203,7 +208,10 @@ EXP_NAMES := \
 	stage6_5_cognitive_validation_lab \
 	phase0_validation_lab \
 	phase1_mkb_validation_lab \
-	phase1_1_1_causal_lab
+	phase1_1_1_causal_lab \
+	phase1_1_3_integration_lab \
+	phase1_1_4_discovery_lab \
+	phase1_1_5_backend_parity_lab
 
 # Object lists
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(REL_OBJ_DIR)/%.o,$(STAGE1_CORE_SRCS))
@@ -414,6 +422,22 @@ $(SCALAR_BIN_DIR)/test_stage1_math: $(SCALAR_OBJ_DIR)/tests/test_stage1_math.o $
 $(SCALAR_BIN_DIR)/test_%: $(SCALAR_OBJ_DIR)/tests/test_%.o $(SCALAR_CORE_OBJS) $(SCALAR_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CXX) $(SCALAR_CXXFLAGS) $< $(SCALAR_CORE_OBJS) -o $@ $(SCALAR_LDFLAGS)
+
+$(SCALAR_OBJ_DIR)/experiments/%.o: experiments/%.cpp $(SCALAR_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SCALAR_CXXFLAGS) -c $< -o $@
+
+$(SCALAR_BIN_DIR)/phase1_1_5_backend_parity_lab: $(SCALAR_OBJ_DIR)/experiments/phase1_1_5_backend_parity_lab.o $(SCALAR_CORE_OBJS) $(SCALAR_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SCALAR_CXXFLAGS) $< $(SCALAR_CORE_OBJS) -o $@ $(SCALAR_LDFLAGS)
+
+$(DEBUG_OBJ_DIR)/experiments/%.o: experiments/%.cpp $(DEBUG_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEBUG_CXXFLAGS) -c $< -o $@
+
+$(DEBUG_BIN_DIR)/phase1_1_5_backend_parity_lab: $(DEBUG_OBJ_DIR)/experiments/phase1_1_5_backend_parity_lab.o $(DEBUG_CORE_OBJS) $(DEBUG_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(DEBUG_CXXFLAGS) $< $(DEBUG_CORE_OBJS) -o $@ $(DEBUG_LDFLAGS)
 
 $(BIN_DIR)/test_%_scalar: $(SCALAR_BIN_DIR)/test_%
 	@mkdir -p $(dir $@)

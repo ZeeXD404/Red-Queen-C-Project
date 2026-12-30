@@ -1,0 +1,18 @@
+{
+  "phase": "1.1.4",
+  "seeds": [11, 22, 33, 44, 55],
+  "baselines": {
+    "memorization": {"c1_acc": 0.0, "c2_heldout_pair_acc": 0.0, "c2_heldout_rel_acc": 0.0, "c2_cross_domain_acc": 0.0, "shift_adapted": false},
+    "simple_association": {"negative_control_temporal_fdr": 1.000000},
+    "fixed_rule": {"c1_acc": 1.000000, "c2_heldout_pair_acc": 1.000000, "c2_heldout_rel_acc": 0.000000, "c2_cross_domain_acc": 1.000000, "rules_discovered_recall": 0.000000, "shift_adapted": false},
+    "mkb_no_discovery": {"c1_acc": 0.000000, "c2_heldout_pair_acc": 0.000000, "c2_heldout_rel_acc": 0.000000, "c2_cross_domain_acc": 0.000000, "rules_discovered_recall": 0.000000, "shift_adapted": false},
+    "mkb_full_discovery": {"c1_acc": 1.000000, "c2_heldout_pair_acc": 1.000000, "c2_heldout_rel_acc": 1.000000, "c2_cross_domain_acc": 1.000000, "rules_discovered_recall": 1.000000, "depth_1_acc": 1.000000, "depth_2_acc": 1.000000, "depth_3_acc": 1.000000, "depth_4_acc": 1.000000, "shift_adapted": true, "old_rule_uninstalled": true, "new_rule_installed": true, "overall_negative_control_fdr": 0.000000}
+  },
+  "negative_controls": [
+    {"name": "random_noise", "candidates": 51, "promoted": 0, "rejected": 16, "fdr": 0.000000},
+    {"name": "spurious_correlation", "candidates": 2, "promoted": 0, "rejected": 2, "fdr": 0.000000},
+    {"name": "misleading_temporal", "candidates": 1, "promoted": 0, "rejected": 1, "fdr": 0.000000},
+    {"name": "contradictory_evidence", "candidates": 1, "promoted": 0, "rejected": 1, "fdr": 0.000000},
+    {"name": "insufficient_sample_diversity", "candidates": 1, "promoted": 0, "rejected": 1, "fdr": 0.000000}
+  ]
+}

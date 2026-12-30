@@ -1,0 +1,32 @@
+=== RQ-UCA Phase 0 P0.1-P0.4 Closure & Cross-Interaction Tests ===
+[PASS] P0.1_ABA_unlabeled_isolation — a_before=0.846465 a_after=0.929143 b_after=0.970202
+[PASS] P0.1_BA_reverse_order — ba_b=0.877827 ba_a=0.917009
+[PASS] P0.1_domain_id_hard_isolation — qa0=0.898155 qb0=-0.898155
+[PASS] P0.1_same_domain_conflict_triggers_revision — total_revised=1
+[PASS] P0.1_broad_linear_law_heldout — ho_mse=0.096010
+[PASS] P0.2_single_record_abstains — dec=InsufficientEvidence
+[PASS] P0.2_duplicate_source_blocked — indep=1 dup=1
+[PASS] P0.2_self_sup_does_not_inflate — indep=1
+[PASS] P0.2_two_independent_sources_predict — dec=TentativePrediction conf=0.680183
+[PASS] P0.2_angular_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_radial_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_mixed_confidence_abstains — mean_conf=0.625000
+[PASS] P0.2_conflict_abstains — dec=ContradictoryEvidence
+[PASS] P0.2_SELF07_autocorrelation_intact
+[PASS] P0.3_polarity_flip_closed_loop — on=0.979039 off=-0.112952
+[PASS] P0.3_magnitude_scale_closed_loop — gain=0.989925
+[PASS] P0.3_rotated_coupled_actuators — on=0.818715 off=-2.663794
+[PASS] P0.3_noisy_plant_adaptation — gain=0.479750
+[PASS] P0.3_delayed_plant_finite — gain=-2.611647
+[PASS] P0.3_arbitration_CemPlanner — cem_world_model_default
+[PASS] P0.3_arbitration_skill_gate_traceable — skill_gate_selected_no_cem_action
+[PASS] P0.3_arbitration_DeferredScaled — deferred_no_action
+[PASS] P0.4_N5_self_correction_and_frozen_invariance — pass=10/10 froz=1/10 mean_acc=0.712458
+[PASS] P0.4_orthogonal_scopes_and_provenance — scopes=3 acc=(0.999713,0.899464,0.861876) prov=3/3
+[PASS] X1_E11_plus_N8 — a_acc=0.870818
+[PASS] X2_E9_plus_N5 — dist=1.191495 eb=0.699349 ea=0.145036
+[PASS] X3_E9_plus_skill_gate — gain=0.808859 arb=12/12
+[PASS] X4_E11_plus_CL65 — ra=0.864136 rb=0.943885 bank=2
+[PASS] X5_hyp_revision_plus_episodic_evidence — vers=2 rev=1
+[PASS] X6_CL_plus_structural_transfer — ra=0.930874
+Phase 0 Closure Summary: 30 passed, 0 failed.
