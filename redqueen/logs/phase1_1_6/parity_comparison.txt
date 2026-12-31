@@ -1,0 +1,18 @@
+=== POPULATED MKB CROSS-BACKEND PARITY: AVX2 vs SCALAR ===
+active_discovered_rules: avx2=1 scalar=1 equal=True
+agent_decision_digest: avx2='0x11b31ad2da2908a2' scalar='0x11b31ad2da2908a2' equal=True
+agent_prediction_digest: avx2='0xe6db0307ae934e6b' scalar='0xe6db0307ae934e6b' equal=True
+backend_tag: avx2='avx2' scalar='scalar' (expected tag)
+discovery_digest: avx2='0xbd3149003ddecdfa' scalar='0xbd3149003ddecdfa' equal=True
+init_digest: avx2='0xb014eacc32fa8b3a' scalar='0xb014eacc32fa8b3a' equal=True
+input_digest: avx2='0x107b36086cd3b350' scalar='0x107b36086cd3b350' equal=True
+linalg_digest: avx2='0x71dbb2ce69acc86a' scalar='0x71dbb2ce69acc86a' equal=True
+multihop_digest: avx2='0xf59eee035011f8e4' scalar='0xf59eee035011f8e4' equal=True
+populated_concepts: avx2=28 scalar=28 equal=True
+populated_experiences: avx2=34 scalar=34 equal=True
+populated_relations: avx2=26 scalar=26 equal=True
+sample_decisions: len=32 equal=True
+sample_predictions: len=16 exact_equal=True max_abs_diff=0.000000000000e+00
+sample_uncertainties: len=32 exact_equal=True max_abs_diff=0.000000000000e+00
+similarity_digest: avx2='0x45667ad34c137860' scalar='0x45667ad34c137860' equal=True
+OVERALL_PARITY: PASS mismatches=0

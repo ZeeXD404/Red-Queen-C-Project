@@ -1,0 +1,50 @@
+
+=== A1: Conflict Resolution Integrity (CR-1..CR-10) ===
+[PASS] CR-1 Competing targets grouped & excluded prior to resolution (gid=1)
+[PASS] CR-2 3-version conflict selects exactly 1 and rejects 2 (sel=1,rej=2)
+[PASS] CR-3 Rejected versions excluded across all 4 replay modes
+[PASS] CR-4 Legacy mark_conflict_resolved picks single winner & is idempotent (sel=1,rej=1)
+[PASS] CR-5 resolve_conflict_by_group resolves exact member & rejects peers
+[PASS] CR-6 Two distinct DAM keys with cos>0.9999 stay isolated during resolution
+[PASS] CR-7 End-to-end DAM + ConsolidationBank linked resolution updates selected & rejected
+[PASS] CR-8 Provenance history & resolution_reason preserved on both versions
+[PASS] CR-9 Re-resolution flips selected/rejected consistently
+[PASS] CR-10 Non-existent version resolution leaves conflict unresolved safely
+
+=== A2: Experience Identity Integrity (EI-1..EI-10) ===
+[PASS] EI-1 Transitions with different prev_observation stay distinct
+[PASS] EI-2 Transitions with different action stay distinct
+[PASS] EI-3 Transitions with different next_observation stay distinct
+[PASS] EI-4 Transitions with different reward or dt stay distinct
+[PASS] EI-5 Distinct task_domain_id prevents cross-domain merge
+[PASS] EI-6 Supervised, Episodic, and Transition types stay separated
+[PASS] EI-7 Forced hash collision never merges distinct contents
+[PASS] EI-8 True duplicate preserves temporal step_created & provenance_history
+[PASS] EI-9 ResolvedRejected record never merges into active record
+[PASS] EI-10 Invalid NaN/negative-dt/dim-mismatch records cleanly rejected
+
+=== A3: Replay Sampling Integrity (RS-1..RS-10) ===
+[PASS] RS-1 UniformRandom has 0 duplicate indices across 500 batches (dup_batches=0)
+[PASS] RS-2 Oversized batch caps cleanly to eligible count without duplicates
+[PASS] RS-3 SelectivePriority produces 10 unique indices
+[PASS] RS-4 FifoRecency selects oldest 6 unique items in order
+[PASS] RS-5 RecentOnly selects newest 6 unique items
+[PASS] RS-6 NoReplay returns empty batch
+[PASS] RS-7 UniformRandom excludes unresolved (2) and rejected (1) accurately (picked=7)
+[PASS] RS-8 UniformRandom is bit-exact deterministic per seed
+[PASS] RS-9 Chi-squared uniformity passes across 20 seeds x 200 draws (df=9) (chi2=10.23,exp=1600.00)
+[PASS] RS-10 Empty bank and zero batch_size handled cleanly
+
+=== A4: Memory & Benchmark Audit (BA-1..BA-10) ===
+[PASS] BA-1 Historical Stage 6.1/6.2 JSON snapshot preserved untouched
+[PASS] BA-2 Logical capacities strictly bounded across 1k/5k/10k
+[PASS] BA-3 VSA estimated bytes within 4 MiB cap (est=2721048)
+[PASS] BA-4 ConsolidationBank estimated bytes within 8 MiB cap (est=314616)
+[PASS] BA-5 All losses and VSA KB norm remain finite across 10k steps
+[PASS] BA-6 5k->10k AlignedBuffer and allocator growth bounded (<512 KiB) (aligned_d=175104,uord_d=377136)
+[PASS] BA-7 OS VmRSS reported independently from tracked bytes (vmrss_kb=13972)
+[PASS] BA-8 Distinct AlignedBuffer vs glibc mallinfo2 uordblks accounting recorded (aligned=3332800,uord=4521232)
+[PASS] BA-9 Real 64-bit source fingerprint captured (non-placeholder) (hash=3444dbe9765296dc (126 files),bin=c611fbc35661c659)
+[PASS] BA-10 Fresh fingerprinted audit written to stage6_2_repair_memory_audit.json (/app/applet/redqueen/logs/stage6_2_repair_memory_audit.json)
+
+Stage 6.2 Integrity Repair Summary: 40/40 passed, 0 failed.

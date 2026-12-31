@@ -1,0 +1,63 @@
+=== STAGE 1 & 1.1 RELIABILITY REGRESSION SUITE (F-07, F-08, F-14, F-18, Arena, CWD) ===
+[PASS] F07_selfeval_valid_surprise_increases_lr :: state_valid=1 lr=0.100000
+[PASS] F07_selfeval_nan_state_rejects_learning :: state_valid=0 lr=0.000000 consolidate=0
+[PASS] F07_selfeval_state_uncorrupted_after_nan :: mean_err=0.319612
+[PASS] F07_selfeval_inf_state_rejects_learning :: lr=0.000000
+[PASS] F14_l2_norm_1e200_no_overflow :: norm=141421356237309504286701290233099894141680932248190101510907058988138565936675667939540785757348545035907325915536730561285924083019261868209517082736724088726227639366719036082901672081751627792384000.000000
+[PASS] F14_l2_norm_1e-200_no_underflow :: norm=0.000000
+[PASS] F14_cosine_1e200_stable :: cos=1.000000
+[PASS] F14_cosine_1e-200_stable :: cos=1.000000
+[PASS] F14_l2_norm_nan_propagates_nan
+[PASS] F14_cosine_nan_propagates_nan
+[PASS] F14_l2_norm_pinf_is_inf
+[PASS] F14_l2_norm_ninf_is_inf
+[PASS] F14_clip_norm_rejects_nan
+[PASS] F14_clip_norm_rejects_pinf
+[PASS] F14_clip_norm_rejects_ninf
+[PASS] F14_clip_norm_1e200_rescales_cleanly :: clipped_n=5.000000
+[PASS] F07_pc_predict_rejects_nan
+[PASS] F07_pc_infer_rejects_inf
+[PASS] F07_pc_learn_rejects_nan_in
+[PASS] F07_pc_learn_rejects_nan_lr
+[PASS] F07_pc_state_uncorrupted
+[PASS] F07_cfc_step_rejects_nan
+[PASS] F07_cfc_step_rejects_ninf_dt
+[PASS] F07_cfc_learn_rejects_nan
+[PASS] F07_cfc_learn_rejects_inf_lr
+[PASS] F07_cfc_state_uncorrupted
+[PASS] F07_eprop_step_rejects_nan
+[PASS] F07_eprop_learn_rejects_ninf_tgt
+[PASS] F07_eprop_step_and_learn_rejects_nan
+[PASS] F07_eprop_state_uncorrupted
+[PASS] F07_dam_store_rejects_nan_key
+[PASS] F07_dam_store_rejects_inf_surprise
+[PASS] F14_dam_unsigned_timestamp_no_underflow :: kept_high_surprise_k1
+[PASS] F07_dam_recall_rejects_nan_query
+[PASS] F07_wm_write_rejects_nan_vec
+[PASS] F07_wm_write_rejects_nan_gate
+[PASS] F07_wm_query_rejects_nan
+[PASS] F07_wm_state_uncorrupted
+[PASS] F07_adrep_encode_rejects_inf
+[PASS] F07_adrep_adapt_rejects_inf_in
+[PASS] F07_adrep_adapt_rejects_nan_td
+[PASS] F07_adrep_state_uncorrupted
+[PASS] F07_wm_model_observe_init_rejects_nan
+[PASS] F07_wm_model_observe_rejects_inf_act
+[PASS] F07_wm_model_observe_learn_rejects_nan_obs
+[PASS] F07_wm_model_observe_learn_rejects_nan_rew
+[PASS] F07_wm_model_novelty_rejects_nan
+[PASS] F07_wm_model_rollout_rejects_ninf
+[PASS] F07_wm_model_state_uncorrupted
+[PASS] F08_std_vector_not_auto_tracked :: delta=0
+[PASS] F08_aligned_buffer_is_tracked :: delta=8192
+[PASS] F08_aligned_buffer_freed_cleanly
+[PASS] F18_fingerprint_cwd_independent :: from_redqueen=3444dbe9765296dc (126 files) from_parent=3444dbe9765296dc (126 files)
+[PASS] F18_fingerprint_ignores_logs_and_backups :: clean=458fac393407258a (2 files) noisy=458fac393407258a (2 files)
+[PASS] F18_fingerprint_delimiter_prevents_boundary_collision :: h1=e1c50417e1baafa8 (2 files) h2=458fac393407258a (2 files)
+[PASS] F18_fingerprint_outside_repo_returns_unavailable :: from_tmp=unavailable
+[PASS] S1_1_aligned_buffer_mul_overflow_throws_bad_alloc
+[PASS] S1_1_aligned_buffer_pad_overflow_throws_bad_alloc
+[PASS] S1_1_bump_arena_zero_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_non_pow2_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_size_overflow_throws_bad_alloc
+=== SUMMARY: pass=61 fail=0 ===

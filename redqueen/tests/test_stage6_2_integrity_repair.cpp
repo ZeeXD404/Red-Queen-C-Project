@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -79,12 +80,49 @@ ExperienceRecord make_exp(const Vector& obs, const Vector& tgt, std::uint64_t st
   return r;
 }
 
-std::string resolve_logs_path(const std::string& filename) {
-  std::ifstream probe("logs");
-  if (probe.good()) {
-    return "logs/" + filename;
+std::string g_explicit_logs_dir;
+std::string g_explicit_project_root;
+
+std::string resolve_read_logs_path(const std::string& filename) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!g_explicit_logs_dir.empty()) {
+    const fs::path p = fs::path(g_explicit_logs_dir) / filename;
+    if (fs::is_regular_file(p, ec)) return p.generic_string();
   }
-  return "redqueen/logs/" + filename;
+  if (fs::is_regular_file(fs::path("logs") / filename, ec)) {
+    return (fs::path("logs") / filename).generic_string();
+  }
+  if (fs::is_regular_file(fs::path("redqueen/logs") / filename, ec)) {
+    return (fs::path("redqueen/logs") / filename).generic_string();
+  }
+  const fs::path root = core::ExperimentFingerprint::find_project_root();
+  if (!root.empty()) {
+    const fs::path p = root / "logs" / filename;
+    if (fs::is_regular_file(p, ec)) return p.generic_string();
+  }
+  return (fs::path("logs") / filename).generic_string();
+}
+
+std::string resolve_logs_path(const std::string& filename) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  if (!g_explicit_logs_dir.empty()) {
+    fs::create_directories(fs::path(g_explicit_logs_dir), ec);
+    return (fs::path(g_explicit_logs_dir) / filename).generic_string();
+  }
+  if (fs::is_directory("logs", ec)) {
+    return (fs::path("logs") / filename).generic_string();
+  }
+  if (fs::is_directory("redqueen/logs", ec)) {
+    return (fs::path("redqueen/logs") / filename).generic_string();
+  }
+  const fs::path root = core::ExperimentFingerprint::find_project_root();
+  if (!root.empty()) {
+    fs::create_directories(root / "logs", ec);
+    return (root / "logs" / filename).generic_string();
+  }
+  return (fs::path("redqueen/logs") / filename).generic_string();
 }
 
 void test_conflict_resolution_integrity() {
@@ -638,9 +676,9 @@ void test_memory_and_benchmark_audit() {
   // BA-1: Verify historical Stage 6.1 hardening JSON exists and is NOT overwritten
   std::string hist_json;
   {
-    std::ifstream ifs(resolve_logs_path("stage6_1_hardening_results.historical_stage6_2.json"));
+    std::ifstream ifs(resolve_read_logs_path("stage6_1_hardening_results.historical_stage6_2.json"));
     if (!ifs.is_open()) {
-      ifs.open(resolve_logs_path("stage6_1_hardening_results.json"));
+      ifs.open(resolve_read_logs_path("stage6_1_hardening_results.json"));
     }
     std::ostringstream oss;
     oss << ifs.rdbuf();
@@ -869,7 +907,30 @@ void test_memory_and_benchmark_audit() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  namespace fs = std::filesystem;
+  std::string workdir;
+  for (int i = 1; i < argc; ++i) {
+    const std::string arg = argv[i];
+    if (arg == "--project-root" && i + 1 < argc) {
+      g_explicit_project_root = argv[++i];
+      core::ExperimentFingerprint::set_project_root_override(g_explicit_project_root);
+    } else if (arg == "--logs-dir" && i + 1 < argc) {
+      g_explicit_logs_dir = argv[++i];
+    } else if (arg == "--workdir" && i + 1 < argc) {
+      workdir = argv[++i];
+    }
+  }
+  if (!workdir.empty()) {
+    std::error_code ec;
+    fs::current_path(fs::path(workdir), ec);
+  }
+  if (g_explicit_project_root.empty()) {
+    const fs::path detected = core::ExperimentFingerprint::find_project_root(true);
+    if (!detected.empty()) {
+      core::ExperimentFingerprint::set_project_root_override(detected.generic_string());
+    }
+  }
   test_conflict_resolution_integrity();
   test_experience_identity_integrity();
   test_replay_sampling_integrity();

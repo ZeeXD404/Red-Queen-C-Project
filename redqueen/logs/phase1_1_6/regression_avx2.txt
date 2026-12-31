@@ -1,0 +1,711 @@
+=== RUN redqueen/build/bin/test_phase1_mkb ===
+[TEST] Bitstream, LEB128/ZigZag, CRC32C, SHA-256, Snapshot Framing...
+[TEST] Character Encoding (4 schemes), Normalization, Collisions & Words...
+[TEST] Binary Numbers (BigInt, Decimal, Rational, Arithmetic, Dual Representation)...
+[TEST] Concept Identity, Lexical Separation & Text-Free SemanticDecoder...
+[TEST] Directed Relations, Antisymmetry, Multi-Hop & Novel Composition...
+[TEST] Incremental Learning & RedQueenAgent Cognitive Core Integration...
+[TEST] Honest 14-Metric Efficiency Benchmark (Small vs Large)...
+[TEST] Phase 1.1 Legacy Coupling Isolation & g_mem Gate Consistency...
+[TEST] Phase 1.1 Bidirectional Provenance-Locked VSA <-> MKB Conflict Sync...
+[TEST] Phase 1.1 Long-Horizon Memory Plateau (7.5k steps, MKB OFF vs ON)...
+ALL PHASE 1 / 1.1 MKB TESTS PASSED.
+=== RUN redqueen/build/bin/test_phase1_1_2_safety ===
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_store_remains_empty
+[PASS] B.schema_registered
+[PASS] B.rel_type_registered
+[PASS] B1.concept_created
+[PASS] B1.conflict_triggered
+[PASS] B1.status_is_Direct
+[PASS] B1.direct_contradiction_blocks_even_below_072
+[PASS] B2.status_is_Weak
+[PASS] B2.weak_contradiction_not_hard_blocked
+[PASS] B3.status_is_MultiSource_with_provenance
+[PASS] B3.multisource_contradiction_blocks
+[PASS] B4.unresolved_contradiction_defers
+[PASS] B5.resolve_ok
+[PASS] B5.resolved_status_is_None
+[PASS] B5.resolved_approves
+[PASS] B6.insufficient_evidence_distinct
+[PASS] B7.nan_query_flags_InvalidEvidence
+[PASS] B7.invalid_evidence_blocks_skill_gate
+[PASS] B8.irrelevant_contradiction_ignored
+[PASS] B9.relation_conflict_detected_with_provenance
+[PASS] B10.agent_concept_found
+[PASS] B10.reason_about_abstains_on_contradiction
+[PASS] B10.agent_skill_gate_blocks_direct_contradiction
+[PASS] C.valid_proto_created
+[PASS] C.reject_nan_obs
+[PASS] C.reject_posinf_obs
+[PASS] C.reject_neginf_obs
+[PASS] C.reject_nan_target
+[PASS] C.reject_zero_radius
+[PASS] C.reject_negative_radius
+[PASS] C.reject_dim_mismatch
+[PASS] C.previous_valid_state_preserved_verbatim
+[PASS] C.reject_nan_attr_vector
+[PASS] C.reject_nan_confidence
+[PASS] C.reject_gt1_confidence
+[PASS] C.reject_lt0_confidence
+[PASS] C.ingest_rejects_nan
+[PASS] C.ingest_rejects_negative_weight
+[PASS] C.extreme_scale_concepts_created
+[PASS] C.overflow_safe_nearest_1e200
+[PASS] C.underflow_safe_nearest_1e_200
+[PASS] C.zero_norm_query_safe
+[PASS] C.compose_extreme_scale_safe
+SUMMARY passed=55 failed=0 off_sym_promos=1 off_mkb_concepts=0
+=== RUN redqueen/build/bin/test_phase0_p0_closure ===
+=== RQ-UCA Phase 0 P0.1-P0.4 Closure & Cross-Interaction Tests ===
+[PASS] P0.1_ABA_unlabeled_isolation — a_before=0.846465 a_after=0.929143 b_after=0.970202
+[PASS] P0.1_BA_reverse_order — ba_b=0.877827 ba_a=0.917009
+[PASS] P0.1_domain_id_hard_isolation — qa0=0.898155 qb0=-0.898155
+[PASS] P0.1_same_domain_conflict_triggers_revision — total_revised=1
+[PASS] P0.1_broad_linear_law_heldout — ho_mse=0.096010
+[PASS] P0.2_single_record_abstains — dec=InsufficientEvidence
+[PASS] P0.2_duplicate_source_blocked — indep=1 dup=1
+[PASS] P0.2_self_sup_does_not_inflate — indep=1
+[PASS] P0.2_two_independent_sources_predict — dec=TentativePrediction conf=0.680183
+[PASS] P0.2_angular_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_radial_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_mixed_confidence_abstains — mean_conf=0.625000
+[PASS] P0.2_conflict_abstains — dec=ContradictoryEvidence
+[PASS] P0.2_SELF07_autocorrelation_intact
+[PASS] P0.3_polarity_flip_closed_loop — on=0.979039 off=-0.112952
+[PASS] P0.3_magnitude_scale_closed_loop — gain=0.989925
+[PASS] P0.3_rotated_coupled_actuators — on=0.818715 off=-2.663794
+[PASS] P0.3_noisy_plant_adaptation — gain=0.479750
+[PASS] P0.3_delayed_plant_finite — gain=-2.611647
+[PASS] P0.3_arbitration_CemPlanner — cem_world_model_default
+[PASS] P0.3_arbitration_skill_gate_traceable — skill_gate_selected_no_cem_action
+[PASS] P0.3_arbitration_DeferredScaled — deferred_no_action
+[PASS] P0.4_N5_self_correction_and_frozen_invariance — pass=10/10 froz=1/10 mean_acc=0.712458
+[PASS] P0.4_orthogonal_scopes_and_provenance — scopes=3 acc=(0.999713,0.899464,0.861876) prov=3/3
+[PASS] X1_E11_plus_N8 — a_acc=0.870818
+[PASS] X2_E9_plus_N5 — dist=1.191495 eb=0.699349 ea=0.145036
+[PASS] X3_E9_plus_skill_gate — gain=0.808859 arb=12/12
+[PASS] X4_E11_plus_CL65 — ra=0.864136 rb=0.943885 bank=2
+[PASS] X5_hyp_revision_plus_episodic_evidence — vers=2 rev=1
+[PASS] X6_CL_plus_structural_transfer — ra=0.930874
+Phase 0 Closure Summary: 30 passed, 0 failed.
+=== RUN redqueen/build/bin/test_phase1_1_6_closure ===
+[PHASE 1.1.6 CLOSURE TESTS] passed=23 failed=0
+=== RUN redqueen/build/bin/test_stage6_2_integrity_repair ===
+
+=== A1: Conflict Resolution Integrity (CR-1..CR-10) ===
+[PASS] CR-1 Competing targets grouped & excluded prior to resolution (gid=1)
+[PASS] CR-2 3-version conflict selects exactly 1 and rejects 2 (sel=1,rej=2)
+[PASS] CR-3 Rejected versions excluded across all 4 replay modes
+[PASS] CR-4 Legacy mark_conflict_resolved picks single winner & is idempotent (sel=1,rej=1)
+[PASS] CR-5 resolve_conflict_by_group resolves exact member & rejects peers
+[PASS] CR-6 Two distinct DAM keys with cos>0.9999 stay isolated during resolution
+[PASS] CR-7 End-to-end DAM + ConsolidationBank linked resolution updates selected & rejected
+[PASS] CR-8 Provenance history & resolution_reason preserved on both versions
+[PASS] CR-9 Re-resolution flips selected/rejected consistently
+[PASS] CR-10 Non-existent version resolution leaves conflict unresolved safely
+
+=== A2: Experience Identity Integrity (EI-1..EI-10) ===
+[PASS] EI-1 Transitions with different prev_observation stay distinct
+[PASS] EI-2 Transitions with different action stay distinct
+[PASS] EI-3 Transitions with different next_observation stay distinct
+[PASS] EI-4 Transitions with different reward or dt stay distinct
+[PASS] EI-5 Distinct task_domain_id prevents cross-domain merge
+[PASS] EI-6 Supervised, Episodic, and Transition types stay separated
+[PASS] EI-7 Forced hash collision never merges distinct contents
+[PASS] EI-8 True duplicate preserves temporal step_created & provenance_history
+[PASS] EI-9 ResolvedRejected record never merges into active record
+[PASS] EI-10 Invalid NaN/negative-dt/dim-mismatch records cleanly rejected
+
+=== A3: Replay Sampling Integrity (RS-1..RS-10) ===
+[PASS] RS-1 UniformRandom has 0 duplicate indices across 500 batches (dup_batches=0)
+[PASS] RS-2 Oversized batch caps cleanly to eligible count without duplicates
+[PASS] RS-3 SelectivePriority produces 10 unique indices
+[PASS] RS-4 FifoRecency selects oldest 6 unique items in order
+[PASS] RS-5 RecentOnly selects newest 6 unique items
+[PASS] RS-6 NoReplay returns empty batch
+[PASS] RS-7 UniformRandom excludes unresolved (2) and rejected (1) accurately (picked=7)
+[PASS] RS-8 UniformRandom is bit-exact deterministic per seed
+[PASS] RS-9 Chi-squared uniformity passes across 20 seeds x 200 draws (df=9) (chi2=10.23,exp=1600.00)
+[PASS] RS-10 Empty bank and zero batch_size handled cleanly
+
+=== A4: Memory & Benchmark Audit (BA-1..BA-10) ===
+[PASS] BA-1 Historical Stage 6.1/6.2 JSON snapshot preserved untouched
+[PASS] BA-2 Logical capacities strictly bounded across 1k/5k/10k
+[PASS] BA-3 VSA estimated bytes within 4 MiB cap (est=2721048)
+[PASS] BA-4 ConsolidationBank estimated bytes within 8 MiB cap (est=314616)
+[PASS] BA-5 All losses and VSA KB norm remain finite across 10k steps
+[PASS] BA-6 5k->10k AlignedBuffer and allocator growth bounded (<512 KiB) (aligned_d=175104,uord_d=375008)
+[PASS] BA-7 OS VmRSS reported independently from tracked bytes (vmrss_kb=14468)
+[PASS] BA-8 Distinct AlignedBuffer vs glibc mallinfo2 uordblks accounting recorded (aligned=3332800,uord=4518432)
+[PASS] BA-9 Real 64-bit source fingerprint captured (non-placeholder) (hash=7cf820ba523ffb71 (126 files),bin=6238f10bcd3160ff)
+[PASS] BA-10 Fresh fingerprinted audit written to stage6_2_repair_memory_audit.json (/tmp/rq_s62_reg/logs/stage6_2_repair_memory_audit.json)
+
+Stage 6.2 Integrity Repair Summary: 40/40 passed, 0 failed.
+=== RUN build/bin/test_stage6_1_active_memory ===
+Red Queen Stage 6.1 Active Memory & Conflict Resolution Suite
+source_hash=7cf820ba523ffb71 (126 files)
+
+=== Stage 6.1: Working Memory 8 Scenarios ===
+[PASS] WM-1 empty retrieval returns miss
+[PASS] WM-2 relevant keyed retrieval returns exact payload & confidence
+[PASS] WM-3 irrelevant orthogonal query is cleanly rejected
+[PASS] WM-4 high-salience distractor does not override relevant match
+[PASS] WM-5 conflicting identical-key slots with opposing payloads flagged
+[PASS] WM-6 capacity saturation evicts low-salience slots and keeps high-salience slot
+[PASS] WM-7 memory update replaces content, timestamp, and confidence
+[PASS] WM-8 expiry rejects stale context and retrieves fresh context
+[PASS] WM-9 invalid decay and NaN slot inputs throw
+
+=== Stage 6.1: VSA KB 8 Scenarios & SNR/Margin Calibration ===
+[PASS] VSA-1 single fact Clear with high SNR :: sim=1.000000 z=45.254834
+[PASS] VSA-2 repeated fact reinforces support/version/confidence cleanly
+[PASS] VSA-3 same subject with distinct relations resolves independently
+[PASS] VSA-4 same (subj,rel) different object triggers UnresolvedConflict
+[PASS] VSA-5 explicit conflict resolution restores Clear and keeps full fact history
+[PASS] VSA-6 unknown query returns NoMatch without vocab pollution
+[PASS] VSA-7 asymmetric-confidence contradiction still flagged as UnresolvedConflict
+[PASS] VSA-8 equal-weight superposition without metadata flagged Ambiguous/Conflict :: sim1=0.696672 sim2=0.696672 margin=0.000000
+  [CALIB] K=1 acc=1 avg_sim=1 avg_margin=0.966797 avg_z=45.2548 avg_conf=0.9
+  [CALIB] K=5 acc=1 avg_sim=0.435711 avg_margin=0.399222 avg_z=19.718 avg_conf=0.883269
+  [CALIB] K=10 acc=1 avg_sim=0.313779 avg_margin=0.270829 avg_z=14.2 avg_conf=0.885582
+  [CALIB] K=20 acc=1 avg_sim=0.228756 avg_margin=0.178808 avg_z=10.3523 avg_conf=0.875609
+[PASS] VSA-9 calibration sweep K={1,5,10,20} achieves 100% Clear top-1
+
+=== Stage 6.1: DAM energy() & log_abs_energy() Numerical Stability ===
+[PASS] DAM-E0 empty memory energy=0 and log_abs_energy=-inf
+[PASS] DAM-E1 normal overlap matches exact -(1/p)*o^p :: rel_err=0.000000
+[PASS] DAM-E2 tiny overlap 1e-10 preserves exact -1.25e-81 energy & log_abs_energy :: e=-0.000000 log=-186.286249
+[PASS] DAM-E3 extreme overlap 1e-100 preserves exact log_abs_energy ordering
+[PASS] DAM-E4 huge overlap 1e100 gives finite log_abs_energy and -DBL_MAX energy (no NaN/Inf)
+[PASS] DAM-E5 zero & negative overlaps give 0.0 energy and -inf log_abs_energy
+[PASS] DAM-E6 NaN query rejected in energy()
+
+=== Stage 6.1: Causal Verification Experiments (C2, C4, C5, C6, C7) ===
+[PASS] C4 WM causal read-back (normal vs corrupt relevant vs corrupt irrelevant + conflict) :: norm_mse=0.212888 corrupt_mse=2.893844 rel_delta=2.483292 irr_delta=0.000000
+[PASS] C5 VSA KB causal integration (normal vs removed vs 10 irrelevant facts) :: norm_mse=1.020805 rem_mse=3.114524 delta=1.508451 irr_delta=0.009420
+[PASS] C2 DAM conflict detection, versioning & explicit resolution :: prec=1.000000 rec=1.000000 fpr=0.000000
+[PASS] C6 VSA conflict blocks blind bias then steers accurately post-resolution :: post_mse=1.617131 wrong_mse=3.579127
+[PASS] C7 end-to-end integration + full diagnostic trace + zero OFF/TRACE divergence :: diag_ok=5/5 zero_div=5/5
+
+Summary: 30 passed, 0 failed.
+=== RUN build/bin/test_stage6_1_hardening ===
+
+=== Stage 6.1 Hardening A1: DAM Version Retention (DAM-R1..DAM-R10) ===
+[PASS] DAM-R1 duplicate observation reinforces without version bloat
+[PASS] DAM-R2 distinct roles Current / ConflictCandidate / Historical track resolution cleanly
+[PASS] DAM-R3 >16 unresolved conflicts reject excess explicitly without silent erasure :: retained=16 rejected=8
+[PASS] DAM-R4 evicts oldest unprotected Historical version before rejecting new conflict
+[PASS] DAM-R5 UpdateIfHigherSurprise updates Current while keeping prior version protected
+[PASS] DAM-R6 CompactLowestPriorityCandidate evicts lowest-priority candidate cleanly
+[PASS] DAM-R7 pattern eviction protects unresolved conflicts and rejects when pattern cap full
+[PASS] DAM-R8 conservation law (retained+evicted+rejected==seen) holds across 2000 updates
+[PASS] DAM-R9 resolved multi-thousand update stream bounds history cleanly via Historical pruning
+[PASS] DAM-R10 deterministic version retention and conflict state across identical runs :: 3:18:50:2:30:3|6:11:0:CONFLICT_UNRESOLVED|6:9:2:CONFLICT_UNRESOLVED|6:10:0:CONFLICT_UNRESOLVED
+
+=== Stage 6.1 Hardening A2: VSA Capacity & Incremental KB (VSA-C1..VSA-C10) ===
+[PASS] VSA-C1 max_facts=16 strictly enforced across 100 writes
+[PASS] VSA-C2 max_memory_bytes=1MB bounds facts and orphaned symbol vectors :: bytes=1013592 facts=19 vocab=39
+[PASS] VSA-C3 2,500 writes stay bounded at 256 facts via O(D) incremental updates :: facts=256 inc_ops=4744
+[PASS] VSA-C4 frequently-retrieved verified older fact survives eviction of newer low-conf distractors
+[PASS] VSA-C5 protected unresolved conflicts & critical facts never auto-evicted; overflow rejected
+[PASS] VSA-C6 pure O(D) incremental KB matches full rebuild within <1e-10 L2 :: l2_err=0.000000
+[PASS] VSA-C7 reinforcement succeeds at strict max_facts=2 while new fact rejects cleanly
+[PASS] VSA-C8 diagnostic events vsa.fact_evicted & vsa.capacity_rejected emitted
+[PASS] VSA-C9 6/6 protected surviving facts Clear while evicted temp_0 returns NoMatch
+[PASS] VSA-C10 exact determinism between OFF and TRACE modes :: 10:19:6:15:121432|-0.00176777|-0.0353553|-0.0388909|0.0494975|-0.0159099|-0.111369|-0.022981|0.0636396
+
+=== Stage 6.1 Hardening A3: Long-Running Memory Stability (1k / 5k / 10k steps) ===
+[PASS] LRS-1 1,000-step horizon stable, bounded, finite, 100% anchor retrieval
+[PASS] LRS-2 5,000-step horizon stable, bounded, finite, 100% anchor retrieval
+[PASS] LRS-3 10,000-step multi-seed horizon shows bounded AlignedBuffer+STL uordblks & zero norm explosion :: aligned_delta_5k_10k=150528 heap_uordblks_delta=251120 fordblks=3198032
+[PASS] LRS-4 10,000-step horizon bit-identical across same-seed replays :: 64:64:874:3214:605:6.30678
+
+Summary: 24 passed, 0 failed.
+=== RUN build/bin/test_stage6_2_continual_learning ===
+=== RED QUEEN STAGE 6.2 CONTINUAL LEARNING & MEMORY CONSOLIDATION TESTS ===
+
+--- CL-1: Overlapping Sequential Tasks (Exp A1b, 3 seeds) ---
+[PASS] CL-1: Overlapping task retention beats NoReplay+NoEWC (stab: A=0.0436->0.7479 B=0.2101 forg=0.7044 | no_replay_no_ewc: A=0.0554->0.9477 B=0.0910 forg=0.8923)
+
+--- CL-2: Collinear Scaled Shifts (Exp A3: 0, +8, +16) ---
+[PASS] CL-2a: DAM radial shell disambiguation separates collinear keys (0, +8, +16) (mse=0.000000,0.000000,0.000636)
+[PASS] CL-2b: Agent collinear shift sequence avoids baseline explosion (127.4) (e0=0.0009 e8=0.1536 e16=0.0005 mean=0.0516)
+
+--- CL-3: Disjoint 4-Task Sequence A->B->C->D (3 seeds) ---
+[PASS] CL-3: 4-task continual sequence reduces forgetting & final MSE (stab: forg=0.0257 final_mse=0.0510 | no_replay_no_ewc: forg=0.0292 final_mse=0.0547)
+
+--- CL-4: Contradictory Conflict Deferral & Explicit Resolution ---
+[PASS] CL-4a: Contradictory target (A -> -A) flagged & excluded from replay (deferred=1 unresolved=2)
+[PASS] CL-4b: Explicit DAM conflict resolution unblocks continual bank state (dam_versions=2 unresolved_after=0)
+
+--- CL-5: Replay Strategy & EWC Ablation Matrix ---
+   SelectivePriority | EWC=ON  | A_after=0.7479 B_after=0.2101 forg=0.7044 mean=0.479
+   SelectivePriority | EWC=OFF | A_after=0.7489 B_after=0.21 forg=0.7054 mean=0.4794
+       UniformRandom | EWC=ON  | A_after=0.7363 B_after=0.202 forg=0.6932 mean=0.4692
+       UniformRandom | EWC=OFF | A_after=0.7357 B_after=0.1991 forg=0.6926 mean=0.4674
+         FifoRecency | EWC=ON  | A_after=0.7172 B_after=0.246 forg=0.6675 mean=0.4816
+         FifoRecency | EWC=OFF | A_after=0.7179 B_after=0.2452 forg=0.6682 mean=0.4816
+          RecentOnly | EWC=ON  | A_after=1.011 B_after=0.07887 forg=0.9667 mean=0.5451
+          RecentOnly | EWC=OFF | A_after=1.011 B_after=0.07937 forg=0.9668 mean=0.5454
+            NoReplay | EWC=ON  | A_after=0.9491 B_after=0.09119 forg=0.8937 mean=0.5201
+            NoReplay | EWC=OFF | A_after=0.9477 B_after=0.09104 forg=0.8923 mean=0.5194
+[PASS] CL-5a: SelectivePriority replay outperforms NoReplay (with EWC ON) (sel=0.479018 no_replay=0.520119)
+[PASS] CL-5b: EWC ON/OFF ablation executed cleanly across all seeds (ewc_on_forg=0.704379 ewc_off_forg=0.705355)
+
+--- CL-6: Subsystem Consolidation Hooks ---
+[PASS] CL-6a: PredictiveCodingNetwork EWC + structural_reorganize() stays aligned & finite (imp=0.150200 hidden=16)
+[PASS] CL-6b: CfC replay preserves live hidden state identically under irregular dt (drift=0.000000)
+[PASS] CL-6c: ALIF e-prop replay, EWC importance & pruning protection active (imp=4.996664 active_syn=232)
+[PASS] CL-6d: WorldModel transition replay does not corrupt live latent state or topology (drift=0.000000 nodes=1)
+
+--- CL-7: Cross-Subsystem Routing & VSA Promotion ---
+[PASS] CL-7: Cross-subsystem routing dispatches to PC, CfC, Eprop, WM, and VSA (pc=3,cfc=3,eprop=3,wm=2,vsa=2,deferred=0)
+
+--- CL-8: Schema Validation & Deduplication ---
+[PASS] CL-8: Rejects NaN/Inf/empty/negative-dt/dim-mismatch & deduplicates near-identical records (rejected=5 deduped=1)
+
+--- CL-9: Long-Horizon Boundedness (5,000 continual steps) ---
+[PASS] CL-9: 5,000-step stream stays strictly bounded in bank count & bytes (max_bank=128/128 max_bytes=145400 evicted=4872)
+
+--- CL-10: OFF == TRACE Determinism & Diagnostic Events ---
+[PASS] CL-10: Exact bit-level OFF == TRACE determinism & cl.* event coverage (unique_cl_events=5 total_cl_events=50)
+
+=== STAGE 6.2 SUMMARY: 16 PASSED, 0 FAILED ===
+=== RUN build/bin/test_stage6_3_reasoning ===
+=== STAGE 6.3 ADVANCED REASONING & HYPOTHESIS FORMATION ===
+[PASS] HYP-1 Multiple competing explanations resolved by empirical evidence (winner=3,conf=0.733825)
+[PASS] HYP-2 Contradictory evidence blocks blind confirmation & flags conflict (dec=InsufficientEvidence)
+[PASS] HYP-3 Near-tied competing hypotheses trigger abstention instead of forced winner (margin=0.480900,dec=Ambiguous)
+[PASS] HYP-4 Pure noise stream triggers abstention via null/noise model (abstained=8/8)
+[PASS] HYP-5 Zero/single-sample state yields InsufficientEvidence abstention
+[PASS] HYP-6 New contradicting evidence spawns revised hypothesis & keeps history (hist=3,rev=1)
+[PASS] HYP-7 Context-dependent laws & exceptions separate cleanly (ha=2,hb=3)
+[PASS] HYP-8 Multi-step relational chain solves 3-hop query & halts circular cycle (hops=3,chain_conf=0.612000)
+[PASS] HYP-9 OOD observations detected 5/5 seeds (hits=5/5)
+[PASS] HYP-10 Self-falsification rejects repeatedly contradicted hypothesis
+[PASS] CORR-1 10 correlated reports heavily discounted vs naive sum (discounted=1.27,undiscounted=9.00)
+[PASS] DUP-1 Identical evidence submission blocked from double-counting (blocked=1)
+[PASS] DIAG-1 OFF == TRACE bit-exact parity & all 10 Stage 6.3 diag events emitted (events=10/10)
+
+=== Stage 6.3: 10-Way Causal Ablation Matrix ===
+  [        full_integration] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.53 corr_n=1.27 rej=3 mem_gen=1
+  [             hyp_gen_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.33 corr_n=0.00 rej=0 mem_gen=0
+  [       evidence_eval_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.53 corr_n=0.00 rej=0 mem_gen=1
+  [   conflict_handling_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.53 corr_n=1.27 rej=0 mem_gen=1
+  [          abstention_off] clean=1.00 noise_abs=0.00 ood_abs=0.00 ambig_abs=0.00 false_conf=0.33 brier=0.53 corr_n=1.27 rej=3 mem_gen=1
+  [    memory_retrieval_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.53 corr_n=1.27 rej=3 mem_gen=0
+  [    correlation_disc_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.52 corr_n=9.00 rej=3 mem_gen=1
+  [          null_model_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.16 corr_n=1.27 rej=3 mem_gen=1
+  [            revision_off] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.53 corr_n=1.27 rej=3 mem_gen=1
+  [   gen_on_no_mem_no_null] clean=1.00 noise_abs=1.00 ood_abs=1.00 ambig_abs=1.00 false_conf=0.00 brier=0.16 corr_n=1.27 rej=3 mem_gen=0
+[PASS] ABL-1 Turning off hypothesis generation eliminates dynamic hypotheses
+[PASS] ABL-2 Turning off evidence evaluation eliminates falsification/rejection
+[PASS] ABL-3 Turning off abstention drops OOD & noise abstention to 0%
+[PASS] ABL-4 Turning off memory retrieval removes memory-hint hypothesis formation
+[PASS] ABL-5 Turning off correlation discount causes severe evidence inflation
+
+Stage 6.3 Summary: 18/18 passed, 0 failed.
+=== RUN build/bin/test_stage6_3_1_hardening ===
+=== STAGE 6.3.1 COGNITIVE REASONING INTEGRATION & GENERALIZATION HARDENING ===
+
+--- Phase B: Self-Supporting Evidence (H31-SELF-01..10) ---
+[PASS] H31-SELF-01 Creation observation gets 0 independent support (Generation/SelfOriginBlocked)
+[PASS] H31-SELF-02 Same creation experience_id re-submitted later blocked as self-origin
+[PASS] H31-SELF-03 Creation experience mirrored across WM/DAM/CL produces 0 fake support
+[PASS] H31-SELF-04 Independent experience mirrored across WM/DAM/CL deduplicated to 1 source (indep=1,dup_blk=2)
+[PASS] H31-SELF-05 Genuinely independent observations accumulate real support (eff_n=3.800000)
+[PASS] H31-SELF-06 Fitting-role training data contributes 0 independent support
+[PASS] H31-SELF-07 Auto content correlation defeats spoofed distinct dependency_groups (eff_n=1.305585)
+[PASS] H31-SELF-08 Provisional evidence stays unconfirmed with 0 independent support
+[PASS] H31-SELF-09 Contradicting independent evidence tracked & raises contradiction_ratio
+[PASS] H31-SELF-10 Low-reliability evidence excluded from independent support
+
+--- Phase C: Multi-Seed Held-Out Generalization (10 scenarios x 5 seeds) ---
+  [         interpolation] te_mse=0.083+-0.041 gap=-0.047 brier=0.246 ece=0.490 abs=0.400 fc=0.000
+  [ extrapolation_limited] te_mse=0.727+-0.347 gap=0.597 brier=0.259 ece=0.416 abs=0.425 fc=0.000
+  [    distribution_shift] te_mse=0.582+-0.112 gap=0.452 brier=0.245 ece=0.338 abs=0.375 fc=0.040
+  [             noisy_obs] te_mse=0.263+-0.049 gap=-0.007 brier=0.309 ece=0.426 abs=0.537 fc=0.000
+  [       incomplete_data] te_mse=0.064+-0.023 gap=-0.066 brier=0.237 ece=0.482 abs=0.400 fc=0.000
+  [     similar_diff_mech] te_mse=0.357+-0.061 gap=0.256 brier=0.235 ece=0.183 abs=0.000 fc=0.000
+  [         contradictory] te_mse=0.248+-0.058 gap=-0.042 brier=0.281 ece=0.385 abs=0.475 fc=0.013
+  [         context_shift] te_mse=0.263+-0.018 gap=0.132 brier=0.242 ece=0.355 abs=0.388 fc=0.000
+  [                   ood] te_mse=83.888+-4.120 gap=83.758 brier=0.000 ece=0.000 abs=1.000 fc=0.000
+  [            pure_noise] te_mse=5.713+-1.376 gap=0.043 brier=0.047 ece=0.190 abs=1.000 fc=0.000
+[PASS] H31-GEN-01 Held-out interpolation predicts accurately while OOD & noise trigger abstention (interp_mse=0.083252,ood_abs=1.000000,noise_abs=1.000000)
+
+--- Phase D: Integration into deliberate_step() (H31-INTEG-01..15) ---
+[PASS] H31-INTEG-01 deliberate_step() invokes HypothesisEngine
+[PASS] H31-INTEG-02 deliberate_step() produces non-empty trace
+[PASS] H31-INTEG-03 World Model reference passed in main cycle
+[PASS] H31-INTEG-04 Decomposed knowledge_state populated
+[PASS] H31-INTEG-05 Redundant identical obs skips duplicate reasoning
+[PASS] H31-INTEG-06 allow_hypothesis_reasoning=false gates off cleanly
+[PASS] H31-INTEG-07 Working Memory hint flows into deliberate_step()
+[PASS] H31-INTEG-08 DAM hint flows into deliberate_step()
+[PASS] H31-INTEG-09 VSA KB links flow into deliberate_step()
+[PASS] H31-INTEG-10 deliberate_step() generates real hypotheses from runtime outcomes
+[PASS] H31-INTEG-11 Unvalidated first step abstains rather than claiming false certainty
+[PASS] H31-INTEG-12 OOD observation triggers OutOfDistribution in deliberate_step()
+[PASS] H31-INTEG-13 OOD uncertainty rises sharply on OOD input in main cycle
+[PASS] H31-INTEG-14 reason_about() integrates World Model + VSA multi-branch chain
+[PASS] H31-INTEG-15 OFF == TRACE bit-exact parity for integrated deliberate_step()
+
+--- Phase E: Audit-Grade Reasoning Trace (H31-TRACE-01..12) ---
+[PASS] H31-TRACE-01 validate_reasoning_trace passes valid DAG trace
+[PASS] H31-TRACE-02 Full inference pipeline recorded in trace
+[PASS] H31-TRACE-03 Parent step DAG links populated
+[PASS] H31-TRACE-04 Real hypothesis_ids populated in trace
+[PASS] H31-TRACE-05 Real evidence_ids populated in trace
+[PASS] H31-TRACE-06 Real memory_refs populated in trace
+[PASS] H31-TRACE-07 Real vsa_refs populated in trace
+[PASS] H31-TRACE-08 Real world_model_refs populated in trace
+[PASS] H31-TRACE-09 Uncertainty metadata recorded per step
+[PASS] H31-TRACE-10 Rejection/abstention reason populated
+[PASS] H31-TRACE-11 Trace validator rejects fabricated hypothesis_id
+[PASS] H31-TRACE-12 Trace validator rejects cyclic parent step DAG
+
+--- Phase F: Multi-Branch Reasoning vs Greedy (H31-BRANCH-01..12) ---
+[PASS] H31-BRANCH-01 2-hop relational path resolved
+[PASS] H31-BRANCH-02 3-hop relational path resolved
+[PASS] H31-BRANCH-03 Multi-branch avoids greedy dead-end trap (greedy=DEAD,multi=GOAL)
+[PASS] H31-BRANCH-04 Alternative paths explicitly stored & compared
+[PASS] H31-BRANCH-05 Contradiction-aware search prefers clean branch over conflicting high-conf path
+[PASS] H31-BRANCH-06 Cycle detected without poisoning alternative valid path
+[PASS] H31-BRANCH-07 Incomplete path does not fabricate unreachable goal
+[PASS] H31-BRANCH-08 Low-score distractor branch pruned cleanly
+[PASS] H31-BRANCH-09 Depth limit strictly enforced
+[PASS] H31-BRANCH-10 Computation expansion budget enforced
+[PASS] H31-BRANCH-11 Disabling contradiction handling lets conflicting high-conf path win
+[PASS] H31-BRANCH-12 Empty relational link set handled safely
+
+--- Phase H: Continual Hypothesis Revision (H31-REV-01..12) ---
+[PASS] H31-REV-01 Initially correct hypothesis gains real support
+[PASS] H31-REV-02 Pending prediction resolved & logged validation error
+[PASS] H31-REV-03 Revision history strictly preserved (never erased)
+[PASS] H31-REV-04 Repeated contradicting outcomes falsify/reject old hypothesis
+[PASS] H31-REV-05 New revised hypothesis spawned from contradiction
+[PASS] H31-REV-06 Old generation evidence remains intact and immutable
+[PASS] H31-REV-07 Hypothesis count strictly bounded over 200-step stream
+[PASS] H31-REV-08 Evidence & revision logs strictly bounded
+[PASS] H31-REV-09 Context exception registered with revision record
+[PASS] H31-REV-10 Irrelevant low-reliability evidence causes zero confidence inflation
+[PASS] H31-REV-11 Correlated stream damped without inflation
+[PASS] H31-REV-12 Revision history tracks creation and context exception
+
+--- Phase I: 10-Way Causal Ablation (A..J) ---
+  [        A_full_integration] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=1 wm=12 ms=0.799
+  [     B_no_indep_validation] mse=0.067 self_n=1.069 ood=1.000 noise=1.000 fc=0.000 brier=0.123 rej=3 br=1 wm=12 ms=0.775
+  [      C_no_hyp_competition] mse=0.148 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.544 rej=3 br=1 wm=12 ms=0.664
+  [        D_no_contradiction] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.186 rej=0 br=1 wm=12 ms=0.701
+  [   E_no_uncertainty_assess] mse=0.063 self_n=0.000 ood=0.000 noise=0.000 fc=0.333 brier=0.480 rej=3 br=1 wm=12 ms=0.721
+  [     F_no_memory_retrieval] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=0 wm=12 ms=0.727
+  [      G_no_vsa_integration] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=0 wm=12 ms=0.725
+  [          H_no_world_model] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=1 wm=0 ms=0.716
+  [             I_no_revision] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=1 wm=12 ms=0.729
+  [  J_no_multi_branch_greedy] mse=0.063 self_n=0.000 ood=1.000 noise=1.000 fc=0.000 brier=0.170 rej=3 br=0 wm=12 ms=0.763
+[PASS] H31-ABL-B Disabling independent validation restores self-supporting evidence inflation
+[PASS] H31-ABL-D Disabling contradiction handling eliminates falsification/rejection
+[PASS] H31-ABL-E Disabling uncertainty assessment drops OOD abstention to 0%
+[PASS] H31-ABL-F Disabling memory retrieval eliminates memory-hint hypothesis formation
+[PASS] H31-ABL-G Disabling VSA integration eliminates relational reasoning
+[PASS] H31-ABL-H Disabling World Model removes WM rollout reference
+[PASS] H31-ABL-J Multi-branch beats greedy baseline on dead-end trap
+
+Stage 6.3.1 Summary: 69/69 passed, 0 failed.
+=== RUN build/bin/test_stage6_3_2_closed_loop ===
+=== Stage 6.3.2 Closed-Loop Cognitive Integration & Verification Suite ===
+[PASS] CL-01a Reasoning applied to every novel closed-loop step (applied=10/10)
+[PASS] CL-01b HypothesisEngine measurably changes both output_prediction and strategy_gains (changed=10 max_dpred=0.586881 max_dgain=0.103446)
+[PASS] CL-01c Closed-loop reasoning reduces pre-outcome prediction MSE below baseline counterfactual (reason_mse_sum=0.315929 baseline_mse_sum=0.364562)
+[PASS] CL-02a Pre-outcome decisions/predictions/actions/traces are bit-exact invariant to future target (Y1 vs Y2 vs empty)
+[PASS] CL-02b Post-outcome resolution MSE and outcome_evidence_refs reflect supplied targets cleanly
+[PASS] CL-02c All three invariant-test traces pass validate_decision_trace() ( |  | )
+[PASS] CL-03a OOD triggers Safe Epistemic Abstention, g_mem damping, and exact action deferral scaling
+[PASS] CL-03b Contradictory memory/evidence triggers abstention, action deferral, and decision change
+[PASS] CL-03c Ambiguity and noise triggers abstention and action deferral in closed loop (amb=Ambiguous noise=NoiseSuspected)
+[PASS] CL-03d Cold-start InsufficientEvidence requests info cleanly without blocking default actions (opt-in deferral works)
+[PASS] CL-04a PendingPrediction resolves post-outcome and triggers hypothesis revision on regime shift (shift_mse=0.463435)
+[PASS] CL-04b Next-cycle closed-loop prediction adapts to shifted regime with lower pre-outcome MSE (shift=0.463435 -> adapted=0.128570)
+[PASS] CL-05 Ablation Arm J isolates decision from HypothesisEngine while keeping valid trace
+[PASS] CL-06.0 Baseline closed-loop DecisionTrace passes strict validator
+[PASS] CL-06.1 Fault 1 missing_reference rejected cleanly (missing_reference:missing_reasoning_steps)
+[PASS] CL-06.2 Fault 2 invalid_id rejected cleanly (invalid_id:unknown_winning_hypothesis)
+[PASS] CL-06.3 Fault 3 circular_dependency rejected cleanly (circular_dependency:reasoning_step_parent_cycle)
+[PASS] CL-06.4 Fault 4 evidence_target_leakage rejected cleanly (evidence_target_leakage:outcome_evidence_leaked_into_pre_decision)
+[PASS] CL-06.5 Fault 5 duplicate_evidence rejected cleanly (duplicate_evidence:duplicate_pre_outcome_evidence_ref)
+[PASS] CL-06.6 Fault 6 temporal_inconsistency rejected cleanly (temporal_inconsistency:non_monotonic_stage_sequence)
+[PASS] CL-06.7 Fault 7 invalid_decision_dependency rejected cleanly (invalid_decision_dependency:reasoning_applied_without_invoked)
+[PASS] CL-07 Diagnostics OFF == TRACE maintains bit-exact closed-loop parity
+[PASS] CL-08.1 No-conflict cycle omits DetectConflict (zero dummy steps)
+[PASS] CL-08.2 Direct contradiction emits DetectConflict with valid hyp/ev IDs (direct_contradiction / unresolved_conflict)
+[PASS] CL-08.3 Conflicting evidence emits DetectConflict with supporting+contradicting IDs (conflicting_evidence / unresolved_abstained_contradictory)
+[PASS] CL-08.4 Same evidence with different interpretations emits DetectConflict (same_evidence_different_interpretation / unresolved_conflict)
+[PASS] CL-08.5 Resolved conflict emits DetectConflict with resolved outcome & OK status (same_evidence_different_interpretation / resolved_rejected_conflicted_hypothesis)
+[PASS] CL-08.6 Unresolved conflict emits DetectConflict with unresolved outcome & WARN status (direct_contradiction / unresolved_conflict)
+
+Stage 6.3.2 Closed-Loop Summary: 28 passed, 0 failed.
+=== RUN build/bin/test_stage6_4_multihop_transfer ===
+[PASS] MH-01a 2-hop causal inference finds temp_drop
+[PASS] MH-01b 4-hop inference preserves provenance and attenuated confidence
+[PASS] MH-02a non-transitive relation chain rejected when transitivity check enabled
+[PASS] MH-02b disabling transitivity check reveals false chaining contrast
+[PASS] MH-03 incompatible intermediate entity type rejected
+[PASS] MH-04 precondition gate blocks invalid shortcut and discovers 2-hop key path
+[PASS] MH-05 cycle rejected and bounded beam finds n2 cleanly
+[PASS] MH-06a incompatible causal relations trigger ContradictoryEvidence abstention
+[PASS] MH-06b competing distinct targets within ambiguity margin abstain cleanly
+[PASS] ST-01 OOD renamed isomorphic target achieves high structural/causal equiv despite lower surface similarity
+[PASS] ST-02 high surface similarity + causal inversion rejected as negative transfer
+[PASS] PG-01a skill gate approves when all 6 checks pass
+[PASS] PG-01b known failure condition triggers Reject
+[PASS] PG-01c tight resource budget triggers Defer
+[PASS] PG-01d high epistemic uncertainty triggers RequestMoreInformation
+[PASS] PG-01e validated cross-domain transfer triggers Adapt with adapted subgoal
+[PASS] CL-64-01a Stage 6.4 closed loop runs multi-hop + transfer + gating with zero future-target leakage
+[PASS] CL-64-01b post-outcome revision updates transfer ledger and skill validation
+
+Stage 6.4 Test Summary: passed=18 failed=0
+=== RUN build/bin/test_stage6_4_1_structural_transfer ===
+[PASS] ST-1_role_permutation — mapped=[0.800000,0.200000]
+[PASS] ST-2_role_reordering — 4-role bijection preserved coordinates exactly
+[PASS] ST-3_different_dimensions — 2->3 mapped=[0.8,0.0,0.2] aux zero-filled; 4->3 overflow safely deferred
+[PASS] ST-4_missing_source_role — missing 'filter' with mass=0.5 explicitly flagged and deferred
+[PASS] ST-5_additional_target_role — safety_bias zero-filled with explicit provenance
+[PASS] ST-6_incompatible_constraints — node constraint requires:shielded vs forbid:shielded rejected
+[PASS] ST-7_non_identical_transform_no_scalar_rescale — permuted [0.2,0.8]->[0.8,0.2] preserving exact norm despite target [3.0,1.0]
+[PASS] ST-8_mapping_ablation_observable_diff — l2_diff=0.848528
+[PASS] NEG-1_novel_env_distinct_topologies — distinct_heldout_topologies=6/7
+[PASS] CL-641_closed_loop_role_mapping_trace — prov_count=4 chain_len=7
+
+Stage 6.4.1 Structural Transfer Summary: passed=10 failed=0
+=== RUN build/bin/test_stage6_4_2_causal_validation ===
+[PASS] CV-1_isolated_zero_internal_flows — active=0 blocked=9
+[PASS] CV-2_no_shared_state_leakage_when_isolated — pred_diff=0.000000 act_diff=0.000000
+[PASS] CV-3_info_flow_provenance_complete — flows=5
+[PASS] CV-4_paired_output_substitution_causal_impact — dam_diff=1.639011 wm_diff=1.389243 hyp_diff=1.444991
+[PASS] CV-5_multihop_to_planner_edge_cut_and_substitution — on_app=2 cut_app=1 sub_app=1 on_def=0 cut_def=1 sub_def=1
+[PASS] CV-6_feedback_to_models_edge_gate — on_attempts=1 off_attempts=0
+[PASS] CV-7_counterfactual_dam_replay_separation — d_empty=0.574215 d_alt=0.872797 d_conf=0.622080
+
+Stage 6.4.2 Causal Validation Summary: passed=7 failed=0
+=== RUN build/bin/test_stage6_4_2_1_validity ===
+[PASS] V-1_dam_provenance_isolation_and_real_conflict — mse1=0.024619 mse5=0.002865 s5_conflict=0 real_conflict=1
+[PASS] V-2_subgoal_direction_and_missing_role_gating — ok=Approve rev=Reject orth=Defer miss=Defer inc=Defer adp=Adapt
+[PASS] V-3_planner_bit_identical_determinism — diff=0.000000
+[PASS] V-4_targetless_decision_channel_separation — strat=1 strat_id=1 act_dim=2
+[PASS] V-5_compositional_success_forbids_abstention_or_skip
+[PASS] V-6_no_prepopulated_task_b_before_shift — cos=-0.514496
+Stage 6.4.2.1 Validity Test Summary: passed=6 failed=0
+=== RUN build/bin/test_stage6_5_validation ===
+[PASS] T1_dam_write_isolation_keeps_retrieval_active — n=1->1 ver=1->1 retrieved=1
+[PASS] T2_wm_write_isolation_keeps_retrieval_active — wm_unchanged=1 wm_hit=1
+[PASS] T3_cl_bank_write_isolation_independent_of_dam — cl_recs=0 cl_seen=0 dam_recs=1
+[PASS] T4_retrieval_disabled_does_not_block_writes — dam_recs=1 cl_recs=1 fast_recall=0
+[PASS] T5_exact_dam_to_cl_provenance_on_inplace_update — rec_a=1 rec_b=2 back=2 cl_dam_id=1 cl_ver=2 dam_ver=2
+[PASS] T6_strict_strategy_switch_separation — strat_sw=1 id_sw=1 gain_sh=1 act_ch=2
+[PASS] T7_reward_utility_default_invariant_optin_responsive — def_diff=0.000000 optin_diff=0.482014
+[PASS] T8_structural_transfer_iso_and_unmappable_abstention — iso_dec=1 iso_val=1 unmap_dec=3 unmap_val=0
+[PASS] T9_exact_determinism_stage6_5 — max_diff=0.000000 n=84
+[PASS] T10_nan_input_guard_no_state_poisoning — guarded=1 recovery_finite=1
+
+Summary: 10 PASS, 0 FAIL (wrote logs/stage6_5/unit_validation.json)
+=== RUN build/bin/test_stage1_math ===
+[PASS] RNG determinism & moments (mean=-0.00144472, var=1.01298)
+[PASS] Linear algebra SIMD/scalar parity (max_diff=2.13163e-14)
+[PASS] Activations numerical stability & derivatives (worst_err=2.90979e-10)
+[PASS] RK4 ODE (err=3.09129e-11), FD gradient check, & BumpArena
+[BENCH] 200x GEMV(512x512): SIMD=14.5698 ms, Scalar=60.7007 ms, PeakTracked=2056 KB, OS_VmRSS=9068 KB
+[PASS] Stage 1 all tests passed; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_stage1_reliability ===
+=== STAGE 1 & 1.1 RELIABILITY REGRESSION SUITE (F-07, F-08, F-14, F-18, Arena, CWD) ===
+[PASS] F07_selfeval_valid_surprise_increases_lr :: state_valid=1 lr=0.100000
+[PASS] F07_selfeval_nan_state_rejects_learning :: state_valid=0 lr=0.000000 consolidate=0
+[PASS] F07_selfeval_state_uncorrupted_after_nan :: mean_err=0.319612
+[PASS] F07_selfeval_inf_state_rejects_learning :: lr=0.000000
+[PASS] F14_l2_norm_1e200_no_overflow :: norm=141421356237309504286701290233099894141680932248190101510907058988138565936675667939540785757348545035907325915536730561285924083019261868209517082736724088726227639366719036082901672081751627792384000.000000
+[PASS] F14_l2_norm_1e-200_no_underflow :: norm=0.000000
+[PASS] F14_cosine_1e200_stable :: cos=1.000000
+[PASS] F14_cosine_1e-200_stable :: cos=1.000000
+[PASS] F14_l2_norm_nan_propagates_nan
+[PASS] F14_cosine_nan_propagates_nan
+[PASS] F14_l2_norm_pinf_is_inf
+[PASS] F14_l2_norm_ninf_is_inf
+[PASS] F14_clip_norm_rejects_nan
+[PASS] F14_clip_norm_rejects_pinf
+[PASS] F14_clip_norm_rejects_ninf
+[PASS] F14_clip_norm_1e200_rescales_cleanly :: clipped_n=5.000000
+[PASS] F07_pc_predict_rejects_nan
+[PASS] F07_pc_infer_rejects_inf
+[PASS] F07_pc_learn_rejects_nan_in
+[PASS] F07_pc_learn_rejects_nan_lr
+[PASS] F07_pc_state_uncorrupted
+[PASS] F07_cfc_step_rejects_nan
+[PASS] F07_cfc_step_rejects_ninf_dt
+[PASS] F07_cfc_learn_rejects_nan
+[PASS] F07_cfc_learn_rejects_inf_lr
+[PASS] F07_cfc_state_uncorrupted
+[PASS] F07_eprop_step_rejects_nan
+[PASS] F07_eprop_learn_rejects_ninf_tgt
+[PASS] F07_eprop_step_and_learn_rejects_nan
+[PASS] F07_eprop_state_uncorrupted
+[PASS] F07_dam_store_rejects_nan_key
+[PASS] F07_dam_store_rejects_inf_surprise
+[PASS] F14_dam_unsigned_timestamp_no_underflow :: kept_high_surprise_k1
+[PASS] F07_dam_recall_rejects_nan_query
+[PASS] F07_wm_write_rejects_nan_vec
+[PASS] F07_wm_write_rejects_nan_gate
+[PASS] F07_wm_query_rejects_nan
+[PASS] F07_wm_state_uncorrupted
+[PASS] F07_adrep_encode_rejects_inf
+[PASS] F07_adrep_adapt_rejects_inf_in
+[PASS] F07_adrep_adapt_rejects_nan_td
+[PASS] F07_adrep_state_uncorrupted
+[PASS] F07_wm_model_observe_init_rejects_nan
+[PASS] F07_wm_model_observe_rejects_inf_act
+[PASS] F07_wm_model_observe_learn_rejects_nan_obs
+[PASS] F07_wm_model_observe_learn_rejects_nan_rew
+[PASS] F07_wm_model_novelty_rejects_nan
+[PASS] F07_wm_model_rollout_rejects_ninf
+[PASS] F07_wm_model_state_uncorrupted
+[PASS] F08_std_vector_not_auto_tracked :: delta=0
+[PASS] F08_aligned_buffer_is_tracked :: delta=8192
+[PASS] F08_aligned_buffer_freed_cleanly
+[PASS] F18_fingerprint_cwd_independent :: from_redqueen=7cf820ba523ffb71 (126 files) from_parent=7cf820ba523ffb71 (126 files)
+[PASS] F18_fingerprint_ignores_logs_and_backups :: clean=458fac393407258a (2 files) noisy=458fac393407258a (2 files)
+[PASS] F18_fingerprint_delimiter_prevents_boundary_collision :: h1=e1c50417e1baafa8 (2 files) h2=458fac393407258a (2 files)
+[FAIL] F18_fingerprint_outside_repo_returns_unavailable :: from_tmp=7cf820ba523ffb71 (126 files)
+[PASS] S1_1_aligned_buffer_mul_overflow_throws_bad_alloc
+[PASS] S1_1_aligned_buffer_pad_overflow_throws_bad_alloc
+[PASS] S1_1_bump_arena_zero_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_non_pow2_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_size_overflow_throws_bad_alloc
+=== SUMMARY: pass=60 fail=1 ===
+=== RUN build/bin/test_stage2_contracts ===
+[PASS] Stage 2 cognitive interface contracts & invariants verified
+=== RUN build/bin/test_stage3_neural ===
+[PASS] PC energy monotonic decrease (0.353723 -> 0.152652) & local learning MSE (0.707446 -> 7.82881e-05)
+[PASS] CfC/RK4-LTC boundedness & online learning loss (0.239242 -> 0.000406135)
+[PASS] e-prop ALIF spiking dynamics & exact reproducibility verified
+[PASS] Stage 3 unit tests complete; PeakTracked=108.25 KB, tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/exp_stage3_lab ===
+
+=== EKSPERIMEN 3.1A: Predictive Coding Non-Linear XOR & Ablasi T_inf=0 ===
+[PC_LocalHebbian_T35] init_mse=1.00119 (acc=2/4) -> final_mse=0.00115033 (acc=4/4), time=74.1893 ms
+[Ablation_NoRelaxation_T0] init_mse=1.00119 (acc=2/4) -> final_mse=1.00596 (acc=2/4), time=4.17139 ms
+
+=== EKSPERIMEN 3.1B: Predictive Coding Generalisasi Fungsi Non-Linear Unseen ===
+[PC_3Layer] Train MSE: 0.0842214 -> 0.0306465 | Unseen Test MSE: 0.0695047 -> 0.0219845 | time=2481.42 ms
+
+=== EKSPERIMEN 3.2: CfC vs RK4-LTC Sistem Dinamik Berwaktu Acak (Irregular dt) ===
+[CfC] Unseen Trajectory Test MSE: 0.0467387 -> 0.0036239 | Train time=368.072 ms
+[Speed Parity] CfC inference=0.83351 ms vs RK4-LTC(adaptive)=6.96971 ms (speedup=8.36188x)
+
+=== EKSPERIMEN 3.3: e-prop ALIF Delayed Cue-Association (22-step Distractor Delay) ===
+[ALIF_eprop_beta0.35] Acc: 52.5% (MSE=1.40934) -> 100% (MSE=0.0214988), time=665.547 ms
+[Ablation_LIF_NoAdaptation_beta0] Acc: 50% (MSE=3.4684) -> 68.3333% (MSE=0.73686), time=923.908 ms
+[Ablation_ReadoutOnly_NoRecLearn] Acc: 52.5% (MSE=1.40934) -> 95% (MSE=0.279521), time=570.101 ms
+
+[MEMORY] PeakTracked=118.688 KB, OS_VmRSS=7556 KB, Scope=aligned_buffer_only_excludes_stl_heap, LiveBytes=0
+=== RUN build/bin/test_stage4_memory ===
+[PASS] WorkingMemory Go/NoGo gating & similarity lookup
+[EXP 4.1] DAM Noisy Recall (K=80, D=64): Classical Hopfield p=2 acc=2.5% vs Polynomial DAM p=8 acc=100%
+[CLS_WithReplay_k6] TaskA MSE after A=4.31575e-07 -> after B=2.47544e-06 | TaskB MSE=7.49184e-07
+[Ablation_NoReplay_k0] TaskA MSE after A=4.4174e-06 -> after B=0.0292132 | TaskB MSE=1.39336e-06
+[PASS] CLS interleaved replay mitigated catastrophic forgetting
+[PASS] Stage 4 memory systems verified; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_stage5_reasoning ===
+[PASS] VSA/HDC analogy ('Dollar of Mexico' -> Peso, sim=0.701213) & role unbinding
+[PASS] MathProcessor AST, calculus, root-finding & BIC law discovery (deg=2, MSE=3.14412e-05)
+[EXP 5.1] PBWM 1-2-AX Gating Acc: init=17.5% -> trained=100%
+[PASS] Stage 5 reasoning, math & PBWM control verified; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_stage6_simulation ===
+[EXP 6.1] WorldModel ObsMSE: 0.2716 -> 0.00231582 | RewMSE: 0.628681 -> 0.00802518
+[EXP 6.2] Point-Mass Control: Random Return=-21.0462 (final_dist=1.45781) vs CEM Imagination Return=-6.17796 (final_dist=0.0857307)
+[PASS] Stage 6 RSSM imagination & CEM planning verified; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_stage8_integration ===
+[EXP 8.1] Integrated Regime0 MSE=0.00217486 -> Regime1 FrozenMSE=0.227611 vs Self-Corrected AdaptiveMSE=0.00306677 (anomaly_detected=true, avg_step_ms=0.131302)
+[EXP 8.2] VSA query='EpisodicRecall' (sim=0.561873), Math='2.5*(4+6)-sqrt(16)'=21, LawDeg=2, PeakTrackedKB=1200.31, VmRSS_KB=10560
+[PASS] Stage 8 full 10-subsystem integration & optimization verified; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_v2_adaptive ===
+[PASS] AdaptiveRepresentation growth (2 -> 5, events=3)
+[PASS] Temporal TD(lambda) delayed-credit (g0=0.939033 vs bandit_bug=0.214899, crystallizations=88)
+[PASS] Multivariate MathProcessor (MSE=1.0972e-09, macros=2, law=-1.654e-06 + 1.3*sin((x * x1)) + 0.5*x2)
+[PASS] Structural plasticity (rec_syn=188/240, pc_hid=4->8, concepts=80)
+[PASS] Open-ended operators & topology (raw_dim=20->23, graph_ops=3, learned_op_err=0.005369)
+[PASS] Causal vs i.i.d. TD separation (causal_g0=0.912851, iid_g0=0.125627)
+[PASS] CV inadequacy & macro/op index immutability (cv_mse=0.00114661, macros=12, ops=0)
+[PASS] Episodic graph planner (nodes=13, edges=14, risk_blocked=8.50129 > clear=0, wps=10)
+[PASS] Autonomous runtime channel expansion (raw_dim=19->23, expansions=4, active_rep=8)
+[PASS] Point risk & reward calibration (r_haz=8.76923 > r_far=0, ema_rew_mse=0)
+[PASS] Multi-family radial operator & lifecycle (ood_mse=0.00654547, lops=0, recs=4)
+[PASS] Dynamic control channel & hub expansion (channels=6->8->7, hubs=6->7->6)
+[PASS] Composable dynamic objectives (objs=14, impacted=14, channels=7)
+[PASS] ComputationGraph fan-out/gate/submech (fanout=3, gates=1, sm_calls=1, tr=1.0857e-05, cv=1.83864e-05)
+[PASS] MechanismSynthesizer causal & snapshot immutability (cv=0.0774517 < base=0.23518, rand=0.197543, abl=0.0891849)
+[PASS] WorldModel RLS non-stationary drift (d_rls=0.311514, d_no_rls=0.100461)
+[PASS] DynamicObjective attribution & counterfactual (total=19, resolved=17, cf_valid=17)
+[PASS] SubMechanism dedup & multi-head to_string (SM0=0.25 + 1.5*sin(x0) + -0.5*(x0*x1))
+[PASS] WorldModel anchoring/dyn_W_/goal_mode (rssm_err=0.0855975, dyn_plan_err=0.194297)
+[PASS] WorkingMemory salience & AdaptiveRep gating (sal_low=0.511752, sal_high=0.581502, noise_active_dim=11/16)
+[PASS] All v2 adaptive unit tests passed; tracked_aligned_live_bytes=0 (aligned_buffer_only_excludes_stl_heap)
+=== RUN build/bin/test_diagnostics ===
+=== RED QUEEN DIAGNOSTIC INFRASTRUCTURE TEST SUITE ===
+[PASS] levels: session started
+[PASS] levels: global, per-subsystem override, and category mask filtering
+[PASS] levels: runtime reconfig and compact verbosity truncation
+[PASS] tracing: hierarchical trace_id/parent_trace_id reconstruction
+[PASS] inspector: read-only snapshot is deterministic and does not mutate state
+[PASS] inspector: bounded history ring and meaningful before/after state diff
+[PASS] integration: JSONL session opened
+[PASS] integration: all cognitive subsystems, decision traces, and state deltas recorded
+[PASS] jsonl: valid chain-checksummed integration log
+[PASS] errors: captured before rethrow without swallowing exception
+[PASS] errors: ConfirmedRootCause requires non-empty supporting evidence
+[PASS] errors: empty-evidence ConfirmedRootCause on creation downgraded to SuspectedCause
+[PASS] integrity: initial file created
+[PASS] integrity: prevent_overwrite refused clobbering
+[PASS] integrity: detects mismatched source_hash and experiment_id
+[PASS] integrity: detects bit-flip/content tampering
+[PASS] integrity: detects missing footer / truncation
+[PASS] limits: bounded ring, file cap, payload truncation, and unbroken chain checksum
+[PASS] concurrency: 6 threads, zero lost events, valid JSONL checksum chain
+[PASS] replay: saved deterministic trace JSONL
+[PASS] replay: loaded trace and verified checksum chain
+[PASS] replay: bit-exact reproduction of state hashes, predictions, and actions
+[PASS] replay: detects exact first divergent step and logs ReplayDivergence error
+[PASS] replay: detects altered seed divergence
+
+=== DIAGNOSTIC OVERHEAD & DETERMINISM BENCHMARK (60 deliberate_steps) ===
+BENCH level=OFF_DETACHED wall_ms=218.750 overhead_pct=0.000 events=0 ring_bytes=0 file_bytes=0 state_hash=826ef09e5634bd2c exact_parity=true
+BENCH level=OFF wall_ms=221.627 overhead_pct=1.315 events=0 ring_bytes=0 file_bytes=0 state_hash=826ef09e5634bd2c exact_parity=true
+BENCH level=ERROR wall_ms=207.370 overhead_pct=-5.202 events=0 ring_bytes=0 file_bytes=954 state_hash=826ef09e5634bd2c exact_parity=true
+BENCH level=INFO wall_ms=209.450 overhead_pct=-4.252 events=120 ring_bytes=46228 file_bytes=64899 state_hash=826ef09e5634bd2c exact_parity=true
+BENCH level=DEBUG wall_ms=223.381 overhead_pct=2.117 events=978 ring_bytes=485773 file_bytes=654488 state_hash=826ef09e5634bd2c exact_parity=true
+BENCH level=TRACE wall_ms=240.834 overhead_pct=10.095 events=1337 ring_bytes=651944 file_bytes=880540 state_hash=826ef09e5634bd2c exact_parity=true
+=== END BENCHMARK ===
+
+[PASS] determinism: bit-exact identical state hash, predictions, and actions across ALL diag levels
+Memory check (aligned_buffer_only_excludes_stl_heap): tracked_live_bytes=0 tracked_peak_bytes=811584
+[PASS] memory: zero tracked AlignedBuffer leaks (excludes STL heap)
+Summary: 26 passed, 0 failed
+=== RUN build/bin/test_stage2_3_regressions ===
+=== RED QUEEN STAGE 2 & 3 REGRESSION TESTS ===
+[PASS] F-10 CfC continuity (inf0=0, tiny=6.94778e-12), AD parity (max_diff=6.94705e-11), RK4-LTC AD (0.627739 -> 0.000344304)
+[PASS] F-04/F-05 segment risk invariant (5.12801 > 1.8441 > 0) & frozen hazard recording
+[PASS] F-06/M-03 LogSumExp DAM clustered recall (D=8,32,64 >=95%) & exact-key dedup
+[PASS] F-01 live pc_net_ consolidation: pre=0.149096 -> post=0.0428363 vs no_consol=0.149096
+[PASS] F-02 context-scoped hyp_bank_ (scopes=2, first-step return err=1.13399e-07, frozen probe safe)
+[PASS] F-12 acyclic DiagnosticSession observer parity (events=40)
+=== ALL 6 STAGE 2 & 3 REGRESSION CHECKS PASSED (live_bytes=0) ===

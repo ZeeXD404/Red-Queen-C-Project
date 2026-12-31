@@ -1,0 +1,27 @@
+{
+  "phase": "1.1.6",
+  "measurement_scope": "Separates init (t=0), warmup (0->1k), post-warmup (1k->2.5k, 2.5k->5k), and long plateau (5k->10k) across MemoryTracker AlignedBuffer bytes, glibc mallinfo2 uordblks/fordblks, OS VmRSS KiB, and logical container counts.",
+  "workloads": [
+    {"name": "mkb_conflict_churn_10k", "warmup_0_1k_uord": 2160, "post_warmup_1k_2500_uord": 0, "post_warmup_2500_5k_uord": 0, "plateau_5k_10k_uord": 0, "plateau_5k_10k_aligned": 0, "plateau_bounded": true, "checkpoints": [
+      {"step": 0, "aligned": 0, "uordblks": 224752, "fordblks": 1557008, "vmrss_kb": 8876, "concepts": 2, "experiences": 0, "relations": 0, "mkb_ram_bytes": 1544, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 0, "dyn_objs": 0},
+      {"step": 1000, "aligned": 0, "uordblks": 226912, "fordblks": 1554848, "vmrss_kb": 8876, "concepts": 2, "experiences": 0, "relations": 1, "mkb_ram_bytes": 4280, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 0, "dyn_objs": 0},
+      {"step": 2500, "aligned": 0, "uordblks": 226912, "fordblks": 1554848, "vmrss_kb": 8876, "concepts": 2, "experiences": 0, "relations": 1, "mkb_ram_bytes": 4280, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 0, "dyn_objs": 0},
+      {"step": 5000, "aligned": 0, "uordblks": 226912, "fordblks": 1554848, "vmrss_kb": 8876, "concepts": 2, "experiences": 0, "relations": 1, "mkb_ram_bytes": 4280, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 0, "dyn_objs": 0},
+      {"step": 10000, "aligned": 0, "uordblks": 226912, "fordblks": 1554848, "vmrss_kb": 8876, "concepts": 2, "experiences": 0, "relations": 1, "mkb_ram_bytes": 4280, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 0, "dyn_objs": 0}
+    ]},
+    {"name": "agent_mkb_on_10k", "warmup_0_1k_uord": 1763088, "post_warmup_1k_2500_uord": 1289120, "post_warmup_2500_5k_uord": 1195072, "plateau_5k_10k_uord": -24592, "plateau_5k_10k_aligned": -128, "plateau_bounded": true, "checkpoints": [
+      {"step": 0, "aligned": 526784, "uordblks": 938592, "fordblks": 1088928, "vmrss_kb": 9116, "concepts": 0, "experiences": 0, "relations": 0, "mkb_ram_bytes": 1112, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 1, "dyn_objs": 0},
+      {"step": 1000, "aligned": 1170240, "uordblks": 2701680, "fordblks": 1111696, "vmrss_kb": 11368, "concepts": 8, "experiences": 334, "relations": 8, "mkb_ram_bytes": 119496, "vsa_facts": 0, "dam_patterns": 1000, "cl_bank": 384, "mech_recs": 21, "hyp_count": 16, "dyn_objs": 64},
+      {"step": 2500, "aligned": 1560384, "uordblks": 3990800, "fordblks": 2091760, "vmrss_kb": 14064, "concepts": 8, "experiences": 284, "relations": 8, "mkb_ram_bytes": 103096, "vsa_facts": 0, "dam_patterns": 2500, "cl_bank": 384, "mech_recs": 21, "hyp_count": 16, "dyn_objs": 64},
+      {"step": 5000, "aligned": 1961664, "uordblks": 5185872, "fordblks": 3141296, "vmrss_kb": 16256, "concepts": 8, "experiences": 333, "relations": 8, "mkb_ram_bytes": 119168, "vsa_facts": 0, "dam_patterns": 4096, "cl_bank": 384, "mech_recs": 21, "hyp_count": 16, "dyn_objs": 64},
+      {"step": 10000, "aligned": 1961536, "uordblks": 5161280, "fordblks": 3305152, "vmrss_kb": 16392, "concepts": 8, "experiences": 299, "relations": 8, "mkb_ram_bytes": 108016, "vsa_facts": 0, "dam_patterns": 4096, "cl_bank": 384, "mech_recs": 21, "hyp_count": 16, "dyn_objs": 64}
+    ]},
+    {"name": "agent_high_hyp_conflict_10k", "warmup_0_1k_uord": 1878544, "post_warmup_1k_2500_uord": 1755936, "post_warmup_2500_5k_uord": 1227168, "plateau_5k_10k_uord": -18032, "plateau_5k_10k_aligned": 0, "plateau_bounded": true, "checkpoints": [
+      {"step": 0, "aligned": 526784, "uordblks": 1009216, "fordblks": 7457216, "vmrss_kb": 15508, "concepts": 0, "experiences": 0, "relations": 0, "mkb_ram_bytes": 1112, "vsa_facts": 0, "dam_patterns": 0, "cl_bank": 0, "mech_recs": 0, "hyp_count": 1, "dyn_objs": 0},
+      {"step": 1000, "aligned": 1121600, "uordblks": 2887760, "fordblks": 5578672, "vmrss_kb": 15508, "concepts": 8, "experiences": 353, "relations": 8, "mkb_ram_bytes": 125728, "vsa_facts": 0, "dam_patterns": 1000, "cl_bank": 384, "mech_recs": 21, "hyp_count": 9, "dyn_objs": 64},
+      {"step": 2500, "aligned": 1505600, "uordblks": 4643696, "fordblks": 4740240, "vmrss_kb": 16404, "concepts": 8, "experiences": 305, "relations": 8, "mkb_ram_bytes": 109984, "vsa_facts": 0, "dam_patterns": 2500, "cl_bank": 384, "mech_recs": 21, "hyp_count": 9, "dyn_objs": 64},
+      {"step": 5000, "aligned": 1914176, "uordblks": 5870864, "fordblks": 3513072, "vmrss_kb": 16404, "concepts": 8, "experiences": 354, "relations": 8, "mkb_ram_bytes": 126056, "vsa_facts": 0, "dam_patterns": 4096, "cl_bank": 384, "mech_recs": 21, "hyp_count": 9, "dyn_objs": 64},
+      {"step": 10000, "aligned": 1914176, "uordblks": 5852832, "fordblks": 3531104, "vmrss_kb": 16404, "concepts": 8, "experiences": 323, "relations": 8, "mkb_ram_bytes": 115888, "vsa_facts": 0, "dam_patterns": 4096, "cl_bank": 384, "mech_recs": 21, "hyp_count": 9, "dyn_objs": 64}
+    ]}
+  ]
+}

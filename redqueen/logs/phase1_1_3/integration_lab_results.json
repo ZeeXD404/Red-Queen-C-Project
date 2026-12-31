@@ -21,13 +21,13 @@
   "ablation_4arm": [
     {"arm": "A_MKB_OFF", "runs": 3, "mean_mse": 0.179015, "multihop_ok": 0, "conflict_blocked": 0, "flow_complete": 0},
     {"arm": "B_Retrieval_Only", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 0, "conflict_blocked": 3, "flow_complete": 0},
-    {"arm": "C_Retrieval_Multihop", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 0},
-    {"arm": "D_Full_Native_MKB", "runs": 3, "mean_mse": 0.178773, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 3}
+    {"arm": "C_Retrieval_Multihop", "runs": 3, "mean_mse": 0.378218, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 0},
+    {"arm": "D_Full_Native_MKB", "runs": 3, "mean_mse": 0.378218, "multihop_ok": 3, "conflict_blocked": 3, "flow_complete": 3}
   ],
   "substitutions": {
-    "mse_true": 0.163670,
-    "mse_neutral": 0.241069,
-    "mse_wrong": 0.247661,
+    "mse_true": 0.038588,
+    "mse_neutral": 0.528116,
+    "mse_wrong": 2.181248,
     "mse_missing": 0.174245,
     "contradiction_direct_blocked": true,
     "contradiction_cleared_approved": true

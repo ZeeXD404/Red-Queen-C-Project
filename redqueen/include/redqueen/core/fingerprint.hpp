@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -81,22 +82,66 @@ struct ExperimentFingerprint {
            ext == ".swp" || ext == ".log" || ext == ".json" || ext == ".csv";
   }
 
-  static std::filesystem::path find_project_root() {
+  static std::string& project_root_override_storage() {
+    static std::string override_path;
+    return override_path;
+  }
+
+  static void set_project_root_override(const std::string& path) {
+    project_root_override_storage() = path;
+  }
+
+  static bool is_valid_project_root(const std::filesystem::path& p) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path cur = fs::current_path(ec);
-    if (ec) return {};
-    for (int depth = 0; depth < 8; ++depth) {
-      if (fs::is_regular_file(cur / "Makefile", ec) &&
-          fs::is_directory(cur / "include" / "redqueen", ec)) {
+    return !p.empty() && fs::is_regular_file(p / "Makefile", ec) &&
+           fs::is_directory(p / "include" / "redqueen", ec);
+  }
+
+  static std::filesystem::path probe_ancestors_for_root(std::filesystem::path cur, int max_depth = 10) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (int depth = 0; depth < max_depth && !cur.empty(); ++depth) {
+      if (is_valid_project_root(cur)) {
         return fs::canonical(cur, ec);
       }
-      if (fs::is_regular_file(cur / "redqueen" / "Makefile", ec) &&
-          fs::is_directory(cur / "redqueen" / "include" / "redqueen", ec)) {
+      if (is_valid_project_root(cur / "redqueen")) {
         return fs::canonical(cur / "redqueen", ec);
       }
       if (!cur.has_parent_path() || cur == cur.parent_path()) break;
       cur = cur.parent_path();
+    }
+    return {};
+  }
+
+  static std::filesystem::path find_project_root(bool allow_exe_fallback = true) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (!project_root_override_storage().empty()) {
+      auto r = probe_ancestors_for_root(fs::path(project_root_override_storage()), 4);
+      if (!r.empty()) return r;
+    }
+    if (const char* env_root = std::getenv("RQ_PROJECT_ROOT")) {
+      if (env_root[0] != '\0') {
+        auto r = probe_ancestors_for_root(fs::path(env_root), 4);
+        if (!r.empty()) return r;
+      }
+    }
+    fs::path cur = fs::current_path(ec);
+    if (!ec) {
+      auto r = probe_ancestors_for_root(cur, 8);
+      if (!r.empty()) return r;
+    }
+    if (allow_exe_fallback) {
+#if defined(__linux__)
+      char exe_buf[4096]{};
+      const ssize_t n = ::readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
+      if (n > 0) {
+        exe_buf[n] = '\0';
+        auto r = probe_ancestors_for_root(fs::path(exe_buf).parent_path(), 10);
+        if (!r.empty()) return r;
+      }
+#endif
     }
     return {};
   }
@@ -176,7 +221,7 @@ struct ExperimentFingerprint {
   }
 
   static std::string hash_source_tree() {
-    const auto root = find_project_root();
+    const auto root = find_project_root(false);
     return hash_directory_tree(root);
   }
 

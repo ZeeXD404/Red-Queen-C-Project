@@ -1,0 +1,270 @@
+=== RUN build/scalar/bin/test_phase1_mkb ===
+[TEST] Bitstream, LEB128/ZigZag, CRC32C, SHA-256, Snapshot Framing...
+[TEST] Character Encoding (4 schemes), Normalization, Collisions & Words...
+[TEST] Binary Numbers (BigInt, Decimal, Rational, Arithmetic, Dual Representation)...
+[TEST] Concept Identity, Lexical Separation & Text-Free SemanticDecoder...
+[TEST] Directed Relations, Antisymmetry, Multi-Hop & Novel Composition...
+[TEST] Incremental Learning & RedQueenAgent Cognitive Core Integration...
+[TEST] Honest 14-Metric Efficiency Benchmark (Small vs Large)...
+[TEST] Phase 1.1 Legacy Coupling Isolation & g_mem Gate Consistency...
+[TEST] Phase 1.1 Bidirectional Provenance-Locked VSA <-> MKB Conflict Sync...
+[TEST] Phase 1.1 Long-Horizon Memory Plateau (7.5k steps, MKB OFF vs ON)...
+ALL PHASE 1 / 1.1 MKB TESTS PASSED.
+=== RUN build/scalar/bin/test_phase1_1_2_safety ===
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_store_remains_empty
+[PASS] B.schema_registered
+[PASS] B.rel_type_registered
+[PASS] B1.concept_created
+[PASS] B1.conflict_triggered
+[PASS] B1.status_is_Direct
+[PASS] B1.direct_contradiction_blocks_even_below_072
+[PASS] B2.status_is_Weak
+[PASS] B2.weak_contradiction_not_hard_blocked
+[PASS] B3.status_is_MultiSource_with_provenance
+[PASS] B3.multisource_contradiction_blocks
+[PASS] B4.unresolved_contradiction_defers
+[PASS] B5.resolve_ok
+[PASS] B5.resolved_status_is_None
+[PASS] B5.resolved_approves
+[PASS] B6.insufficient_evidence_distinct
+[PASS] B7.nan_query_flags_InvalidEvidence
+[PASS] B7.invalid_evidence_blocks_skill_gate
+[PASS] B8.irrelevant_contradiction_ignored
+[PASS] B9.relation_conflict_detected_with_provenance
+[PASS] B10.agent_concept_found
+[PASS] B10.reason_about_abstains_on_contradiction
+[PASS] B10.agent_skill_gate_blocks_direct_contradiction
+[PASS] C.valid_proto_created
+[PASS] C.reject_nan_obs
+[PASS] C.reject_posinf_obs
+[PASS] C.reject_neginf_obs
+[PASS] C.reject_nan_target
+[PASS] C.reject_zero_radius
+[PASS] C.reject_negative_radius
+[PASS] C.reject_dim_mismatch
+[PASS] C.previous_valid_state_preserved_verbatim
+[PASS] C.reject_nan_attr_vector
+[PASS] C.reject_nan_confidence
+[PASS] C.reject_gt1_confidence
+[PASS] C.reject_lt0_confidence
+[PASS] C.ingest_rejects_nan
+[PASS] C.ingest_rejects_negative_weight
+[PASS] C.extreme_scale_concepts_created
+[PASS] C.overflow_safe_nearest_1e200
+[PASS] C.underflow_safe_nearest_1e_200
+[PASS] C.zero_norm_query_safe
+[PASS] C.compose_extreme_scale_safe
+SUMMARY passed=55 failed=0 off_sym_promos=1 off_mkb_concepts=0
+=== RUN build/scalar/bin/test_phase1_1_6_closure ===
+[PHASE 1.1.6 CLOSURE TESTS] passed=23 failed=0
+=== RUN build/scalar/bin/test_stage1_reliability ===
+=== STAGE 1 & 1.1 RELIABILITY REGRESSION SUITE (F-07, F-08, F-14, F-18, Arena, CWD) ===
+[PASS] F07_selfeval_valid_surprise_increases_lr :: state_valid=1 lr=0.100000
+[PASS] F07_selfeval_nan_state_rejects_learning :: state_valid=0 lr=0.000000 consolidate=0
+[PASS] F07_selfeval_state_uncorrupted_after_nan :: mean_err=0.319612
+[PASS] F07_selfeval_inf_state_rejects_learning :: lr=0.000000
+[PASS] F14_l2_norm_1e200_no_overflow :: norm=141421356237309504286701290233099894141680932248190101510907058988138565936675667939540785757348545035907325915536730561285924083019261868209517082736724088726227639366719036082901672081751627792384000.000000
+[PASS] F14_l2_norm_1e-200_no_underflow :: norm=0.000000
+[PASS] F14_cosine_1e200_stable :: cos=1.000000
+[PASS] F14_cosine_1e-200_stable :: cos=1.000000
+[PASS] F14_l2_norm_nan_propagates_nan
+[PASS] F14_cosine_nan_propagates_nan
+[PASS] F14_l2_norm_pinf_is_inf
+[PASS] F14_l2_norm_ninf_is_inf
+[PASS] F14_clip_norm_rejects_nan
+[PASS] F14_clip_norm_rejects_pinf
+[PASS] F14_clip_norm_rejects_ninf
+[PASS] F14_clip_norm_1e200_rescales_cleanly :: clipped_n=5.000000
+[PASS] F07_pc_predict_rejects_nan
+[PASS] F07_pc_infer_rejects_inf
+[PASS] F07_pc_learn_rejects_nan_in
+[PASS] F07_pc_learn_rejects_nan_lr
+[PASS] F07_pc_state_uncorrupted
+[PASS] F07_cfc_step_rejects_nan
+[PASS] F07_cfc_step_rejects_ninf_dt
+[PASS] F07_cfc_learn_rejects_nan
+[PASS] F07_cfc_learn_rejects_inf_lr
+[PASS] F07_cfc_state_uncorrupted
+[PASS] F07_eprop_step_rejects_nan
+[PASS] F07_eprop_learn_rejects_ninf_tgt
+[PASS] F07_eprop_step_and_learn_rejects_nan
+[PASS] F07_eprop_state_uncorrupted
+[PASS] F07_dam_store_rejects_nan_key
+[PASS] F07_dam_store_rejects_inf_surprise
+[PASS] F14_dam_unsigned_timestamp_no_underflow :: kept_high_surprise_k1
+[PASS] F07_dam_recall_rejects_nan_query
+[PASS] F07_wm_write_rejects_nan_vec
+[PASS] F07_wm_write_rejects_nan_gate
+[PASS] F07_wm_query_rejects_nan
+[PASS] F07_wm_state_uncorrupted
+[PASS] F07_adrep_encode_rejects_inf
+[PASS] F07_adrep_adapt_rejects_inf_in
+[PASS] F07_adrep_adapt_rejects_nan_td
+[PASS] F07_adrep_state_uncorrupted
+[PASS] F07_wm_model_observe_init_rejects_nan
+[PASS] F07_wm_model_observe_rejects_inf_act
+[PASS] F07_wm_model_observe_learn_rejects_nan_obs
+[PASS] F07_wm_model_observe_learn_rejects_nan_rew
+[PASS] F07_wm_model_novelty_rejects_nan
+[PASS] F07_wm_model_rollout_rejects_ninf
+[PASS] F07_wm_model_state_uncorrupted
+[PASS] F08_std_vector_not_auto_tracked :: delta=0
+[PASS] F08_aligned_buffer_is_tracked :: delta=8192
+[PASS] F08_aligned_buffer_freed_cleanly
+[FAIL] F18_fingerprint_cwd_independent :: from_redqueen=unavailable from_parent=unavailable
+[PASS] F18_fingerprint_ignores_logs_and_backups :: clean=458fac393407258a (2 files) noisy=458fac393407258a (2 files)
+[PASS] F18_fingerprint_delimiter_prevents_boundary_collision :: h1=e1c50417e1baafa8 (2 files) h2=458fac393407258a (2 files)
+[PASS] F18_fingerprint_outside_repo_returns_unavailable :: from_tmp=unavailable
+[PASS] S1_1_aligned_buffer_mul_overflow_throws_bad_alloc
+[PASS] S1_1_aligned_buffer_pad_overflow_throws_bad_alloc
+[PASS] S1_1_bump_arena_zero_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_non_pow2_alignment_throws_invalid_arg
+[PASS] S1_1_bump_arena_size_overflow_throws_bad_alloc
+=== SUMMARY: pass=60 fail=1 ===
+=== RUN build/scalar/bin/test_phase0_p0_closure ===
+=== RQ-UCA Phase 0 P0.1-P0.4 Closure & Cross-Interaction Tests ===
+[PASS] P0.1_ABA_unlabeled_isolation — a_before=0.846465 a_after=0.929143 b_after=0.970202
+[PASS] P0.1_BA_reverse_order — ba_b=0.877827 ba_a=0.917009
+[PASS] P0.1_domain_id_hard_isolation — qa0=0.898155 qb0=-0.898155
+[PASS] P0.1_same_domain_conflict_triggers_revision — total_revised=1
+[PASS] P0.1_broad_linear_law_heldout — ho_mse=0.096010
+[PASS] P0.2_single_record_abstains — dec=InsufficientEvidence
+[PASS] P0.2_duplicate_source_blocked — indep=1 dup=1
+[PASS] P0.2_self_sup_does_not_inflate — indep=1
+[PASS] P0.2_two_independent_sources_predict — dec=TentativePrediction conf=0.680183
+[PASS] P0.2_angular_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_radial_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_mixed_confidence_abstains — mean_conf=0.625000
+[PASS] P0.2_conflict_abstains — dec=ContradictoryEvidence
+[PASS] P0.2_SELF07_autocorrelation_intact
+[PASS] P0.3_polarity_flip_closed_loop — on=0.979039 off=-0.112952
+[PASS] P0.3_magnitude_scale_closed_loop — gain=0.989925
+[PASS] P0.3_rotated_coupled_actuators — on=0.818715 off=-2.663794
+[PASS] P0.3_noisy_plant_adaptation — gain=0.479750
+[PASS] P0.3_delayed_plant_finite — gain=-2.611647
+[PASS] P0.3_arbitration_CemPlanner — cem_world_model_default
+[PASS] P0.3_arbitration_skill_gate_traceable — skill_gate_selected_no_cem_action
+[PASS] P0.3_arbitration_DeferredScaled — deferred_no_action
+[PASS] P0.4_N5_self_correction_and_frozen_invariance — pass=10/10 froz=1/10 mean_acc=0.712458
+[PASS] P0.4_orthogonal_scopes_and_provenance — scopes=3 acc=(0.999713,0.899464,0.861876) prov=3/3
+[PASS] X1_E11_plus_N8 — a_acc=0.870818
+[PASS] X2_E9_plus_N5 — dist=1.191495 eb=0.699349 ea=0.145036
+[PASS] X3_E9_plus_skill_gate — gain=0.808859 arb=12/12
+[PASS] X4_E11_plus_CL65 — ra=0.864136 rb=0.943885 bank=2
+[PASS] X5_hyp_revision_plus_episodic_evidence — vers=2 rev=1
+[PASS] X6_CL_plus_structural_transfer — ra=0.930874
+Phase 0 Closure Summary: 30 passed, 0 failed.
+=== RUN build/scalar/bin/test_stage6_2_integrity_repair (/tmp default) ===
+
+=== A1: Conflict Resolution Integrity (CR-1..CR-10) ===
+[PASS] CR-1 Competing targets grouped & excluded prior to resolution (gid=1)
+[PASS] CR-2 3-version conflict selects exactly 1 and rejects 2 (sel=1,rej=2)
+[PASS] CR-3 Rejected versions excluded across all 4 replay modes
+[PASS] CR-4 Legacy mark_conflict_resolved picks single winner & is idempotent (sel=1,rej=1)
+[PASS] CR-5 resolve_conflict_by_group resolves exact member & rejects peers
+[PASS] CR-6 Two distinct DAM keys with cos>0.9999 stay isolated during resolution
+[PASS] CR-7 End-to-end DAM + ConsolidationBank linked resolution updates selected & rejected
+[PASS] CR-8 Provenance history & resolution_reason preserved on both versions
+[PASS] CR-9 Re-resolution flips selected/rejected consistently
+[PASS] CR-10 Non-existent version resolution leaves conflict unresolved safely
+
+=== A2: Experience Identity Integrity (EI-1..EI-10) ===
+[PASS] EI-1 Transitions with different prev_observation stay distinct
+[PASS] EI-2 Transitions with different action stay distinct
+[PASS] EI-3 Transitions with different next_observation stay distinct
+[PASS] EI-4 Transitions with different reward or dt stay distinct
+[PASS] EI-5 Distinct task_domain_id prevents cross-domain merge
+[PASS] EI-6 Supervised, Episodic, and Transition types stay separated
+[PASS] EI-7 Forced hash collision never merges distinct contents
+[PASS] EI-8 True duplicate preserves temporal step_created & provenance_history
+[PASS] EI-9 ResolvedRejected record never merges into active record
+[PASS] EI-10 Invalid NaN/negative-dt/dim-mismatch records cleanly rejected
+
+=== A3: Replay Sampling Integrity (RS-1..RS-10) ===
+[PASS] RS-1 UniformRandom has 0 duplicate indices across 500 batches (dup_batches=0)
+[PASS] RS-2 Oversized batch caps cleanly to eligible count without duplicates
+[PASS] RS-3 SelectivePriority produces 10 unique indices
+[PASS] RS-4 FifoRecency selects oldest 6 unique items in order
+[PASS] RS-5 RecentOnly selects newest 6 unique items
+[PASS] RS-6 NoReplay returns empty batch
+[PASS] RS-7 UniformRandom excludes unresolved (2) and rejected (1) accurately (picked=7)
+[PASS] RS-8 UniformRandom is bit-exact deterministic per seed
+[PASS] RS-9 Chi-squared uniformity passes across 20 seeds x 200 draws (df=9) (chi2=10.23,exp=1600.00)
+[PASS] RS-10 Empty bank and zero batch_size handled cleanly
+
+=== A4: Memory & Benchmark Audit (BA-1..BA-10) ===
+[PASS] BA-1 Historical Stage 6.1/6.2 JSON snapshot preserved untouched
+[PASS] BA-2 Logical capacities strictly bounded across 1k/5k/10k
+[PASS] BA-3 VSA estimated bytes within 4 MiB cap (est=2721048)
+[PASS] BA-4 ConsolidationBank estimated bytes within 8 MiB cap (est=314616)
+[PASS] BA-5 All losses and VSA KB norm remain finite across 10k steps
+[PASS] BA-6 5k->10k AlignedBuffer and allocator growth bounded (<512 KiB) (aligned_d=175104,uord_d=375616)
+[PASS] BA-7 OS VmRSS reported independently from tracked bytes (vmrss_kb=15444)
+[PASS] BA-8 Distinct AlignedBuffer vs glibc mallinfo2 uordblks accounting recorded (aligned=3332800,uord=4517744)
+[PASS] BA-9 Real 64-bit source fingerprint captured (non-placeholder) (hash=3444dbe9765296dc (126 files),bin=b86cb26819056fce)
+[PASS] BA-10 Fresh fingerprinted audit written to stage6_2_repair_memory_audit.json (/app/applet/redqueen/logs/stage6_2_repair_memory_audit.json)
+
+Stage 6.2 Integrity Repair Summary: 40/40 passed, 0 failed.
+=== RUN build/scalar/bin/test_stage6_2_integrity_repair (/tmp explicit) ===
+
+=== A1: Conflict Resolution Integrity (CR-1..CR-10) ===
+[PASS] CR-1 Competing targets grouped & excluded prior to resolution (gid=1)
+[PASS] CR-2 3-version conflict selects exactly 1 and rejects 2 (sel=1,rej=2)
+[PASS] CR-3 Rejected versions excluded across all 4 replay modes
+[PASS] CR-4 Legacy mark_conflict_resolved picks single winner & is idempotent (sel=1,rej=1)
+[PASS] CR-5 resolve_conflict_by_group resolves exact member & rejects peers
+[PASS] CR-6 Two distinct DAM keys with cos>0.9999 stay isolated during resolution
+[PASS] CR-7 End-to-end DAM + ConsolidationBank linked resolution updates selected & rejected
+[PASS] CR-8 Provenance history & resolution_reason preserved on both versions
+[PASS] CR-9 Re-resolution flips selected/rejected consistently
+[PASS] CR-10 Non-existent version resolution leaves conflict unresolved safely
+
+=== A2: Experience Identity Integrity (EI-1..EI-10) ===
+[PASS] EI-1 Transitions with different prev_observation stay distinct
+[PASS] EI-2 Transitions with different action stay distinct
+[PASS] EI-3 Transitions with different next_observation stay distinct
+[PASS] EI-4 Transitions with different reward or dt stay distinct
+[PASS] EI-5 Distinct task_domain_id prevents cross-domain merge
+[PASS] EI-6 Supervised, Episodic, and Transition types stay separated
+[PASS] EI-7 Forced hash collision never merges distinct contents
+[PASS] EI-8 True duplicate preserves temporal step_created & provenance_history
+[PASS] EI-9 ResolvedRejected record never merges into active record
+[PASS] EI-10 Invalid NaN/negative-dt/dim-mismatch records cleanly rejected
+
+=== A3: Replay Sampling Integrity (RS-1..RS-10) ===
+[PASS] RS-1 UniformRandom has 0 duplicate indices across 500 batches (dup_batches=0)
+[PASS] RS-2 Oversized batch caps cleanly to eligible count without duplicates
+[PASS] RS-3 SelectivePriority produces 10 unique indices
+[PASS] RS-4 FifoRecency selects oldest 6 unique items in order
+[PASS] RS-5 RecentOnly selects newest 6 unique items
+[PASS] RS-6 NoReplay returns empty batch
+[PASS] RS-7 UniformRandom excludes unresolved (2) and rejected (1) accurately (picked=7)
+[PASS] RS-8 UniformRandom is bit-exact deterministic per seed
+[PASS] RS-9 Chi-squared uniformity passes across 20 seeds x 200 draws (df=9) (chi2=10.23,exp=1600.00)
+[PASS] RS-10 Empty bank and zero batch_size handled cleanly
+
+=== A4: Memory & Benchmark Audit (BA-1..BA-10) ===
+[PASS] BA-1 Historical Stage 6.1/6.2 JSON snapshot preserved untouched
+[PASS] BA-2 Logical capacities strictly bounded across 1k/5k/10k
+[PASS] BA-3 VSA estimated bytes within 4 MiB cap (est=2721048)
+[PASS] BA-4 ConsolidationBank estimated bytes within 8 MiB cap (est=314616)
+[PASS] BA-5 All losses and VSA KB norm remain finite across 10k steps
+[PASS] BA-6 5k->10k AlignedBuffer and allocator growth bounded (<512 KiB) (aligned_d=175104,uord_d=372864)
+[PASS] BA-7 OS VmRSS reported independently from tracked bytes (vmrss_kb=14692)
+[PASS] BA-8 Distinct AlignedBuffer vs glibc mallinfo2 uordblks accounting recorded (aligned=3332800,uord=4524992)
+[PASS] BA-9 Real 64-bit source fingerprint captured (non-placeholder) (hash=3444dbe9765296dc (126 files),bin=b86cb26819056fce)
+[PASS] BA-10 Fresh fingerprinted audit written to stage6_2_repair_memory_audit.json (/tmp/rq_s62_exp/logs/stage6_2_repair_memory_audit.json)
+
+Stage 6.2 Integrity Repair Summary: 40/40 passed, 0 failed.

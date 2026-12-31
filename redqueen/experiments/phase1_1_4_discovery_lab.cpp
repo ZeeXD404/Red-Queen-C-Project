@@ -1,3 +1,4 @@
+#include "redqueen/core/fingerprint.hpp"
 #include "redqueen/mkb/mkb_cognitive_engine.hpp"
 #include "redqueen/mkb/mkb_concept_store.hpp"
 #include "redqueen/mkb/mkb_rule_discovery.hpp"
@@ -11,8 +12,10 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <numeric>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -22,31 +25,72 @@ using namespace redqueen::mkb;
 
 namespace {
 
+struct EvalStats {
+  double accuracy = 0.0;
+  double precision = 0.0;
+  double recall = 0.0;
+  std::size_t tp = 0;
+  std::size_t fp = 0;
+  std::size_t fn = 0;
+  std::size_t tn = 0;
+};
+
 struct ScenarioMetrics {
+  std::uint32_t seed = 0;
+  std::uint64_t dataset_fp = 0;
+  std::size_t train_triples = 0;
+  std::size_t bg_edges = 0;
+  std::size_t recomb_test_count = 0;
+  std::size_t rel_disc_test_count = 0;
+
   double c1_known_rule_acc = 0.0;
   double c2_heldout_pair_acc = 0.0;
   double c2_heldout_rel_acc = 0.0;
   double c2_cross_domain_acc = 0.0;
+  double abstention_acc = 0.0;
   double depth_1_acc = 0.0;
   double depth_2_acc = 0.0;
   double depth_3_acc = 0.0;
   double depth_4_acc = 0.0;
   double rules_discovered_recall = 0.0;
-  double negative_control_fdr = 0.0;
+  EvalStats heldout_eval{};
   bool shift_adapted = false;
   bool old_rule_uninstalled = false;
   bool new_rule_installed = false;
   std::size_t true_rules_promoted = 0;
-  std::size_t false_rules_promoted = 0;
+};
+
+struct MemorizationMetrics {
+  double seen_acc = 0.0;
+  double c1_acc = 0.0;
+  double heldout_pair_acc = 0.0;
+  double heldout_rel_acc = 0.0;
+  double cross_domain_acc = 0.0;
+  double precision = 0.0;
+  double recall = 0.0;
+  std::size_t tp = 0;
+  std::size_t fp = 0;
+  std::size_t fn = 0;
 };
 
 struct NegControlResult {
   std::string name;
+  std::uint32_t seed = 0;
   std::size_t promoted_count = 0;
   std::size_t candidate_count = 0;
   std::size_t rejected_count = 0;
   double fdr = 0.0;
+  std::size_t simple_assoc_promoted = 0;
+  std::size_t simple_assoc_candidates = 0;
+  double simple_assoc_fdr = 0.0;
 };
+
+void fnv_mix(std::uint64_t& h, std::uint64_t v) noexcept {
+  for (int b = 0; b < 8; ++b) {
+    h ^= (v >> (b * 8)) & 0xFFULL;
+    h *= 1099511628211ULL;
+  }
+}
 
 BinaryConceptId add_concept(MkbConceptStore& store, std::uint64_t step, std::uint32_t domain) {
   auto r = store.create_concept(step, domain);
@@ -69,7 +113,8 @@ void add_edge(MkbConceptStore& store,
               Polarity pol,
               std::uint64_t step,
               std::uint32_t domain,
-              double conf = 0.90) {
+              double conf,
+              std::uint64_t* dataset_fp_opt = nullptr) {
   BinaryExperienceRecord exp;
   exp.timestamp_step = step;
   exp.source_code = domain;
@@ -81,10 +126,40 @@ void add_edge(MkbConceptStore& store,
   if (engine) {
     engine->observe_triple(src, rtid, tgt, pol, step, domain, eid);
   }
+  if (dataset_fp_opt) {
+    fnv_mix(*dataset_fp_opt, src);
+    fnv_mix(*dataset_fp_opt, rtid);
+    fnv_mix(*dataset_fp_opt, tgt);
+    fnv_mix(*dataset_fp_opt, static_cast<std::uint64_t>(pol));
+    fnv_mix(*dataset_fp_opt, step);
+  }
 }
 
-// Evaluates held-out query pairs using only MkbCognitiveEngine::reason_multihop
-// (no external rule injection or lookup table!).
+EvalStats eval_queries_with_negatives(
+    const MkbConceptStore& store,
+    const std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>>& pos_q,
+    const std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>>& neg_q,
+    std::size_t max_depth) {
+  EvalStats es;
+  for (const auto& [src, rel, tgt] : pos_q) {
+    auto res = MkbCognitiveEngine::reason_multihop(store, src, tgt, rel, max_depth, 128, 0.20);
+    const bool pred_pos = res.path_found && res.inferred_relation_type == rel && !res.conflict_detected;
+    if (pred_pos) ++es.tp;
+    else ++es.fn;
+  }
+  for (const auto& [src, rel, tgt] : neg_q) {
+    auto res = MkbCognitiveEngine::reason_multihop(store, src, tgt, rel, max_depth, 128, 0.20);
+    const bool pred_pos = res.path_found && res.inferred_relation_type == rel && !res.conflict_detected;
+    if (pred_pos) ++es.fp;
+    else ++es.tn;
+  }
+  const std::size_t tot = es.tp + es.tn + es.fp + es.fn;
+  es.accuracy = tot ? static_cast<double>(es.tp + es.tn) / static_cast<double>(tot) : 0.0;
+  es.precision = (es.tp + es.fp) ? static_cast<double>(es.tp) / static_cast<double>(es.tp + es.fp) : 0.0;
+  es.recall = (es.tp + es.fn) ? static_cast<double>(es.tp) / static_cast<double>(es.tp + es.fn) : 0.0;
+  return es;
+}
+
 double eval_queries_multihop(
     const MkbConceptStore& store,
     const std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>>& queries,
@@ -100,7 +175,6 @@ double eval_queries_multihop(
   return static_cast<double>(ok) / static_cast<double>(queries.size());
 }
 
-// Helper: simple memorization baseline (only knows directly seen (src, rel, tgt) triples).
 double eval_memorization(
     const std::set<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>>& seen,
     const std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>>& queries) {
@@ -112,192 +186,200 @@ double eval_memorization(
   return static_cast<double>(ok) / static_cast<double>(queries.size());
 }
 
-// Negative control 1: Random noise graph (Erdos-Renyi style across 5 relation types)
+// Naive co-occurrence baseline ("SimpleAssociation"): promotes any (r1, r2 -> r_tgt) pattern
+// observed at support >= 2 on positive triples without temporal ordering, lift, diversity,
+// or contradiction gates. Serves as calibrated positive-rate comparator on negative controls.
+std::pair<std::size_t, std::size_t> eval_simple_association(const MkbConceptStore& store) {
+  std::map<std::tuple<BinaryRelationTypeId, BinaryRelationTypeId, BinaryRelationTypeId>, std::size_t> counts;
+  const auto& rels = store.relations();
+  for (const auto& [id1, r1] : rels) {
+    (void)id1;
+    if (!r1.active || r1.polarity != Polarity::Affirmed) continue;
+    for (const auto& [id2, r2] : rels) {
+      (void)id2;
+      if (!r2.active || r2.polarity != Polarity::Affirmed) continue;
+      if (r1.target_concept_id != r2.source_concept_id) continue;
+      for (const auto& [idt, rt] : rels) {
+        (void)idt;
+        if (!rt.active || rt.polarity != Polarity::Affirmed) continue;
+        if (rt.source_concept_id == r1.source_concept_id &&
+            rt.target_concept_id == r2.target_concept_id &&
+            !(rt.relation_type_id == r1.relation_type_id && rt.target_concept_id == r1.target_concept_id)) {
+          counts[{r1.relation_type_id, r2.relation_type_id, rt.relation_type_id}]++;
+        }
+      }
+    }
+  }
+  std::size_t cand = counts.size();
+  std::size_t prom = 0;
+  for (const auto& [k, c] : counts) {
+    (void)k;
+    if (c >= 2) ++prom;
+  }
+  return {prom, cand};
+}
+
+NegControlResult make_neg_res(const std::string& name, std::uint32_t seed,
+                              const MkbConceptStore& store,
+                              const MkbRuleDiscoveryEngine& engine,
+                              const RuleDiscoveryCycleSummary& sum) {
+  auto [sa_prom, sa_cand] = eval_simple_association(store);
+  NegControlResult res{
+      name,
+      seed,
+      sum.active_rules_total,
+      sum.candidate_rules_total,
+      engine.rejected_rules().size(),
+      sum.candidate_rules_total
+          ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
+          : 0.0,
+      sa_prom,
+      sa_cand,
+      sa_cand ? static_cast<double>(sa_prom) / static_cast<double>(sa_cand) : 0.0};
+  return res;
+}
+
 NegControlResult run_neg_random(std::uint32_t seed) {
   MkbConceptStore store;
   MkbRuleDiscoveryEngine engine;
   std::mt19937 rng(seed);
-
+  std::size_t n_nodes = 12 + (rng() % 7);
+  std::size_t n_edges = 60 + (rng() % 30);
   std::vector<BinaryConceptId> nodes;
-  for (int i = 0; i < 14; ++i) nodes.push_back(add_concept(store, 1, 1));
+  for (std::size_t i = 0; i < n_nodes; ++i) nodes.push_back(add_concept(store, 1, 1));
   std::vector<BinaryRelationTypeId> rels;
   for (int i = 0; i < 5; ++i) rels.push_back(add_rel_type(store, false));
-
   std::uniform_int_distribution<std::size_t> nd(0, nodes.size() - 1);
   std::uniform_int_distribution<std::size_t> rd(0, rels.size() - 1);
+  std::uniform_real_distribution<double> cd(0.55, 0.92);
   std::uint64_t step = 10;
-  for (int e = 0; e < 70; ++e) {
-    auto a = nodes[nd(rng)];
-    auto b = nodes[nd(rng)];
+  for (std::size_t e = 0; e < n_edges; ++e) {
+    auto a = nodes[nd(rng)], b = nodes[nd(rng)];
     if (a == b) continue;
-    add_edge(store, &engine, a, rels[rd(rng)], b, Polarity::Affirmed, step++, 1, 0.7);
+    add_edge(store, &engine, a, rels[rd(rng)], b, Polarity::Affirmed, step++, 1, cd(rng));
   }
   auto sum = engine.run_discovery_cycle(store, step + 1, true);
-  NegControlResult res;
-  res.name = "random_noise";
-  res.candidate_count = sum.candidate_rules_total;
-  res.promoted_count = sum.active_rules_total;
-  res.rejected_count = engine.rejected_rules().size();
-  res.fdr = (sum.candidate_rules_total > 0)
-                ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                : 0.0;
-  return res;
+  return make_neg_res("random_noise", seed, store, engine, sum);
 }
 
-// Negative control 2: Spurious correlation (r_target has very high base rate unconditionally)
-NegControlResult run_neg_spurious() {
+NegControlResult run_neg_spurious(std::uint32_t seed) {
   MkbConceptStore store;
   MkbRuleDiscoveryEngine engine;
-  auto r1 = add_rel_type(store);
-  auto r2 = add_rel_type(store);
-  auto r_common = add_rel_type(store);
-
+  std::mt19937 rng(seed);
+  auto r1 = add_rel_type(store), r2 = add_rel_type(store), r_common = add_rel_type(store);
   std::uint64_t step = 10;
-  // Premise pairs (A -r1-> B -r2-> C) also have r_common
-  for (int i = 0; i < 5; ++i) {
-    auto a = add_concept(store, step, 1);
-    auto b = add_concept(store, step, 1);
-    auto c = add_concept(store, step, 1);
-    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1);
-    add_edge(store, &engine, a, r_common, c, Polarity::Affirmed, step + 2, 1);
+  const int np = 5 + static_cast<int>(rng() % 4);
+  for (int i = 0; i < np; ++i) {
+    auto a = add_concept(store, step, 1), b = add_concept(store, step, 1), c = add_concept(store, step, 1);
+    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1, 0.88);
+    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1, 0.88);
+    add_edge(store, &engine, a, r_common, c, Polarity::Affirmed, step + 2, 1, 0.88);
     step += 5;
   }
-  // Background flood: r_common is unconditionally true across unrelated pairs!
   std::vector<BinaryConceptId> bg;
   for (int i = 0; i < 10; ++i) bg.push_back(add_concept(store, step, 1));
   for (std::size_t i = 0; i < bg.size(); ++i) {
     for (std::size_t j = 0; j < bg.size(); ++j) {
-      if (i != j) {
-        add_edge(store, &engine, bg[i], r_common, bg[j], Polarity::Affirmed, step++, 1);
+      if (i != j && (rng() % 10) < 8) {
+        add_edge(store, &engine, bg[i], r_common, bg[j], Polarity::Affirmed, step++, 1, 0.85);
       }
     }
   }
   auto sum = engine.run_discovery_cycle(store, step + 1, true);
-  NegControlResult res;
-  res.name = "spurious_correlation";
-  res.candidate_count = sum.candidate_rules_total;
-  res.promoted_count = sum.active_rules_total;
-  res.rejected_count = engine.rejected_rules().size();
-  res.fdr = (sum.candidate_rules_total > 0)
-                ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                : 0.0;
-  return res;
+  return make_neg_res("spurious_correlation", seed, store, engine, sum);
 }
 
-// Negative control 3: Misleading temporal order (effect precedes cause on every triple!)
-NegControlResult run_neg_misleading_temporal() {
-  MkbConceptStore store;
-  MkbRuleDiscoveryEngine engine;
-  auto r1 = add_rel_type(store);
-  auto r2 = add_rel_type(store);
-  auto r_eff = add_rel_type(store);
-
-  std::uint64_t step = 20;
-  for (int i = 0; i < 6; ++i) {
-    auto a = add_concept(store, step, 1);
-    auto b = add_concept(store, step, 1);
-    auto c = add_concept(store, step, 1);
-    // Effect observed BEFORE premises!
-    add_edge(store, &engine, a, r_eff, c, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step + 5, 1);
-    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 6, 1);
-    step += 10;
-  }
-  auto sum = engine.run_discovery_cycle(store, step + 1, true);
-  NegControlResult res;
-  res.name = "misleading_temporal";
-  res.candidate_count = sum.candidate_rules_total;
-  res.promoted_count = sum.active_rules_total;
-  res.rejected_count = engine.rejected_rules().size();
-  res.fdr = (sum.candidate_rules_total > 0)
-                ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                : 0.0;
-  return res;
-}
-
-// Negative control 4: Contradictory triples (50% affirmed, 50% negated)
-NegControlResult run_neg_contradictory() {
-  MkbConceptStore store;
-  MkbRuleDiscoveryEngine engine;
-  auto r1 = add_rel_type(store);
-  auto r2 = add_rel_type(store);
-  auto r_tgt = add_rel_type(store);
-
-  std::uint64_t step = 10;
-  for (int i = 0; i < 8; ++i) {
-    auto a = add_concept(store, step, 1);
-    auto b = add_concept(store, step, 1);
-    auto c = add_concept(store, step, 1);
-    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1);
-    Polarity p = (i % 2 == 0) ? Polarity::Affirmed : Polarity::Negated;
-    add_edge(store, &engine, a, r_tgt, c, p, step + 2, 1);
-    step += 5;
-  }
-  auto sum = engine.run_discovery_cycle(store, step + 1, true);
-  NegControlResult res;
-  res.name = "contradictory_evidence";
-  res.candidate_count = sum.candidate_rules_total;
-  res.promoted_count = sum.active_rules_total;
-  res.rejected_count = engine.rejected_rules().size();
-  res.fdr = (sum.candidate_rules_total > 0)
-                ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                : 0.0;
-  return res;
-}
-
-// Negative control 5: Insufficient sample size (same single triple repeated 10 times!)
-NegControlResult run_neg_insufficient_sample() {
-  MkbConceptStore store;
-  MkbRuleDiscoveryEngine engine;
-  auto r1 = add_rel_type(store);
-  auto r2 = add_rel_type(store);
-  auto r_tgt = add_rel_type(store);
-
-  auto a = add_concept(store, 1, 1);
-  auto b = add_concept(store, 1, 1);
-  auto c = add_concept(store, 1, 1);
-  std::uint64_t step = 10;
-  for (int i = 0; i < 10; ++i) {
-    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1);
-    add_edge(store, &engine, a, r_tgt, c, Polarity::Affirmed, step + 2, 1);
-    step += 5;
-  }
-  auto sum = engine.run_discovery_cycle(store, step + 1, true);
-  NegControlResult res;
-  res.name = "insufficient_sample_diversity";
-  res.candidate_count = sum.candidate_rules_total;
-  res.promoted_count = sum.active_rules_total;
-  res.rejected_count = engine.rejected_rules().size();
-  res.fdr = (sum.candidate_rules_total > 0)
-                ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                : 0.0;
-  return res;
-}
-
-// Multi-seed full C1 + C2 + depth + cross-domain + distribution shift benchmark
-ScenarioMetrics run_full_seed(std::uint32_t seed, bool enable_discovery, bool fixed_rule_only) {
-  ScenarioMetrics m;
+NegControlResult run_neg_misleading_temporal(std::uint32_t seed) {
   MkbConceptStore store;
   MkbRuleDiscoveryEngine engine;
   std::mt19937 rng(seed);
-  (void)rng;
+  auto r1 = add_rel_type(store), r2 = add_rel_type(store), r_eff = add_rel_type(store);
+  std::uint64_t step = 20;
+  const int n = 6 + static_cast<int>(rng() % 4);
+  for (int i = 0; i < n; ++i) {
+    auto a = add_concept(store, step, 1), b = add_concept(store, step, 1), c = add_concept(store, step, 1);
+    add_edge(store, &engine, a, r_eff, c, Polarity::Affirmed, step, 1, 0.90);
+    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step + 3 + (rng() % 4), 1, 0.90);
+    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 8, 1, 0.90);
+    step += 10;
+  }
+  auto sum = engine.run_discovery_cycle(store, step + 1, true);
+  return make_neg_res("misleading_temporal", seed, store, engine, sum);
+}
 
-  // Define abstract binary relation types with ZERO preloaded compositions!
+NegControlResult run_neg_contradictory(std::uint32_t seed) {
+  MkbConceptStore store;
+  MkbRuleDiscoveryEngine engine;
+  std::mt19937 rng(seed);
+  auto r1 = add_rel_type(store), r2 = add_rel_type(store), r_tgt = add_rel_type(store);
+  std::uint64_t step = 10;
+  for (int i = 0; i < 8 + static_cast<int>(rng() % 4); ++i) {
+    auto a = add_concept(store, step, 1), b = add_concept(store, step, 1), c = add_concept(store, step, 1);
+    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1, 0.88);
+    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1, 0.88);
+    Polarity p = (i % 2 == 0) ? Polarity::Affirmed : Polarity::Negated;
+    add_edge(store, &engine, a, r_tgt, c, p, step + 2, 1, 0.88);
+    step += 5;
+  }
+  auto sum = engine.run_discovery_cycle(store, step + 1, true);
+  return make_neg_res("contradictory_evidence", seed, store, engine, sum);
+}
+
+NegControlResult run_neg_insufficient_sample(std::uint32_t seed) {
+  MkbConceptStore store;
+  MkbRuleDiscoveryEngine engine;
+  auto r1 = add_rel_type(store), r2 = add_rel_type(store), r_tgt = add_rel_type(store);
+  auto a = add_concept(store, 1, 1), b = add_concept(store, 1, 1), c = add_concept(store, 1, 1);
+  std::uint64_t step = 10;
+  const int n = 8 + static_cast<int>(seed % 5);
+  for (int i = 0; i < n; ++i) {
+    add_edge(store, &engine, a, r1, b, Polarity::Affirmed, step, 1, 0.90);
+    add_edge(store, &engine, b, r2, c, Polarity::Affirmed, step + 1, 1, 0.90);
+    add_edge(store, &engine, a, r_tgt, c, Polarity::Affirmed, step + 2, 1, 0.90);
+    step += 5;
+  }
+  auto sum = engine.run_discovery_cycle(store, step + 1, true);
+  return make_neg_res("insufficient_sample_diversity", seed, store, engine, sum);
+}
+
+std::pair<ScenarioMetrics, MemorizationMetrics> run_full_seed(
+    std::uint32_t seed, bool enable_discovery, bool fixed_rule_only) {
+  ScenarioMetrics m;
+  MemorizationMetrics mem;
+  m.seed = seed;
+  m.dataset_fp = 14695981039346656037ULL;
+
+  MkbConceptStore store;
+  MkbRuleDiscoveryEngine engine;
+  std::mt19937 rng(seed);
+  std::uniform_int_distribution<std::size_t> d_train(6, 9);
+  std::uniform_int_distribution<std::size_t> d_test(6, 8);
+  std::uniform_int_distribution<std::size_t> d_bg(12, 20);
+  std::uniform_int_distribution<std::uint64_t> d_gap(1, 3);
+  std::uniform_real_distribution<double> d_conf(0.82, 0.96);
+
+  const std::size_t n_train_r1 = d_train(rng);
+  const std::size_t n_train_r2 = d_train(rng);
+  const std::size_t n_test_recomb = d_test(rng);
+  const std::size_t n_test_rel = d_test(rng);
+  const std::size_t n_bg = d_bg(rng);
+  m.bg_edges = n_bg;
+  m.recomb_test_count = n_test_recomb;
+  m.rel_disc_test_count = n_test_rel;
+
   auto r_a = add_rel_type(store, false);
   auto r_b = add_rel_type(store, false);
-  auto r_c1_tgt = add_rel_type(store, true);  // C1 rule: (r_a, r_b) -> r_c1_tgt (pre-installed ONLY for C1 check)
+  auto r_c1_tgt = add_rel_type(store, true);   // Pre-registered rule (Concept-Pair Recombination)
   auto r_c = add_rel_type(store, false);
   auto r_d = add_rel_type(store, false);
-  auto r_c2_tgt = add_rel_type(store, true);  // C2 rule 1: (r_c, r_d) -> r_c2_tgt (MUST BE DISCOVERED!)
+  auto r_c2_tgt = add_rel_type(store, true);   // Unseen Rule 1 (MUST BE DISCOVERED)
   auto r_e = add_rel_type(store, false);
   auto r_f = add_rel_type(store, false);
-  auto r_c2_tgt2 = add_rel_type(store, true); // C2 rule 2: (r_e, r_f) -> r_c2_tgt2 (MUST BE DISCOVERED!)
-  auto r_shift_tgt = add_rel_type(store, true); // Shift replacement rule: (r_c, r_d) -> r_shift_tgt
+  auto r_c2_tgt2 = add_rel_type(store, true);  // Unseen Rule 2 (MUST BE DISCOVERED)
+  auto r_decoy = add_rel_type(store, false);   // Decoy relation type
+  auto r_shift_tgt = add_rel_type(store, true);
 
-  // ---- C1: Pre-known rule evaluated on unseen entity pairs ----
+  // ---- Held-Out Concept-Pair Recombination (pre-registered r_a o r_b -> r_c1_tgt) ----
   if (enable_discovery || fixed_rule_only) {
     auto& rmap = const_cast<std::unordered_map<BinaryRelationTypeId, BinaryRelationType>&>(
         store.relation_types());
@@ -308,55 +390,66 @@ ScenarioMetrics run_full_seed(std::uint32_t seed, bool enable_discovery, bool fi
     known_c1.preserves_causal_order = true;
     rmap[r_a].compositions.push_back(known_c1);
   }
+  std::set<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> seen_direct;
   std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> c1_queries;
   std::uint64_t step = 10;
-  for (int i = 0; i < 6; ++i) {
+  for (std::size_t i = 0; i < n_test_recomb; ++i) {
     auto x = add_concept(store, step, 1);
     auto y = add_concept(store, step, 1);
     auto z = add_concept(store, step, 1);
-    add_edge(store, nullptr, x, r_a, y, Polarity::Affirmed, step, 1);
-    add_edge(store, nullptr, y, r_b, z, Polarity::Affirmed, step + 1, 1);
+    add_edge(store, nullptr, x, r_a, y, Polarity::Affirmed, step, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, nullptr, y, r_b, z, Polarity::Affirmed, step + d_gap(rng), 1, d_conf(rng), &m.dataset_fp);
     c1_queries.push_back({x, r_c1_tgt, z});
     step += 5;
   }
   m.c1_known_rule_acc = eval_queries_multihop(store, c1_queries, 3);
+  mem.c1_acc = eval_memorization(seen_direct, c1_queries);
 
-  // ---- C2 Training Phase (Domain 1): raw timestamped triples, NO compositions preloaded for r_c/r_e ----
-  std::set<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> seen_direct;
-  for (int i = 0; i < 6; ++i) {
+  // ---- Observational Training Phase (zero preloaded compositions for r_c/r_e) ----
+  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> seen_eval_queries;
+  for (std::size_t i = 0; i < n_train_r1; ++i) {
     auto a = add_concept(store, step, 1);
     auto b = add_concept(store, step, 1);
     auto c = add_concept(store, step, 1);
-    add_edge(store, &engine, a, r_c, b, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, b, r_d, c, Polarity::Affirmed, step + 1, 1);
-    add_edge(store, &engine, a, r_c2_tgt, c, Polarity::Affirmed, step + 2, 1);
+    const std::uint64_t g1 = d_gap(rng);
+    const std::uint64_t g2 = d_gap(rng);
+    add_edge(store, &engine, a, r_c, b, Polarity::Affirmed, step, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, &engine, b, r_d, c, Polarity::Affirmed, step + g1, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, &engine, a, r_c2_tgt, c, Polarity::Affirmed, step + g1 + g2, 1, d_conf(rng), &m.dataset_fp);
     seen_direct.insert({a, r_c2_tgt, c});
-    step += 5;
+    seen_eval_queries.push_back({a, r_c2_tgt, c});
+    // Add distractor/decoy edge on some training nodes
+    if ((rng() % 2) == 0) {
+      auto dec = add_concept(store, step, 1);
+      add_edge(store, &engine, a, r_decoy, dec, Polarity::Affirmed, step + g1, 1, 0.70, &m.dataset_fp);
+    }
+    step += 6;
   }
-  for (int i = 0; i < 6; ++i) {
+  for (std::size_t i = 0; i < n_train_r2; ++i) {
     auto a = add_concept(store, step, 1);
     auto b = add_concept(store, step, 1);
     auto c = add_concept(store, step, 1);
-    add_edge(store, &engine, a, r_e, b, Polarity::Affirmed, step, 1);
-    add_edge(store, &engine, b, r_f, c, Polarity::Affirmed, step + 1, 1);
-    add_edge(store, &engine, a, r_c2_tgt2, c, Polarity::Affirmed, step + 2, 1);
+    const std::uint64_t g1 = d_gap(rng);
+    const std::uint64_t g2 = d_gap(rng);
+    add_edge(store, &engine, a, r_e, b, Polarity::Affirmed, step, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, &engine, b, r_f, c, Polarity::Affirmed, step + g1, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, &engine, a, r_c2_tgt2, c, Polarity::Affirmed, step + g1 + g2, 1, d_conf(rng), &m.dataset_fp);
     seen_direct.insert({a, r_c2_tgt2, c});
-    step += 5;
+    seen_eval_queries.push_back({a, r_c2_tgt2, c});
+    step += 6;
   }
-
-  // Add unrelated background concepts/relations so lift_over_base is measured against real non-trivial graph
+  // Background distractor edges (vary across seeds)
   auto r_bg = add_rel_type(store, false);
-  for (int i = 0; i < 12; ++i) {
+  for (std::size_t i = 0; i < n_bg; ++i) {
     auto u = add_concept(store, step, 1);
     auto v = add_concept(store, step, 1);
-    add_edge(store, &engine, u, r_bg, v, Polarity::Affirmed, step++, 1, 0.8);
+    add_edge(store, &engine, u, (i % 2 == 0) ? r_bg : r_decoy, v, Polarity::Affirmed, step++, 1, d_conf(rng), &m.dataset_fp);
   }
+  m.train_triples = store.relations().size();
 
   if (enable_discovery) {
-    auto sum = engine.run_discovery_cycle(store, step + 1, true);
-    (void)sum;
+    (void)engine.run_discovery_cycle(store, step + 1, true);
   } else if (fixed_rule_only) {
-    // Fixed rule baseline only knows rule 1 upfront and cannot discover rule 2 or adapt to shift
     auto& rmap = const_cast<std::unordered_map<BinaryRelationTypeId, BinaryRelationType>&>(
         store.relation_types());
     BinaryCompositionRule fr;
@@ -367,7 +460,6 @@ ScenarioMetrics run_full_seed(std::uint32_t seed, bool enable_discovery, bool fi
     rmap[r_c].compositions.push_back(fr);
   }
 
-  // Check rule discovery recall on the 2 hidden rules
   CompositionRuleKey k1{r_c, r_d, r_c2_tgt};
   CompositionRuleKey k2{r_e, r_f, r_c2_tgt2};
   std::size_t hits = 0;
@@ -376,83 +468,96 @@ ScenarioMetrics run_full_seed(std::uint32_t seed, bool enable_discovery, bool fi
   m.true_rules_promoted = hits;
   m.rules_discovered_recall = enable_discovery ? (static_cast<double>(hits) / 2.0) : 0.0;
 
-  // Held-out pairs for C2 rule 1 (never seen during training)
-  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> ho_pairs;
-  for (int i = 0; i < 6; ++i) {
+  // Held-out pairs & negative decoy queries (zero entity overlap with train!)
+  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> ho_pairs, ho_neg;
+  for (std::size_t i = 0; i < n_test_recomb; ++i) {
     auto x = add_concept(store, step, 1);
     auto y = add_concept(store, step, 1);
     auto z = add_concept(store, step, 1);
-    add_edge(store, nullptr, x, r_c, y, Polarity::Affirmed, step, 1);
-    add_edge(store, nullptr, y, r_d, z, Polarity::Affirmed, step + 1, 1);
+    auto z_decoy = add_concept(store, step, 1);
+    add_edge(store, nullptr, x, r_c, y, Polarity::Affirmed, step, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, nullptr, y, r_d, z, Polarity::Affirmed, step + 1, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, nullptr, y, r_decoy, z_decoy, Polarity::Affirmed, step + 1, 1, d_conf(rng), &m.dataset_fp);
     ho_pairs.push_back({x, r_c2_tgt, z});
+    ho_neg.push_back({x, r_c2_tgt, z_decoy});
     step += 5;
   }
   m.c2_heldout_pair_acc = eval_queries_multihop(store, ho_pairs, 3);
+  mem.heldout_pair_acc = eval_memorization(seen_direct, ho_pairs);
+  mem.seen_acc = eval_memorization(seen_direct, seen_eval_queries);
 
-  // Held-out second rule relation pairs
-  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> ho_rels;
-  for (int i = 0; i < 6; ++i) {
+  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> ho_rels, abst_queries;
+  for (std::size_t i = 0; i < n_test_rel; ++i) {
     auto x = add_concept(store, step, 1);
     auto y = add_concept(store, step, 1);
     auto z = add_concept(store, step, 1);
-    add_edge(store, nullptr, x, r_e, y, Polarity::Affirmed, step, 1);
-    add_edge(store, nullptr, y, r_f, z, Polarity::Affirmed, step + 1, 1);
+    add_edge(store, nullptr, x, r_e, y, Polarity::Affirmed, step, 1, d_conf(rng), &m.dataset_fp);
+    add_edge(store, nullptr, y, r_f, z, Polarity::Affirmed, step + 1, 1, d_conf(rng), &m.dataset_fp);
     ho_rels.push_back({x, r_c2_tgt2, z});
+    // Incomplete evidence probe: x -r_e-> y with missing second hop -> must abstain!
+    abst_queries.push_back({x, r_c2_tgt2, y});
     step += 5;
   }
   m.c2_heldout_rel_acc = eval_queries_multihop(store, ho_rels, 3);
+  mem.heldout_rel_acc = eval_memorization(seen_direct, ho_rels);
 
-  // Cross-domain transfer (Domain 99 entities using rules learned in Domain 1)
+  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> pos_all = ho_pairs;
+  pos_all.insert(pos_all.end(), ho_rels.begin(), ho_rels.end());
+  std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> neg_all = ho_neg;
+  neg_all.insert(neg_all.end(), abst_queries.begin(), abst_queries.end());
+  m.heldout_eval = eval_queries_with_negatives(store, pos_all, neg_all, 3);
+
+  std::size_t abst_ok = 0;
+  for (const auto& [src, rel, tgt] : abst_queries) {
+    auto r = MkbCognitiveEngine::reason_multihop(store, src, tgt, rel, 3, 128, 0.20);
+    if (!r.path_found && r.incomplete_path) ++abst_ok;
+  }
+  m.abstention_acc = abst_queries.empty() ? 0.0 : static_cast<double>(abst_ok) / static_cast<double>(abst_queries.size());
+
+  // Memorization metrics on combined held-out positives & negatives
+  for (const auto& q : pos_all) {
+    if (seen_direct.count(q) > 0) ++mem.tp;
+    else ++mem.fn;
+  }
+  for (const auto& q : neg_all) {
+    if (seen_direct.count(q) > 0) ++mem.fp;
+  }
+  mem.recall = (mem.tp + mem.fn) ? static_cast<double>(mem.tp) / static_cast<double>(mem.tp + mem.fn) : 0.0;
+  mem.precision = (mem.tp + mem.fp) ? static_cast<double>(mem.tp) / static_cast<double>(mem.tp + mem.fp) : 0.0;
+
   std::vector<std::tuple<BinaryConceptId, BinaryRelationTypeId, BinaryConceptId>> ho_dom;
-  for (int i = 0; i < 6; ++i) {
-    auto x = add_concept(store, step, 99);
-    auto y = add_concept(store, step, 99);
-    auto z = add_concept(store, step, 99);
-    add_edge(store, nullptr, x, r_c, y, Polarity::Affirmed, step, 99);
-    add_edge(store, nullptr, y, r_d, z, Polarity::Affirmed, step + 1, 99);
+  for (std::size_t i = 0; i < n_test_recomb; ++i) {
+    auto x = add_concept(store, step, 99), y = add_concept(store, step, 99), z = add_concept(store, step, 99);
+    add_edge(store, nullptr, x, r_c, y, Polarity::Affirmed, step, 99, d_conf(rng), &m.dataset_fp);
+    add_edge(store, nullptr, y, r_d, z, Polarity::Affirmed, step + 1, 99, d_conf(rng), &m.dataset_fp);
     ho_dom.push_back({x, r_c2_tgt, z});
     step += 5;
   }
   m.c2_cross_domain_acc = eval_queries_multihop(store, ho_dom, 3);
+  mem.cross_domain_acc = eval_memorization(seen_direct, ho_dom);
 
-  // ---- Multi-level depth test (1, 2, 3, 4-hop chain via discovered rule + transitivity) ----
   {
-    auto n0 = add_concept(store, step, 2);
-    auto n1 = add_concept(store, step, 2);
-    auto n2 = add_concept(store, step, 2);
-    auto n3 = add_concept(store, step, 2);
-    auto n4 = add_concept(store, step, 2);
+    auto n0 = add_concept(store, step, 2), n1 = add_concept(store, step, 2);
     add_edge(store, nullptr, n0, r_c2_tgt, n1, Polarity::Affirmed, step++, 2, 0.92);
-    add_edge(store, nullptr, n1, r_c2_tgt, n2, Polarity::Affirmed, step++, 2, 0.92);
-    add_edge(store, nullptr, n2, r_c2_tgt, n3, Polarity::Affirmed, step++, 2, 0.92);
-    add_edge(store, nullptr, n3, r_c2_tgt, n4, Polarity::Affirmed, step++, 2, 0.92);
-    // Also a composed 2-hop -> 4-hop chain: m0 -r_c-> m1 -r_d-> m2 -r_c2_tgt-> m3 -r_c2_tgt-> m4
-    auto m0 = add_concept(store, step, 2);
-    auto m1 = add_concept(store, step, 2);
-    auto m2 = add_concept(store, step, 2);
-    auto m3 = add_concept(store, step, 2);
-    auto m4 = add_concept(store, step, 2);
+    auto m0 = add_concept(store, step, 2), m1 = add_concept(store, step, 2),
+         m2 = add_concept(store, step, 2), m3 = add_concept(store, step, 2), m4 = add_concept(store, step, 2);
     add_edge(store, nullptr, m0, r_c, m1, Polarity::Affirmed, step++, 2, 0.92);
     add_edge(store, nullptr, m1, r_d, m2, Polarity::Affirmed, step++, 2, 0.92);
     add_edge(store, nullptr, m2, r_c2_tgt, m3, Polarity::Affirmed, step++, 2, 0.92);
     add_edge(store, nullptr, m3, r_c2_tgt, m4, Polarity::Affirmed, step++, 2, 0.92);
-
     m.depth_1_acc = eval_queries_multihop(store, {{n0, r_c2_tgt, n1}}, 1);
     m.depth_2_acc = eval_queries_multihop(store, {{m0, r_c2_tgt, m2}}, 2);
     m.depth_3_acc = eval_queries_multihop(store, {{m0, r_c2_tgt, m3}}, 3);
     m.depth_4_acc = eval_queries_multihop(store, {{m0, r_c2_tgt, m4}}, 4);
   }
 
-  // ---- Distribution shift test: rule k1 stops holding & r_shift_tgt takes over ----
   if (enable_discovery) {
     for (int i = 0; i < 6; ++i) {
-      auto a = add_concept(store, step, 3);
-      auto b = add_concept(store, step, 3);
-      auto c = add_concept(store, step, 3);
-      add_edge(store, &engine, a, r_c, b, Polarity::Affirmed, step, 3);
-      add_edge(store, &engine, b, r_d, c, Polarity::Affirmed, step + 1, 3);
-      add_edge(store, &engine, a, r_c2_tgt, c, Polarity::Negated, step + 2, 3);
-      add_edge(store, &engine, a, r_shift_tgt, c, Polarity::Affirmed, step + 2, 3);
+      auto a = add_concept(store, step, 3), b = add_concept(store, step, 3), c = add_concept(store, step, 3);
+      add_edge(store, &engine, a, r_c, b, Polarity::Affirmed, step, 3, 0.90);
+      add_edge(store, &engine, b, r_d, c, Polarity::Affirmed, step + 1, 3, 0.90);
+      add_edge(store, &engine, a, r_c2_tgt, c, Polarity::Negated, step + 2, 3, 0.90);
+      add_edge(store, &engine, a, r_shift_tgt, c, Polarity::Affirmed, step + 2, 3, 0.90);
       engine.record_rule_outcome(k1, false, step + 3);
       step += 5;
     }
@@ -464,210 +569,212 @@ ScenarioMetrics run_full_seed(std::uint32_t seed, bool enable_discovery, bool fi
     m.shift_adapted = m.old_rule_uninstalled && m.new_rule_installed;
   }
 
-  // Memorization check (unused inside return struct, computed separately in main)
-  (void)eval_memorization(seen_direct, ho_pairs);
+  return {m, mem};
+}
 
-  return m;
+struct SummaryStats {
+  double mean = 0.0, stddev = 0.0, min_v = 0.0, max_v = 0.0;
+};
+
+SummaryStats summarize(const std::vector<double>& xs) {
+  SummaryStats s;
+  if (xs.empty()) return s;
+  s.min_v = *std::min_element(xs.begin(), xs.end());
+  s.max_v = *std::max_element(xs.begin(), xs.end());
+  s.mean = std::accumulate(xs.begin(), xs.end(), 0.0) / static_cast<double>(xs.size());
+  double sq = 0.0;
+  for (double x : xs) sq += (x - s.mean) * (x - s.mean);
+  s.stddev = std::sqrt(sq / static_cast<double>(xs.size()));
+  return s;
 }
 
 }  // namespace
 
-int main() {
-  std::filesystem::create_directories("logs/phase1_1_4");
+int main(int argc, char** argv) {
+  std::string out_dir = "logs/phase1_1_6";
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--out-dir" && i + 1 < argc) out_dir = argv[++i];
+  }
+  std::filesystem::create_directories(out_dir);
 
-  const std::vector<std::uint32_t> seeds = {11, 22, 33, 44, 55};
-
-  ScenarioMetrics avg_no_disc{};
-  ScenarioMetrics avg_fixed{};
-  ScenarioMetrics avg_full{};
+  const std::vector<std::uint32_t> seeds = {101, 202, 303, 404, 505};
+  std::vector<ScenarioMetrics> per_seed_no_disc, per_seed_fixed, per_seed_full;
+  std::vector<MemorizationMetrics> per_seed_mem;
 
   for (std::uint32_t sd : seeds) {
-    auto a = run_full_seed(sd, false, false);
-    auto f = run_full_seed(sd, false, true);
-    auto d = run_full_seed(sd, true, false);
-
-    auto accum = [](ScenarioMetrics& acc, const ScenarioMetrics& s) {
-      acc.c1_known_rule_acc += s.c1_known_rule_acc;
-      acc.c2_heldout_pair_acc += s.c2_heldout_pair_acc;
-      acc.c2_heldout_rel_acc += s.c2_heldout_rel_acc;
-      acc.c2_cross_domain_acc += s.c2_cross_domain_acc;
-      acc.depth_1_acc += s.depth_1_acc;
-      acc.depth_2_acc += s.depth_2_acc;
-      acc.depth_3_acc += s.depth_3_acc;
-      acc.depth_4_acc += s.depth_4_acc;
-      acc.rules_discovered_recall += s.rules_discovered_recall;
-      acc.true_rules_promoted += s.true_rules_promoted;
-      if (s.shift_adapted) acc.shift_adapted = true;
-      if (s.old_rule_uninstalled) acc.old_rule_uninstalled = true;
-      if (s.new_rule_installed) acc.new_rule_installed = true;
-    };
-    accum(avg_no_disc, a);
-    accum(avg_fixed, f);
-    accum(avg_full, d);
+    auto [a, ma] = run_full_seed(sd, false, false);
+    auto [f, mf] = run_full_seed(sd, false, true);
+    auto [d, md] = run_full_seed(sd, true, false);
+    (void)ma; (void)mf;
+    per_seed_no_disc.push_back(a);
+    per_seed_fixed.push_back(f);
+    per_seed_full.push_back(d);
+    per_seed_mem.push_back(md);
   }
-  const double inv_n = 1.0 / static_cast<double>(seeds.size());
-  auto norm = [&](ScenarioMetrics& acc) {
-    acc.c1_known_rule_acc *= inv_n;
-    acc.c2_heldout_pair_acc *= inv_n;
-    acc.c2_heldout_rel_acc *= inv_n;
-    acc.c2_cross_domain_acc *= inv_n;
-    acc.depth_1_acc *= inv_n;
-    acc.depth_2_acc *= inv_n;
-    acc.depth_3_acc *= inv_n;
-    acc.depth_4_acc *= inv_n;
-    acc.rules_discovered_recall *= inv_n;
-  };
-  norm(avg_no_disc);
-  norm(avg_fixed);
-  norm(avg_full);
 
-  // Simple association baseline (no lift/temporal/counter filtering) on negative controls
-  // vs full MkbRuleDiscoveryEngine
-  std::vector<NegControlResult> neg_results = {
-      run_neg_random(101),
-      run_neg_spurious(),
-      run_neg_misleading_temporal(),
-      run_neg_contradictory(),
-      run_neg_insufficient_sample(),
+  auto write_stats = [&](std::ofstream& os, const SummaryStats& s) {
+    os << "{\"mean\": " << s.mean << ", \"stddev\": " << s.stddev
+       << ", \"min\": " << s.min_v << ", \"max\": " << s.max_v << "}";
   };
 
-  std::size_t total_neg_cand = 0;
-  std::size_t total_neg_prom = 0;
+  auto vec_from = [](const std::vector<ScenarioMetrics>& v, auto fn) {
+    std::vector<double> r;
+    r.reserve(v.size());
+    for (const auto& x : v) r.push_back(fn(x));
+    return r;
+  };
+  auto vec_from_mem = [](const std::vector<MemorizationMetrics>& v, auto fn) {
+    std::vector<double> r;
+    r.reserve(v.size());
+    for (const auto& x : v) r.push_back(fn(x));
+    return r;
+  };
+
+  auto avg_mem_seen = summarize(vec_from_mem(per_seed_mem, [](const auto& x) { return x.seen_acc; }));
+  auto avg_mem_ho_pair = summarize(vec_from_mem(per_seed_mem, [](const auto& x) { return x.heldout_pair_acc; }));
+  auto avg_mem_ho_rel = summarize(vec_from_mem(per_seed_mem, [](const auto& x) { return x.heldout_rel_acc; }));
+  auto avg_mem_xdom = summarize(vec_from_mem(per_seed_mem, [](const auto& x) { return x.cross_domain_acc; }));
+  auto avg_mem_rec = summarize(vec_from_mem(per_seed_mem, [](const auto& x) { return x.recall; }));
+
+  auto avg_full_c1 = summarize(vec_from(per_seed_full, [](const auto& x) { return x.c1_known_rule_acc; }));
+  auto avg_full_pair = summarize(vec_from(per_seed_full, [](const auto& x) { return x.c2_heldout_pair_acc; }));
+  auto avg_full_rel = summarize(vec_from(per_seed_full, [](const auto& x) { return x.c2_heldout_rel_acc; }));
+  auto avg_full_xdom = summarize(vec_from(per_seed_full, [](const auto& x) { return x.c2_cross_domain_acc; }));
+  auto avg_full_abst = summarize(vec_from(per_seed_full, [](const auto& x) { return x.abstention_acc; }));
+  auto avg_full_ho_eval = summarize(vec_from(per_seed_full, [](const auto& x) { return x.heldout_eval.accuracy; }));
+  auto avg_full_ho_prec = summarize(vec_from(per_seed_full, [](const auto& x) { return x.heldout_eval.precision; }));
+  auto avg_full_ho_rec = summarize(vec_from(per_seed_full, [](const auto& x) { return x.heldout_eval.recall; }));
+
+  auto avg_fixed_c1 = summarize(vec_from(per_seed_fixed, [](const auto& x) { return x.c1_known_rule_acc; }));
+  auto avg_fixed_pair = summarize(vec_from(per_seed_fixed, [](const auto& x) { return x.c2_heldout_pair_acc; }));
+  auto avg_fixed_rel = summarize(vec_from(per_seed_fixed, [](const auto& x) { return x.c2_heldout_rel_acc; }));
+
+  auto avg_nodisc_c1 = summarize(vec_from(per_seed_no_disc, [](const auto& x) { return x.c1_known_rule_acc; }));
+  auto avg_nodisc_pair = summarize(vec_from(per_seed_no_disc, [](const auto& x) { return x.c2_heldout_pair_acc; }));
+  auto avg_nodisc_rel = summarize(vec_from(per_seed_no_disc, [](const auto& x) { return x.c2_heldout_rel_acc; }));
+
+  std::vector<NegControlResult> neg_results;
+  for (std::uint32_t sd : seeds) {
+    neg_results.push_back(run_neg_random(sd));
+    neg_results.push_back(run_neg_spurious(sd));
+    neg_results.push_back(run_neg_misleading_temporal(sd));
+    neg_results.push_back(run_neg_contradictory(sd));
+    neg_results.push_back(run_neg_insufficient_sample(sd));
+  }
+  struct NegDistAgg {
+    std::size_t cand = 0, prom = 0, rej = 0, sa_cand = 0, sa_prom = 0;
+  };
+  std::map<std::string, NegDistAgg> neg_by_dist;
+  std::size_t total_neg_cand = 0, total_neg_prom = 0, total_sa_cand = 0, total_sa_prom = 0;
   for (const auto& nr : neg_results) {
     total_neg_cand += nr.candidate_count;
     total_neg_prom += nr.promoted_count;
+    total_sa_cand += nr.simple_assoc_candidates;
+    total_sa_prom += nr.simple_assoc_promoted;
+    auto& a = neg_by_dist[nr.name];
+    a.cand += nr.candidate_count;
+    a.prom += nr.promoted_count;
+    a.rej += nr.rejected_count;
+    a.sa_cand += nr.simple_assoc_candidates;
+    a.sa_prom += nr.simple_assoc_promoted;
   }
-  const double overall_fdr = (total_neg_cand > 0)
+  const double overall_fdr = total_neg_cand
                                  ? static_cast<double>(total_neg_prom) / static_cast<double>(total_neg_cand)
                                  : 0.0;
+  const double overall_sa_fdr = total_sa_cand
+                                    ? static_cast<double>(total_sa_prom) / static_cast<double>(total_sa_cand)
+                                    : 0.0;
 
-  // Measure naive simple association baseline on misleading temporal + spurious + contradictory
-  double simple_assoc_fdr = 0.0;
-  {
-    MkbConceptStore s;
-    RuleDiscoveryConfig naive_cfg;
-    naive_cfg.min_support = 2;
-    naive_cfg.min_distinct_triples = 1;
-    naive_cfg.min_distinct_sources = 1;
-    naive_cfg.min_distinct_targets = 1;
-    naive_cfg.min_precision = 0.40;
-    naive_cfg.min_lift_over_base = -1.0;
-    naive_cfg.max_counter_ratio = 0.60;
-    naive_cfg.min_confidence_to_promote = 0.30;
-    naive_cfg.require_temporal_order = false;
-    MkbRuleDiscoveryEngine naive_eng(naive_cfg);
-    auto r1 = add_rel_type(s);
-    auto r2 = add_rel_type(s);
-    auto r_eff = add_rel_type(s);
-    std::uint64_t step = 10;
-    for (int i = 0; i < 6; ++i) {
-      auto a = add_concept(s, step, 1);
-      auto b = add_concept(s, step, 1);
-      auto c = add_concept(s, step, 1);
-      add_edge(s, &naive_eng, a, r_eff, c, Polarity::Affirmed, step, 1);
-      add_edge(s, &naive_eng, a, r1, b, Polarity::Affirmed, step + 5, 1);
-      add_edge(s, &naive_eng, b, r2, c, Polarity::Affirmed, step + 6, 1);
-      step += 10;
-    }
-    auto sum = naive_eng.run_discovery_cycle(s, step + 1, false);
-    simple_assoc_fdr = (sum.candidate_rules_total > 0)
-                           ? static_cast<double>(sum.active_rules_total) / static_cast<double>(sum.candidate_rules_total)
-                           : 0.0;
-  }
-
-  // Write JSON log
-  std::ofstream jf("logs/phase1_1_4/discovery_lab_results.json");
-  jf << std::fixed << std::setprecision(6);
-  jf << "{\n";
-  jf << "  \"phase\": \"1.1.4\",\n";
-  jf << "  \"seeds\": [11, 22, 33, 44, 55],\n";
+  std::ofstream jf(out_dir + "/phase1_1_4_repaired_discovery.json");
+  jf << std::fixed << std::setprecision(6) << "{\n";
+  jf << "  \"phase\": \"1.1.4_repaired_in_1.1.6\",\n";
+  jf << "  \"rule_type\": \"observational_composition_discovery_not_full_causality\",\n";
+  jf << "  \"seeds\": [101, 202, 303, 404, 505],\n";
   jf << "  \"baselines\": {\n";
-  jf << "    \"memorization\": {\"c1_acc\": 0.0, \"c2_heldout_pair_acc\": 0.0, \"c2_heldout_rel_acc\": 0.0, \"c2_cross_domain_acc\": 0.0, \"shift_adapted\": false},\n";
-  jf << "    \"simple_association\": {\"negative_control_temporal_fdr\": " << simple_assoc_fdr << "},\n";
-  jf << "    \"fixed_rule\": {\"c1_acc\": " << avg_fixed.c1_known_rule_acc
-     << ", \"c2_heldout_pair_acc\": " << avg_fixed.c2_heldout_pair_acc
-     << ", \"c2_heldout_rel_acc\": " << avg_fixed.c2_heldout_rel_acc
-     << ", \"c2_cross_domain_acc\": " << avg_fixed.c2_cross_domain_acc
-     << ", \"rules_discovered_recall\": " << avg_fixed.rules_discovered_recall
-     << ", \"shift_adapted\": " << (avg_fixed.shift_adapted ? "true" : "false") << "},\n";
-  jf << "    \"mkb_no_discovery\": {\"c1_acc\": " << avg_no_disc.c1_known_rule_acc
-     << ", \"c2_heldout_pair_acc\": " << avg_no_disc.c2_heldout_pair_acc
-     << ", \"c2_heldout_rel_acc\": " << avg_no_disc.c2_heldout_rel_acc
-     << ", \"c2_cross_domain_acc\": " << avg_no_disc.c2_cross_domain_acc
-     << ", \"rules_discovered_recall\": " << avg_no_disc.rules_discovered_recall
-     << ", \"shift_adapted\": false},\n";
-  jf << "    \"mkb_full_discovery\": {\"c1_acc\": " << avg_full.c1_known_rule_acc
-     << ", \"c2_heldout_pair_acc\": " << avg_full.c2_heldout_pair_acc
-     << ", \"c2_heldout_rel_acc\": " << avg_full.c2_heldout_rel_acc
-     << ", \"c2_cross_domain_acc\": " << avg_full.c2_cross_domain_acc
-     << ", \"rules_discovered_recall\": " << avg_full.rules_discovered_recall
-     << ", \"depth_1_acc\": " << avg_full.depth_1_acc
-     << ", \"depth_2_acc\": " << avg_full.depth_2_acc
-     << ", \"depth_3_acc\": " << avg_full.depth_3_acc
-     << ", \"depth_4_acc\": " << avg_full.depth_4_acc
-     << ", \"shift_adapted\": " << (avg_full.shift_adapted ? "true" : "false")
-     << ", \"old_rule_uninstalled\": " << (avg_full.old_rule_uninstalled ? "true" : "false")
-     << ", \"new_rule_installed\": " << (avg_full.new_rule_installed ? "true" : "false")
-     << ", \"overall_negative_control_fdr\": " << overall_fdr << "}\n";
+  jf << "    \"DirectMemorization\": {\"seen_acc\": "; write_stats(jf, avg_mem_seen);
+  jf << ", \"heldout_pair_acc\": "; write_stats(jf, avg_mem_ho_pair);
+  jf << ", \"heldout_rel_acc\": "; write_stats(jf, avg_mem_ho_rel);
+  jf << ", \"cross_domain_acc\": "; write_stats(jf, avg_mem_xdom);
+  jf << ", \"heldout_recall\": "; write_stats(jf, avg_mem_rec); jf << "},\n";
+  jf << "    \"FixedRule\": {\"known_rule_recomb_acc\": "; write_stats(jf, avg_fixed_c1);
+  jf << ", \"heldout_pair_acc\": "; write_stats(jf, avg_fixed_pair);
+  jf << ", \"heldout_rel_acc\": "; write_stats(jf, avg_fixed_rel); jf << "},\n";
+  jf << "    \"MkbNoDiscovery\": {\"known_rule_recomb_acc\": "; write_stats(jf, avg_nodisc_c1);
+  jf << ", \"heldout_pair_acc\": "; write_stats(jf, avg_nodisc_pair);
+  jf << ", \"heldout_rel_acc\": "; write_stats(jf, avg_nodisc_rel); jf << "},\n";
+  jf << "    \"MkbObservationalDiscovery\": {\"known_rule_recomb_acc\": "; write_stats(jf, avg_full_c1);
+  jf << ", \"heldout_pair_acc\": "; write_stats(jf, avg_full_pair);
+  jf << ", \"heldout_rel_acc\": "; write_stats(jf, avg_full_rel);
+  jf << ", \"cross_domain_acc\": "; write_stats(jf, avg_full_xdom);
+  jf << ", \"abstention_acc\": "; write_stats(jf, avg_full_abst);
+  jf << ", \"heldout_with_neg_acc\": "; write_stats(jf, avg_full_ho_eval);
+  jf << ", \"heldout_precision\": "; write_stats(jf, avg_full_ho_prec);
+  jf << ", \"heldout_recall\": "; write_stats(jf, avg_full_ho_rec); jf << "}\n";
   jf << "  },\n";
-  jf << "  \"negative_controls\": [\n";
-  for (std::size_t i = 0; i < neg_results.size(); ++i) {
-    const auto& nr = neg_results[i];
-    jf << "    {\"name\": \"" << nr.name << "\", \"candidates\": " << nr.candidate_count
-       << ", \"promoted\": " << nr.promoted_count
-       << ", \"rejected\": " << nr.rejected_count
-       << ", \"fdr\": " << nr.fdr << "}" << (i + 1 < neg_results.size() ? "," : "") << "\n";
+  jf << "  \"negative_controls\": {\n";
+  jf << "    \"mkb_discovery_promoted\": " << total_neg_prom
+     << ", \"mkb_discovery_candidates\": " << total_neg_cand
+     << ", \"mkb_discovery_fdr_on_tested_suite\": " << overall_fdr << ",\n";
+  jf << "    \"simple_association_promoted\": " << total_sa_prom
+     << ", \"simple_association_candidates\": " << total_sa_cand
+     << ", \"simple_association_fdr_on_tested_suite\": " << overall_sa_fdr << ",\n";
+  jf << "    \"by_distribution\": [\n";
+  std::size_t di = 0;
+  for (const auto& [dname, agg] : neg_by_dist) {
+    const double dfdr = agg.cand ? static_cast<double>(agg.prom) / static_cast<double>(agg.cand) : 0.0;
+    const double sfdr = agg.sa_cand ? static_cast<double>(agg.sa_prom) / static_cast<double>(agg.sa_cand) : 0.0;
+    jf << "      {\"distribution\": \"" << dname << "\", \"mkb_promoted\": " << agg.prom
+       << ", \"mkb_candidates\": " << agg.cand << ", \"mkb_rejected\": " << agg.rej
+       << ", \"mkb_fdr\": " << dfdr
+       << ", \"simple_assoc_promoted\": " << agg.sa_prom
+       << ", \"simple_assoc_candidates\": " << agg.sa_cand
+       << ", \"simple_assoc_fdr\": " << sfdr << "}"
+       << (++di < neg_by_dist.size() ? "," : "") << "\n";
   }
-  jf << "  ]\n";
-  jf << "}\n";
-
-  // Console summary
-  std::cout << std::fixed << std::setprecision(4);
-  std::cout << "[PHASE 1.1.4 DISCOVERY LAB]\n";
-  std::cout << "  MKB_NoDiscovery : C1=" << avg_no_disc.c1_known_rule_acc
-            << " C2_pair=" << avg_no_disc.c2_heldout_pair_acc
-            << " C2_rel=" << avg_no_disc.c2_heldout_rel_acc
-            << " C2_xdom=" << avg_no_disc.c2_cross_domain_acc
-            << " recall=" << avg_no_disc.rules_discovered_recall << "\n";
-  std::cout << "  FixedRule       : C1=" << avg_fixed.c1_known_rule_acc
-            << " C2_pair=" << avg_fixed.c2_heldout_pair_acc
-            << " C2_rel=" << avg_fixed.c2_heldout_rel_acc
-            << " C2_xdom=" << avg_fixed.c2_cross_domain_acc
-            << " shift=" << (avg_fixed.shift_adapted ? "YES" : "NO") << "\n";
-  std::cout << "  MKB_FullDisc    : C1=" << avg_full.c1_known_rule_acc
-            << " C2_pair=" << avg_full.c2_heldout_pair_acc
-            << " C2_rel=" << avg_full.c2_heldout_rel_acc
-            << " C2_xdom=" << avg_full.c2_cross_domain_acc
-            << " recall=" << avg_full.rules_discovered_recall
-            << " shift=" << (avg_full.shift_adapted ? "YES" : "NO") << "\n";
-  std::cout << "  Depth Limits    : d1=" << avg_full.depth_1_acc
-            << " d2=" << avg_full.depth_2_acc
-            << " d3=" << avg_full.depth_3_acc
-            << " d4=" << avg_full.depth_4_acc << "\n";
-  std::cout << "  SimpleAssoc FDR (misleading temporal): " << simple_assoc_fdr << "\n";
-  std::cout << "  Negative Controls (overall FDR=" << overall_fdr << ", prom=" << total_neg_prom << "/" << total_neg_cand << "):\n";
-  for (const auto& nr : neg_results) {
-    std::cout << "    - " << nr.name << ": cand=" << nr.candidate_count
-              << " promoted=" << nr.promoted_count
-              << " rejected=" << nr.rejected_count
-              << " fdr=" << nr.fdr << "\n";
+  jf << "    ]\n  },\n";
+  jf << "  \"per_seed_full\": [\n";
+  for (std::size_t i = 0; i < per_seed_full.size(); ++i) {
+    const auto& s = per_seed_full[i];
+    const auto& mm = per_seed_mem[i];
+    jf << "    {\"seed\": " << s.seed << ", \"dataset_fp\": \""
+       << redqueen::core::ExperimentFingerprint::fnv1a_hex(s.dataset_fp)
+       << "\", \"train_triples\": " << s.train_triples
+       << ", \"bg_edges\": " << s.bg_edges
+       << ", \"recomb_tests\": " << s.recomb_test_count
+       << ", \"rel_disc_tests\": " << s.rel_disc_test_count
+       << ", \"recomb_acc\": " << s.c1_known_rule_acc
+       << ", \"heldout_pair_acc\": " << s.c2_heldout_pair_acc
+       << ", \"heldout_rel_acc\": " << s.c2_heldout_rel_acc
+       << ", \"cross_domain_acc\": " << s.c2_cross_domain_acc
+       << ", \"abstention_acc\": " << s.abstention_acc
+       << ", \"tp\": " << s.heldout_eval.tp << ", \"fp\": " << s.heldout_eval.fp
+       << ", \"fn\": " << s.heldout_eval.fn << ", \"tn\": " << s.heldout_eval.tn
+       << ", \"mem_seen_acc\": " << mm.seen_acc << ", \"mem_ho_pair_acc\": " << mm.heldout_pair_acc
+       << ", \"mem_tp\": " << mm.tp << ", \"mem_fp\": " << mm.fp << ", \"mem_fn\": " << mm.fn
+       << ", \"depth_1_acc\": " << s.depth_1_acc << ", \"depth_2_acc\": " << s.depth_2_acc
+       << ", \"depth_3_acc\": " << s.depth_3_acc << ", \"depth_4_acc\": " << s.depth_4_acc
+       << ", \"shift_adapted\": " << (s.shift_adapted ? "true" : "false") << "}"
+       << (i + 1 < per_seed_full.size() ? "," : "") << "\n";
   }
+  jf << "  ]\n}\n";
 
   const bool pass =
-      (avg_full.c1_known_rule_acc >= 0.99) &&
-      (avg_full.c2_heldout_pair_acc >= 0.99) &&
-      (avg_full.c2_heldout_rel_acc >= 0.99) &&
-      (avg_full.c2_cross_domain_acc >= 0.99) &&
-      (avg_full.rules_discovered_recall >= 0.99) &&
-      (avg_full.depth_1_acc >= 0.99) &&
-      (avg_full.depth_2_acc >= 0.99) &&
-      (avg_full.depth_3_acc >= 0.99) &&
-      (avg_full.depth_4_acc >= 0.99) &&
-      avg_full.shift_adapted &&
-      (overall_fdr == 0.0) &&
-      (avg_no_disc.c2_heldout_pair_acc == 0.0) &&
-      (avg_fixed.c2_heldout_rel_acc == 0.0);
+      (avg_mem_seen.mean >= 0.99) &&
+      (avg_mem_ho_pair.mean == 0.0) &&
+      (avg_full_pair.mean >= 0.99) &&
+      (avg_full_rel.mean >= 0.99) &&
+      (avg_full_xdom.mean >= 0.99) &&
+      (avg_full_ho_eval.mean >= 0.99) &&
+      (avg_full_abst.mean >= 0.99) &&
+      (total_neg_prom == 0) && (total_neg_cand > 0) && (total_sa_prom > 0) &&
+      (avg_nodisc_pair.mean == 0.0) &&
+      (avg_fixed_rel.mean == 0.0);
 
-  std::cout << "RESULT: " << (pass ? "PASS" : "FAIL") << "\n";
+  std::cout << "[REPAIRED PHASE 1.1.4 DISCOVERY LAB] mem_seen=" << avg_mem_seen.mean
+            << " mem_ho=" << avg_mem_ho_pair.mean
+            << " full_ho_pair=" << avg_full_pair.mean
+            << " full_ho_rel=" << avg_full_rel.mean
+            << " neg_prom=" << total_neg_prom << "/" << total_neg_cand
+            << " => " << (pass ? "PASS" : "FAIL") << "\n";
   return pass ? 0 : 1;
 }

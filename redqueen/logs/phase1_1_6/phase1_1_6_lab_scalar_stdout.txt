@@ -1,0 +1,2 @@
+[C1 POPULATED PARITY scalar] concepts=28 rels=26 rules=1 pred=0xe6db0307ae934e6b dec=0x11b31ad2da2908a2
+[PHASE 1.1.6 CLOSURE LAB] mode=parity status=PASS

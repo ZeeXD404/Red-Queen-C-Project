@@ -1,0 +1,18 @@
+{
+  "backend_tag": "scalar",
+  "populated_concepts": 28,
+  "populated_relations": 26,
+  "populated_experiences": 34,
+  "active_discovered_rules": 1,
+  "input_digest": "0x107b36086cd3b350",
+  "init_digest": "0xb014eacc32fa8b3a",
+  "linalg_digest": "0x71dbb2ce69acc86a",
+  "similarity_digest": "0x45667ad34c137860",
+  "multihop_digest": "0xf59eee035011f8e4",
+  "discovery_digest": "0xbd3149003ddecdfa",
+  "agent_prediction_digest": "0xe6db0307ae934e6b",
+  "agent_decision_digest": "0x11b31ad2da2908a2",
+  "sample_predictions": [-0.44610150614638411, -0.61914228596516174, -0.70385648408001378, -0.67940512741313119, -0.60793718432209554, -0.62850401491961283, -0.53478000622618982, -0.45560216056055097, -0.79371854642470119, -0.78164018169530958, -0.56801536698225441, -0.21811581742221109, 0.012505950651554328, -0.027393702748740902, -0.05605563282049849, -0.067016491926141189],
+  "sample_uncertainties": [0.30787500000000001, 0.28961019898916379, 0.30787500000000001, 0.28321947719577645, 0.30787500000000001, 0.28742003107114467, 0.30787500000000001, 0.28963072333072248, 0.30787500000000007, 0.28997684608841812, 0.30787500000000007, 0.28790216103492738, 0.30787500000000001, 0.28706877445709134, 0.30787500000000001, 0.28913584121519775, 0.30678477969856477, 0.29577359980731405, 0.30665731719105793, 0.29012628139630803, 0.30660119066794056, 0.29440404423120181, 0.30672836936148629, 0.29587102824161626, 0.3067961100855654, 0.2960315917486499, 0.30669385924727699, 0.29462848483207771, 0.30659399518983843, 0.29415222123068108, 0.30669226520468162, 0.43374999999999997],
+  "sample_decisions": ["InsufficientEvidence:None:ACT", "InsufficientEvidence:None:ACT", "InsufficientEvidence:None:ACT", "NoiseSuspected:None:DEF", "OutOfDistribution:None:DEF", "NoiseSuspected:None:DEF", "NoiseSuspected:None:DEF", "NoiseSuspected:None:DEF", "OutOfDistribution:None:DEF", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "OutOfDistribution:None:DEF", "InsufficientEvidence:None:ACT", "InsufficientEvidence:None:ACT", "TentativePrediction:None:ACT", "InsufficientEvidence:None:ACT", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "TentativePrediction:None:ACT", "Prediction:None:ACT", "Prediction:None:ACT", "Prediction:None:ACT", "Prediction:None:ACT", "TentativePrediction:None:ACT", "Ambiguous:None:DEF", "Ambiguous:None:DEF", "Ambiguous:None:DEF", "TentativePrediction:None:ACT", "Prediction:None:ACT"]
+}

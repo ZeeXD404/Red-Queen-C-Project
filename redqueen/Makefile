@@ -123,6 +123,7 @@ CORE_SRCS := \
 STAGE1_CORE_SRCS := src/math/linalg.cpp
 
 SAN_TEST_SRCS := \
+	tests/test_phase1_1_6_closure.cpp \
 	tests/test_phase1_1_2_safety.cpp \
 	tests/test_phase1_mkb.cpp \
 	tests/test_phase0_p0_closure.cpp \
@@ -159,7 +160,8 @@ SCALAR_TEST_NAMES := \
 	test_stage6_5_validation \
 	test_phase0_p0_closure \
 	test_phase1_mkb \
-	test_phase1_1_2_safety
+	test_phase1_1_2_safety \
+	test_phase1_1_6_closure
 
 REL_TEST_NAMES := \
 	test_stage1_math \
@@ -188,7 +190,8 @@ REL_TEST_NAMES := \
 	test_stage6_5_validation \
 	test_phase0_p0_closure \
 	test_phase1_mkb \
-	test_phase1_1_2_safety
+	test_phase1_1_2_safety \
+	test_phase1_1_6_closure
 
 EXP_NAMES := \
 	red_queen_lab \
@@ -211,7 +214,8 @@ EXP_NAMES := \
 	phase1_1_1_causal_lab \
 	phase1_1_3_integration_lab \
 	phase1_1_4_discovery_lab \
-	phase1_1_5_backend_parity_lab
+	phase1_1_5_backend_parity_lab \
+	phase1_1_6_scientific_closure_lab
 
 # Object lists
 STAGE1_CORE_OBJS := $(patsubst src/%.cpp,$(REL_OBJ_DIR)/%.o,$(STAGE1_CORE_SRCS))
@@ -428,6 +432,10 @@ $(SCALAR_OBJ_DIR)/experiments/%.o: experiments/%.cpp $(SCALAR_FLAGS_STAMP)
 	$(CXX) $(SCALAR_CXXFLAGS) -c $< -o $@
 
 $(SCALAR_BIN_DIR)/phase1_1_5_backend_parity_lab: $(SCALAR_OBJ_DIR)/experiments/phase1_1_5_backend_parity_lab.o $(SCALAR_CORE_OBJS) $(SCALAR_FLAGS_STAMP)
+	@mkdir -p $(dir $@)
+	$(CXX) $(SCALAR_CXXFLAGS) $< $(SCALAR_CORE_OBJS) -o $@ $(SCALAR_LDFLAGS)
+
+$(SCALAR_BIN_DIR)/phase1_1_6_scientific_closure_lab: $(SCALAR_OBJ_DIR)/experiments/phase1_1_6_scientific_closure_lab.o $(SCALAR_CORE_OBJS) $(SCALAR_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CXX) $(SCALAR_CXXFLAGS) $< $(SCALAR_CORE_OBJS) -o $@ $(SCALAR_LDFLAGS)
 
