@@ -534,6 +534,23 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
     }
   }
 
+  auto has_unowned_mkb_match = [&](const std::vector<double>& obs_v, std::size_t self_pos) -> bool {
+    if (obs_v.empty()) return false;
+    const auto nn = mkb_store_.find_nearest_concept(obs_v, 0.92);
+    const double max_l2 = 0.35 * std::sqrt(static_cast<double>(std::max<std::size_t>(1, obs_v.size())));
+    if (!nn.found || !std::isfinite(nn.l2_dist) || nn.l2_dist > max_l2) return false;
+    const auto* existing_mc = mkb_store_.find_concept(nn.concept_id);
+    if (!existing_mc) return false;
+    if (existing_mc->has_prototype_link) {
+      for (std::size_t ci = 0; ci < concepts_.size(); ++ci) {
+        if (ci != self_pos && concepts_[ci].id == existing_mc->prototype_id) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
   std::size_t active_pos = 0;
   if (!concepts_.empty() && best_sim >= resonance_threshold) {
     active_pos = best_pos;
@@ -569,7 +586,7 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
             (target_opt != nullptr || mc->expected_target.empty()) ? tgt_v : mc->expected_target;
         (void)mkb_store_.update_prototype_state(
             mc->concept_id, obs_v, lat_v, keep_tgt, cp.radius_ema, cp.activation_count, step_count_);
-      } else {
+      } else if (!has_unowned_mkb_match(obs_v, active_pos)) {
         (void)mkb_store_.create_or_link_prototype(
             cp.id, mkb::MkbConceptStore::hash_symbol_key(cp.symbol_name), obs_v, lat_v, tgt_v,
             cp.radius_ema, step_count_, 0);
@@ -605,12 +622,14 @@ std::size_t RedQueenAgent::match_or_form_concept(const math::Vector& obs,
                                 minted_cp.latent_centroid.data() + minted_cp.latent_centroid.size());
       std::vector<double> tgt_v(minted_cp.expected_target.data(),
                                 minted_cp.expected_target.data() + minted_cp.expected_target.size());
-      auto mkb_res = mkb_store_.create_or_link_prototype(
-          minted_cp.id, mkb::MkbConceptStore::hash_symbol_key(minted_cp.symbol_name), obs_v, lat_v,
-          tgt_v, minted_cp.radius_ema, step_count_, 0);
-      if (mkb_res.ok() && mkb_lexical_decoder_.is_enabled()) {
-        (void)mkb_lexical_decoder_.bind_lexical_form(mkb_res.value, minted_cp.symbol_name, "und", 1.0,
-                                                     false);
+      if (!has_unowned_mkb_match(obs_v, active_pos)) {
+        auto mkb_res = mkb_store_.create_or_link_prototype(
+            minted_cp.id, mkb::MkbConceptStore::hash_symbol_key(minted_cp.symbol_name), obs_v, lat_v,
+            tgt_v, minted_cp.radius_ema, step_count_, 0);
+        if (mkb_res.ok() && mkb_lexical_decoder_.is_enabled()) {
+          (void)mkb_lexical_decoder_.bind_lexical_form(mkb_res.value, minted_cp.symbol_name, "und", 1.0,
+                                                       false);
+        }
       }
     }
 
@@ -1825,6 +1844,12 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           out.mkb_epistemic_state = mkb::EpistemicState::Contradictory;
           out.mkb_unified_uncertainty =
               std::max(out.mkb_unified_uncertainty, out.mkb_multihop_result.epistemic_uncertainty);
+        } else if (out.mkb_multihop_result.ambiguity_detected) {
+          if (out.mkb_epistemic_state != mkb::EpistemicState::Contradictory) {
+            out.mkb_epistemic_state = mkb::EpistemicState::Ambiguous;
+          }
+          out.mkb_unified_uncertainty =
+              std::max(out.mkb_unified_uncertainty, out.mkb_multihop_result.epistemic_uncertainty);
         }
       }
     }
@@ -2183,7 +2208,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
             rq.memory_hints.push_back(std::move(mh));
           };
           if (input.allow_mkb_multihop_reasoning && out.mkb_multihop_result.path_found &&
-              !out.mkb_multihop_result.conflict_detected) {
+              !out.mkb_multihop_result.conflict_detected &&
+              !out.mkb_multihop_result.ambiguity_detected) {
             const mkb::BinaryExperienceId exp_ref =
                 out.mkb_multihop_result.provenance_experience_ids.empty()
                     ? mkb::kInvalidMkbId
@@ -2202,6 +2228,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
               rq.relational_links.push_back(std::move(lnk));
             }
           } else if (input.allow_mkb_relation_retrieval && !out.mkb_rel_result.has_conflict &&
+                     !(input.allow_mkb_multihop_reasoning &&
+                       out.mkb_multihop_result.ambiguity_detected) &&
                      (input.mkb_query_relation_type != mkb::kInvalidMkbId ||
                       input.mkb_query_target_concept != mkb::kInvalidMkbId)) {
             const mkb::BinaryRelationRecord* best_r = nullptr;
@@ -2268,6 +2296,23 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           rres.uncertainty.hypothesis_confidence = rres.calibrated_confidence;
           rres.epistemic_uncertainty = std::max(rres.epistemic_uncertainty, 0.85);
           rres.uncertainty.epistemic_uncertainty = rres.epistemic_uncertainty;
+        }
+      } else if (cfg_.enable_mkb_cognitive_coupling &&
+                 input.allow_mkb_multihop_reasoning &&
+                 out.mkb_multihop_result.ambiguity_detected &&
+                 !rres.conflict_detected &&
+                 hyp_engine_.config().enable_abstention &&
+                 hyp_engine_.config().enable_uncertainty_assessment) {
+        rres.ambiguity_detected = true;
+        rres.epistemic_uncertainty =
+            std::max(rres.epistemic_uncertainty, out.mkb_multihop_result.epistemic_uncertainty);
+        rres.uncertainty.epistemic_uncertainty = rres.epistemic_uncertainty;
+        if (rres.decision != reasoning::AbstentionDecision::ContradictoryEvidence) {
+          rres.decision = reasoning::AbstentionDecision::Ambiguous;
+          rres.rationale = "mkb_ambiguous_multihop_relation";
+          rres.uncertainty.knowledge_state = "Ambiguous";
+          rres.calibrated_confidence = std::min(rres.calibrated_confidence, 0.35);
+          rres.uncertainty.hypothesis_confidence = rres.calibrated_confidence;
         }
       }
       // Phase 0 (P0.2): Apply the same cold episodic uncertainty calibration in the main
@@ -2721,6 +2766,7 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     } else if (input.allow_mkb_multihop_reasoning &&
                out.mkb_multihop_result.path_found &&
                !out.mkb_multihop_result.conflict_detected &&
+               !out.mkb_multihop_result.ambiguity_detected &&
                (input.mkb_query_target_concept != mkb::kInvalidMkbId ||
                 input.mkb_query_relation_type != mkb::kInvalidMkbId)) {
       const auto sf = mkb_semantic_decoder_.decode_concept_features(
@@ -2733,6 +2779,8 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
       }
     } else if (input.allow_mkb_relation_retrieval &&
                !out.mkb_rel_result.has_conflict &&
+               !(input.allow_mkb_multihop_reasoning &&
+                 out.mkb_multihop_result.ambiguity_detected) &&
                (input.mkb_query_target_concept != mkb::kInvalidMkbId ||
                 input.mkb_query_relation_type != mkb::kInvalidMkbId)) {
       const mkb::BinaryRelationRecord* best_r = nullptr;
@@ -2761,7 +2809,10 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
           mkb_decode_source = "mkb_1hop_relation_decode";
         }
       }
-    } else if (!dam_usable && out.active_mkb_concept_id != mkb::kInvalidMkbId) {
+    } else if (!dam_usable && out.active_mkb_concept_id != mkb::kInvalidMkbId &&
+               !(input.allow_mkb_multihop_reasoning &&
+                 out.mkb_multihop_result.ambiguity_detected) &&
+               out.mkb_epistemic_state != mkb::EpistemicState::Ambiguous) {
       const auto sf = mkb_semantic_decoder_.decode_concept_features(
           mkb_store_, out.active_mkb_concept_id);
       if (sf.found && copy_expected(sf.expected_target)) {
@@ -3002,13 +3053,20 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
     }
   } else if (cfg_.enable_mkb_cognitive_coupling &&
              (mkb::is_blocking_contradiction(out.mkb_contradiction_status) ||
-              (input.allow_mkb_multihop_reasoning && out.mkb_multihop_result.conflict_detected))) {
+              (input.allow_mkb_multihop_reasoning &&
+               (out.mkb_multihop_result.conflict_detected ||
+                out.mkb_multihop_result.ambiguity_detected)))) {
     out.decision_abstention_applied = true;
     out.info_requested = input.request_more_info_on_abstain;
     if (input.allow_decision_deferral) {
       out.action_deferred = true;
     }
-    decision_change_reason = "mkb_contradiction_abstention";
+    decision_change_reason =
+        (input.allow_mkb_multihop_reasoning && out.mkb_multihop_result.ambiguity_detected &&
+         !out.mkb_multihop_result.conflict_detected &&
+         !mkb::is_blocking_contradiction(out.mkb_contradiction_status))
+            ? "mkb_ambiguity_abstention"
+            : "mkb_contradiction_abstention";
   }
 
   out.strategy_gains = pol_dec.gains;
@@ -3474,6 +3532,9 @@ DeliberationResult RedQueenAgent::deliberate_step(const DeliberationInput& input
         sctx.contradiction_detail =
             std::string("mkb_contradiction:") +
             mkb::contradiction_status_name(out.mkb_contradiction_status);
+      } else if (out.mkb_epistemic_state == mkb::EpistemicState::Ambiguous) {
+        sctx.epistemic_uncertainty = std::max(sctx.epistemic_uncertainty, out.mkb_unified_uncertainty);
+        sctx.contradiction_detail = "mkb_ambiguous_evidence";
       } else if (out.mkb_contradiction_status == mkb::ContradictionStatus::Weak) {
         sctx.contradiction_detail = "mkb_weak_contradiction";
       }

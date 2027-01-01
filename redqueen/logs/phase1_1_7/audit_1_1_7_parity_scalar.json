@@ -1,0 +1,10 @@
+{
+  "backend_tag": "scalar",
+  "all_finite": true,
+  "linalg_digest": "0x0805851663f9529a",
+  "mkb_store_digest": "0x4ebf7296f365b738",
+  "rule_discovery_digest": "0x7de9ba1435c16fab",
+  "multihop_digest": "0x7ae7e5153d42a242",
+  "agent_pred_digest": "0x1ce3314f7dad9a01",
+  "agent_dec_digest": "0x1143013d8447df21"
+}

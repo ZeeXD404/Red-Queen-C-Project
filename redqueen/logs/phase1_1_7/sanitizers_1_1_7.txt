@@ -1,0 +1,165 @@
+=== SAN test_phase1_1_6_closure ===
+[PHASE 1.1.6 CLOSURE TESTS] passed=23 failed=0
+=== SAN test_phase1_1_2_safety ===
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_store_remains_empty
+[PASS] B.schema_registered
+[PASS] B.rel_type_registered
+[PASS] B1.concept_created
+[PASS] B1.conflict_triggered
+[PASS] B1.status_is_Direct
+[PASS] B1.direct_contradiction_blocks_even_below_072
+[PASS] B2.status_is_Weak
+[PASS] B2.weak_contradiction_not_hard_blocked
+[PASS] B3.status_is_MultiSource_with_provenance
+[PASS] B3.multisource_contradiction_blocks
+[PASS] B4.unresolved_contradiction_defers
+[PASS] B5.resolve_ok
+[PASS] B5.resolved_status_is_None
+[PASS] B5.resolved_approves
+[PASS] B6.insufficient_evidence_distinct
+[PASS] B7.nan_query_flags_InvalidEvidence
+[PASS] B7.invalid_evidence_blocks_skill_gate
+[PASS] B8.irrelevant_contradiction_ignored
+[PASS] B9.relation_conflict_detected_with_provenance
+[PASS] B10.agent_concept_found
+[PASS] B10.reason_about_abstains_on_contradiction
+[PASS] B10.agent_skill_gate_blocks_direct_contradiction
+[PASS] C.valid_proto_created
+[PASS] C.reject_nan_obs
+[PASS] C.reject_posinf_obs
+[PASS] C.reject_neginf_obs
+[PASS] C.reject_nan_target
+[PASS] C.reject_zero_radius
+[PASS] C.reject_negative_radius
+[PASS] C.reject_dim_mismatch
+[PASS] C.previous_valid_state_preserved_verbatim
+[PASS] C.reject_nan_attr_vector
+[PASS] C.reject_nan_confidence
+[PASS] C.reject_gt1_confidence
+[PASS] C.reject_lt0_confidence
+[PASS] C.ingest_rejects_nan
+[PASS] C.ingest_rejects_negative_weight
+[PASS] C.extreme_scale_concepts_created
+[PASS] C.overflow_safe_nearest_1e200
+[PASS] C.underflow_safe_nearest_1e_200
+[PASS] C.zero_norm_query_safe
+[PASS] C.compose_extreme_scale_safe
+SUMMARY passed=55 failed=0 off_sym_promos=1 off_mkb_concepts=0
+=== SAN test_phase1_mkb ===
+[PHASE 1.1.7 AUDIT] passed=29 failed=0
+=== SAN test_phase1_1_6_closure ===
+[PHASE 1.1.6 CLOSURE TESTS] passed=23 failed=0
+=== SAN test_phase1_1_2_safety ===
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_gate_never_used
+[PASS] A.off_mkb_store_remains_empty
+[PASS] B.schema_registered
+[PASS] B.rel_type_registered
+[PASS] B1.concept_created
+[PASS] B1.conflict_triggered
+[PASS] B1.status_is_Direct
+[PASS] B1.direct_contradiction_blocks_even_below_072
+[PASS] B2.status_is_Weak
+[PASS] B2.weak_contradiction_not_hard_blocked
+[PASS] B3.status_is_MultiSource_with_provenance
+[PASS] B3.multisource_contradiction_blocks
+[PASS] B4.unresolved_contradiction_defers
+[PASS] B5.resolve_ok
+[PASS] B5.resolved_status_is_None
+[PASS] B5.resolved_approves
+[PASS] B6.insufficient_evidence_distinct
+[PASS] B7.nan_query_flags_InvalidEvidence
+[PASS] B7.invalid_evidence_blocks_skill_gate
+[PASS] B8.irrelevant_contradiction_ignored
+[PASS] B9.relation_conflict_detected_with_provenance
+[PASS] B10.agent_concept_found
+[PASS] B10.reason_about_abstains_on_contradiction
+[PASS] B10.agent_skill_gate_blocks_direct_contradiction
+[PASS] C.valid_proto_created
+[PASS] C.reject_nan_obs
+[PASS] C.reject_posinf_obs
+[PASS] C.reject_neginf_obs
+[PASS] C.reject_nan_target
+[PASS] C.reject_zero_radius
+[PASS] C.reject_negative_radius
+[PASS] C.reject_dim_mismatch
+[PASS] C.previous_valid_state_preserved_verbatim
+[PASS] C.reject_nan_attr_vector
+[PASS] C.reject_nan_confidence
+[PASS] C.reject_gt1_confidence
+[PASS] C.reject_lt0_confidence
+[PASS] C.ingest_rejects_nan
+[PASS] C.ingest_rejects_negative_weight
+[PASS] C.extreme_scale_concepts_created
+[PASS] C.overflow_safe_nearest_1e200
+[PASS] C.underflow_safe_nearest_1e_200
+[PASS] C.zero_norm_query_safe
+[PASS] C.compose_extreme_scale_safe
+SUMMARY passed=55 failed=0 off_sym_promos=1 off_mkb_concepts=0
+=== SAN test_phase1_mkb ===
+[TEST] Bitstream, LEB128/ZigZag, CRC32C, SHA-256, Snapshot Framing...
+[TEST] Character Encoding (4 schemes), Normalization, Collisions & Words...
+[TEST] Binary Numbers (BigInt, Decimal, Rational, Arithmetic, Dual Representation)...
+[TEST] Concept Identity, Lexical Separation & Text-Free SemanticDecoder...
+[TEST] Directed Relations, Antisymmetry, Multi-Hop & Novel Composition...
+[TEST] Incremental Learning & RedQueenAgent Cognitive Core Integration...
+[TEST] Honest 14-Metric Efficiency Benchmark (Small vs Large)...
+[TEST] Phase 1.1 Legacy Coupling Isolation & g_mem Gate Consistency...
+[TEST] Phase 1.1 Bidirectional Provenance-Locked VSA <-> MKB Conflict Sync...
+[TEST] Phase 1.1 Long-Horizon Memory Plateau (7.5k steps, MKB OFF vs ON)...
+ALL PHASE 1 / 1.1 MKB TESTS PASSED.
+=== SAN test_phase0_p0_closure ===
+=== RQ-UCA Phase 0 P0.1-P0.4 Closure & Cross-Interaction Tests ===
+[PASS] P0.1_ABA_unlabeled_isolation — a_before=0.846465 a_after=0.929143 b_after=0.970202
+[PASS] P0.1_BA_reverse_order — ba_b=0.877827 ba_a=0.917009
+[PASS] P0.1_domain_id_hard_isolation — qa0=0.898155 qb0=-0.898155
+[PASS] P0.1_same_domain_conflict_triggers_revision — total_revised=1
+[PASS] P0.1_broad_linear_law_heldout — ho_mse=0.096010
+[PASS] P0.2_single_record_abstains — dec=InsufficientEvidence
+[PASS] P0.2_duplicate_source_blocked — indep=1 dup=1
+[PASS] P0.2_self_sup_does_not_inflate — indep=1
+[PASS] P0.2_two_independent_sources_predict — dec=TentativePrediction conf=0.680183
+[PASS] P0.2_angular_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_radial_ood_abstains — dec=OutOfDistribution
+[PASS] P0.2_mixed_confidence_abstains — mean_conf=0.625000
+[PASS] P0.2_conflict_abstains — dec=ContradictoryEvidence
+[PASS] P0.2_SELF07_autocorrelation_intact
+[PASS] P0.3_polarity_flip_closed_loop — on=0.979039 off=-0.112952
+[PASS] P0.3_magnitude_scale_closed_loop — gain=0.989925
+[PASS] P0.3_rotated_coupled_actuators — on=0.818715 off=-2.663794
+[PASS] P0.3_noisy_plant_adaptation — gain=0.479750
+[PASS] P0.3_delayed_plant_finite — gain=-2.611647
+[PASS] P0.3_arbitration_CemPlanner — cem_world_model_default
+[PASS] P0.3_arbitration_skill_gate_traceable — skill_gate_selected_no_cem_action
+[PASS] P0.3_arbitration_DeferredScaled — deferred_no_action
+[PASS] P0.4_N5_self_correction_and_frozen_invariance — pass=10/10 froz=1/10 mean_acc=0.712458
+[PASS] P0.4_orthogonal_scopes_and_provenance — scopes=3 acc=(0.999713,0.899464,0.861876) prov=3/3
+[PASS] X1_E11_plus_N8 — a_acc=0.870818
+[PASS] X2_E9_plus_N5 — dist=1.191495 eb=0.699349 ea=0.145036
+[PASS] X3_E9_plus_skill_gate — gain=0.808859 arb=12/12
+[PASS] X4_E11_plus_CL65 — ra=0.864136 rb=0.943885 bank=2
+[PASS] X5_hyp_revision_plus_episodic_evidence — vers=2 rev=1
+[PASS] X6_CL_plus_structural_transfer — ra=0.930874
+Phase 0 Closure Summary: 30 passed, 0 failed.

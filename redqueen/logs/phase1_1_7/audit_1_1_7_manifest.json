@@ -1,0 +1,137 @@
+{
+  "phase": "1.1.7",
+  "audit_status": "PARTIAL",
+  "reason_partial": [
+    "Archived Phase 0 reference binary/source is absent (live archived parity BLOCKED).",
+    "ARM64/NEON hardware and cross-compiler toolchain are absent on x86_64 host (NEON unvalidated).",
+    "debug_phase1_1_7_audit (-O0 -g3) exceeded 300s runtime timeout due to 10k-step loop without optimization."
+  ],
+  "source_fingerprint_sha256": "46dd459f11aea8dbea1bc84e19ce39d78e0cc5ff5ee022580987a40f90a7887c",
+  "source_file_count": 127,
+  "core_cpp_count": 30,
+  "readme_sha256": "e75a06c277211e7d5f512f55b8a85f4d53e183d9d23fd877369f42be26f77edd",
+  "readme_intact": true,
+  "compiler_version": "g++ (Debian 12.2.0-14+deb12u1) 12.2.0",
+  "host_arch": "x86_64",
+  "verification_runner_suites": {
+    "unit": {
+      "PASS": 12,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "stage6": {
+      "PASS": 4,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "stage6_3": {
+      "PASS": 2,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "stage6_3_2": {
+      "PASS": 1,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "stage6_4": {
+      "PASS": 4,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "stage6_5": {
+      "PASS": 1,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "phase0": {
+      "PASS": 1,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "phase1": {
+      "PASS": 4,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "scalar": {
+      "PASS": 20,
+      "FAIL": 0,
+      "TIMEOUT": 0,
+      "OTHER": 0
+    },
+    "debug": {
+      "PASS": 11,
+      "FAIL": 0,
+      "TIMEOUT": 1,
+      "OTHER": 0
+    }
+  },
+  "phase1_1_7_audit_suite_release_avx2": {
+    "passed": 29,
+    "failed": 0
+  },
+  "phase1_1_7_audit_suite_release_scalar": {
+    "passed": 29,
+    "failed": 0
+  },
+  "phase1_1_7_audit_suite_san_avx2": {
+    "passed": 29,
+    "failed": 0,
+    "asan_ubsan_lsan_errors": 0
+  },
+  "phase1_1_6_closure_suite_release_avx2": {
+    "passed": 23,
+    "failed": 0
+  },
+  "phase1_1_6_closure_suite_san_avx2": {
+    "passed": 23,
+    "failed": 0,
+    "asan_ubsan_lsan_errors": 0
+  },
+  "phase1_1_2_safety_suite_san_avx2": {
+    "passed": 55,
+    "failed": 0,
+    "asan_ubsan_lsan_errors": 0
+  },
+  "phase1_mkb_suite_san_avx2": {
+    "status": "PASS",
+    "asan_ubsan_lsan_errors": 0
+  },
+  "phase0_p0_closure_suite_san_avx2": {
+    "passed": 30,
+    "failed": 0,
+    "asan_ubsan_lsan_errors": 0
+  },
+  "stage6_2_integrity_repair_tmp_cwd": {
+    "passed": 40,
+    "failed": 0,
+    "source_fp_16": "838171fd797c8e27"
+  },
+  "cross_backend_parity": {
+    "audit_1_1_7_avx2_vs_scalar_bit_identical": true,
+    "parity_populated_avx2_vs_scalar_bit_identical": true,
+    "phase1_1_4_repaired_discovery_vs_1_1_6_bit_identical": true,
+    "phase1_1_5_parity_lab_vs_1_1_5_baseline_digests_bit_identical": true
+  },
+  "artifact_sha256": {
+    "audit_1_1_7_parity_avx2.json": "7e2c5c6bc9a348f8b6b28c3541713a099c9b6f875fce945a39e8a0f1aa90e604",
+    "audit_1_1_7_parity_scalar.json": "0180e14781cb16dd6045c011e1eb7043d254b87f66c5a43d33c4b6c8950e85b0",
+    "audit_1_1_7_results.json": "c12a721f029d14d4955eff3a2ce67f570675ad3287bb5e8eead635db538ecba5",
+    "b1_native_mkb_causal.json": "213a7551c94f35d2e67a140d41c7fead11f6eea54e73667986c5f6234e88c85b",
+    "c2_memory_stability.json": "fe2da46dc4b9225ac9f282b1e6b549ef5d21476721b73fb30c4b7e1065ea091d",
+    "parity_populated_avx2.json": "6e92641bdddc2a3e40346df0d6ac4ab17277458082131d953c89657e59772a24",
+    "parity_populated_scalar.json": "89d36896c73a64e05a3f89282ad1e92906c87a08bc36ffd19234cf50e8897174",
+    "phase1_1_4_repaired_discovery.json": "29b7009ea5b0e0c3c46c63bb56ceaef924c73988d92d0c5810843bfba9c531c7",
+    "sanitizers_1_1_7.txt": "b2d8ed8ae606bb803669d24d09219f65a15c9331943b2806c531e24324cbb856",
+    "verification_manifest_1_1_7.json": "5b5b93e25d606fc601cc968a06649bf6f913aebd1df4783d241e6f50d899950c"
+  }
+}

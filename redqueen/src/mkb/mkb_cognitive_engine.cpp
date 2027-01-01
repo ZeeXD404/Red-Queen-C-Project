@@ -199,6 +199,14 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
     out.contradiction_status = ContradictionStatus::InvalidEvidence;
     return out;
   }
+  if (target_rel_type != kInvalidMkbId && !store.find_relation_type(target_rel_type)) {
+    out.incomplete_path = true;
+    out.uncertain_path = true;
+    out.epistemic_uncertainty = 0.95;
+    out.epistemic_state = EpistemicState::Unknown;
+    out.contradiction_status = ContradictionStatus::InsufficientEvidence;
+    return out;
+  }
 
   struct FrontierState {
     BinaryConceptId current = kInvalidMkbId;
@@ -221,6 +229,7 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
   bool found_affirmed_goal = false;
   bool found_negated_goal = false;
   std::size_t goal_conflict_sources = 0;
+  std::vector<std::pair<BinaryConceptId, double>> open_target_best_conf;
 
   while (!frontier.empty() && out.expansions_used < max_expansions) {
     // Deterministic best-first ordering by confidence (tie-break by shorter path, smaller node ID).
@@ -284,15 +293,14 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
             }
           }
         }
-        // When filtering by a specific target_rel_type, allow traversing intermediate hops
-        // only when transitive or covered by a composition rule unless no rule exists yet.
-        if (!valid_chain && target_rel_type != kInvalidMkbId &&
-            r->relation_type_id != target_rel_type) {
-          // Keep exploring as raw graph walk with stronger uncertainty penalty if searching node reachability.
-          if (goal_concept == kInvalidMkbId) {
-            ++out.distractors_pruned;
-            continue;
-          }
+        // When filtering by a specific target_rel_type, only continue chains that follow
+        // transitivity or a registered binary composition rule (prevents hallucinating typed
+        // relations across non-transitive or unregistered intermediate edges).
+        if (!valid_chain && target_rel_type != kInvalidMkbId) {
+          ++out.distractors_pruned;
+          continue;
+        }
+        if (!valid_chain) {
           next_eff_rel = r->relation_type_id;
           decay = 0.80;
         }
@@ -337,6 +345,17 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
         if (ns.has_negation) found_negated_goal = true;
         else found_affirmed_goal = true;
         if (ns.has_conflict) ++goal_conflict_sources;
+        if (open_rel_match && !ns.has_negation && !ns.has_conflict) {
+          bool updated_t = false;
+          for (auto& kv_t : open_target_best_conf) {
+            if (kv_t.first == ns.current) {
+              kv_t.second = std::max(kv_t.second, ns.conf);
+              updated_t = true;
+              break;
+            }
+          }
+          if (!updated_t) open_target_best_conf.emplace_back(ns.current, ns.conf);
+        }
         if (!found_any || ns.conf > best_goal.conf) {
           best_goal = ns;
           found_any = true;
@@ -376,6 +395,26 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
   const bool polarity_clash = (found_affirmed_goal && found_negated_goal);
   out.conflict_detected = best_goal.has_conflict || polarity_clash;
 
+  if (!out.conflict_detected && goal_concept == kInvalidMkbId &&
+      open_target_best_conf.size() >= 2) {
+    BinaryConceptId runner_up_cid = kInvalidMkbId;
+    double runner_up_conf = -1.0;
+    for (const auto& kv_t : open_target_best_conf) {
+      if (kv_t.first == best_goal.current) continue;
+      if (kv_t.second > runner_up_conf) {
+        runner_up_conf = kv_t.second;
+        runner_up_cid = kv_t.first;
+      }
+    }
+    if (runner_up_cid != kInvalidMkbId && runner_up_conf >= min_edge_confidence &&
+        (best_goal.conf - runner_up_conf) <= 0.08) {
+      out.ambiguity_detected = true;
+      out.competing_target_concept = runner_up_cid;
+      out.uncertain_path = true;
+      out.epistemic_uncertainty = std::max(out.epistemic_uncertainty, 0.72);
+    }
+  }
+
   if (out.conflict_detected) {
     out.epistemic_state = EpistemicState::Contradictory;
     out.contradiction_status =
@@ -383,6 +422,9 @@ MkbMultiHopResult MkbCognitiveEngine::reason_multihop(
             ? ContradictionStatus::MultiSource
             : ContradictionStatus::Direct;
     out.epistemic_uncertainty = std::max(out.epistemic_uncertainty, 0.78);
+  } else if (out.ambiguity_detected) {
+    out.epistemic_state = EpistemicState::Ambiguous;
+    out.contradiction_status = ContradictionStatus::InsufficientEvidence;
   } else if (out.uncertain_path) {
     out.epistemic_state = EpistemicState::WeakEvidence;
     out.contradiction_status = ContradictionStatus::None;

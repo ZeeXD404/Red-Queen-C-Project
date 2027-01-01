@@ -1,17 +1,17 @@
 {
   "fingerprint": {
     "suite": "stage6_2_continual_learning",
-    "source_hash": "ec4b166325bfb5b7 (115 files)",
-    "binary_hash": "e20e712f355ad449",
+    "source_hash": "838171fd797c8e27 (127 files)",
+    "binary_hash": "8ec77fd9c6b27a64",
     "compiler": "g++/clang 12.2.0",
-    "compiler_flags": "external",
+    "compiler_flags": "-std=c++20 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror -mno-avx2 -Iinclude ",
     "fp_contract": "ieee754_no_fma_contraction",
-    "avx2": true,
+    "avx2": false,
     "fma": false,
-    "asan": true,
+    "asan": false,
     "arch": "x86_64",
     "cwd": "/app/applet/redqueen",
-    "timestamp_utc": "2026-12-30T15:43:28Z",
+    "timestamp_utc": "2026-12-31T19:59:48Z",
     "config": "ContinualLearningConfig default + ablations (SelectivePriority/Uniform/FIFO/Recent/NoReplay, EWC ON/OFF)",
     "params": "CL-1..CL-10",
     "seeds": [202610, 202620, 202630]
@@ -28,11 +28,11 @@
   },
   "cl2_collinear": {
     "dam_mse_0": 0.000000, "dam_mse_8": 0.000000, "dam_mse_16": 0.000636,
-    "agent_mse_0": 0.000875, "agent_mse_8": 0.158261, "agent_mse_16": 0.000522, "agent_mean_mse": 0.053219
+    "agent_mse_0": 0.000855, "agent_mse_8": 0.153559, "agent_mse_16": 0.000492, "agent_mean_mse": 0.051635
   },
   "cl3_disjoint_4task": {
-    "stabilized_avg_forgetting": 0.025792,
-    "stabilized_avg_final_mse": 0.051067,
+    "stabilized_avg_forgetting": 0.025700,
+    "stabilized_avg_final_mse": 0.050976,
     "baseline_avg_forgetting": 0.029181,
     "baseline_avg_final_mse": 0.054711
   },
@@ -63,8 +63,8 @@
     "wm_state_drift": 0.000000, "wm_replay_loss": 0.338159
   },
   "cl7_routing": {
-    "routing_summary": "pc=3,cfc=3,eprop=3,wm=2,vsa=0,deferred=0",
-    "symbolic_promotions": 0,
+    "routing_summary": "pc=3,cfc=3,eprop=3,wm=2,vsa=2,deferred=0",
+    "symbolic_promotions": 2,
     "total_replayed": 24
   },
   "cl8_validation": {

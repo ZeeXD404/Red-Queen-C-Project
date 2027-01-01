@@ -73,6 +73,7 @@ struct MkbMultiHopResult {
   bool cycle_detected = false;
   bool incomplete_path = false;
   bool conflict_detected = false;
+  bool ambiguity_detected = false;
   bool uncertain_path = false;
   std::size_t hops_used = 0;
   std::size_t expansions_used = 0;
@@ -81,6 +82,7 @@ struct MkbMultiHopResult {
   double epistemic_uncertainty = 1.0;
   BinaryConceptId start_concept = kInvalidMkbId;
   BinaryConceptId target_concept = kInvalidMkbId;
+  BinaryConceptId competing_target_concept = kInvalidMkbId;
   BinaryRelationTypeId inferred_relation_type = kInvalidMkbId;
   EpistemicState epistemic_state = EpistemicState::InsufficientInfo;
   ContradictionStatus contradiction_status = ContradictionStatus::InsufficientEvidence;

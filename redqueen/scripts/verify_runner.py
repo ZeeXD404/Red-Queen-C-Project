@@ -260,6 +260,9 @@ def build_shard_catalog() -> List[ShardSpec]:
     add_rel("stage6_5_validation", "stage6_5", "build/bin/test_stage6_5_validation", timeout=120)
     add_rel("phase0_p0_closure", "phase0", "build/bin/test_phase0_p0_closure", timeout=120)
     add_rel("phase1_mkb", "phase1", "build/bin/test_phase1_mkb", timeout=120)
+    add_rel("phase1_1_2_safety", "phase1", "build/bin/test_phase1_1_2_safety", timeout=120)
+    add_rel("phase1_1_6_closure", "phase1", "build/bin/test_phase1_1_6_closure", timeout=120)
+    add_rel("phase1_1_7_audit", "phase1", "build/bin/test_phase1_1_7_audit", timeout=180)
 
     # Debug (-O0 -g3) shards (isolated build/debug_avx2/bin)
     add_debug("debug_stage1_math", "build/debug_avx2/bin/test_stage1_math", timeout=90)
@@ -271,6 +274,9 @@ def build_shard_catalog() -> List[ShardSpec]:
     add_debug("debug_stage6_5_validation", "build/debug_avx2/bin/test_stage6_5_validation", timeout=180)
     add_debug("debug_phase0_p0_closure", "build/debug_avx2/bin/test_phase0_p0_closure", timeout=180)
     add_debug("debug_phase1_mkb", "build/debug_avx2/bin/test_phase1_mkb", timeout=180)
+    add_debug("debug_phase1_1_2_safety", "build/debug_avx2/bin/test_phase1_1_2_safety", timeout=180)
+    add_debug("debug_phase1_1_6_closure", "build/debug_avx2/bin/test_phase1_1_6_closure", timeout=180)
+    add_debug("debug_phase1_1_7_audit", "build/debug_avx2/bin/test_phase1_1_7_audit", timeout=240)
 
     # Scalar (-mno-avx2) shards (isolated build/scalar/bin)
     for n, tname in [
@@ -291,6 +297,9 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("scalar_stage6_5_validation", "test_stage6_5_validation"),
         ("scalar_phase0_p0_closure", "test_phase0_p0_closure"),
         ("scalar_phase1_mkb", "test_phase1_mkb"),
+        ("scalar_phase1_1_2_safety", "test_phase1_1_2_safety"),
+        ("scalar_phase1_1_6_closure", "test_phase1_1_6_closure"),
+        ("scalar_phase1_1_7_audit", "test_phase1_1_7_audit"),
     ]:
         add_scalar(n, f"build/scalar/bin/{tname}", timeout=120)
 
@@ -311,6 +320,9 @@ def build_shard_catalog() -> List[ShardSpec]:
         ("stage6_5_validation", "test_stage6_5_validation", 180),
         ("phase0_p0_closure", "test_phase0_p0_closure", 180),
         ("phase1_mkb", "test_phase1_mkb", 180),
+        ("phase1_1_2_safety", "test_phase1_1_2_safety", 180),
+        ("phase1_1_6_closure", "test_phase1_1_6_closure", 180),
+        ("phase1_1_7_audit", "test_phase1_1_7_audit", 240),
     ]
 
     # Combined ASan+UBSan+LSan
